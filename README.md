@@ -34,6 +34,12 @@ primordial/
 ```bash
 go build ./...
 go test ./...
+
+# Run the live browser observer (http://localhost:8080)
+go run ./cmd/observer -config configs/baseline.json -addr :8080
+
+# Run a headless deterministic simulation
+go run ./cmd/primordial -config configs/baseline.json -ticks 1500 -report 150
 ```
 
 See [docs/project_plan.md](docs/project_plan.md) for the full architecture, technical design, and phased roadmap.
