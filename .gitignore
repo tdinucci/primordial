@@ -1,0 +1,25 @@
+# Runtime data & local checkpoint queue
+data/*
+!data/.gitkeep
+
+# Compiled binaries
+/primordial
+/observer
+/bin/
+*.exe
+*.out
+*.test
+
+# Coverage & profiling artifacts
+*.prof
+coverage.out
+
+# Secrets & OAuth credentials (must never be committed)
+*credentials*.json
+*token*.json
+*.env
+.env*
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
