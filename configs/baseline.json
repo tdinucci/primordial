@@ -4,17 +4,19 @@
   "world": {
     "width": 400,
     "height": 400,
-    "food_density": 0.15
+    "food_density": 0.10,
+    "food_regrowth_rate": 0.008
   },
   "population": {
     "initial_size": 800,
-    "maximum_size": 2500
+    "maximum_size": 2500,
+    "start_mode": "primordial"
   },
   "evolution": {
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 12,
+    "initial_neurons": 28,
     "recurrent_connections": true,
     "plasticity_enabled": false
   },

@@ -34,8 +34,8 @@ func main() {
 		}
 		fmt.Printf("resumed experiment=%s at tick=%d\n", engine.Config().ExperimentID, engine.Tick())
 	} else {
-		fmt.Printf("started experiment=%s seed=%d world=%.0fx%.0f pop=%d\n",
-			cfg.ExperimentID, cfg.Seed, cfg.World.Width, cfg.World.Height, cfg.Population.InitialSize)
+		fmt.Printf("started experiment=%s mode=%s seed=%d world=%.0fx%.0f pop=%d\n",
+			cfg.ExperimentID, cfg.Population.StartMode, cfg.Seed, cfg.World.Width, cfg.World.Height, cfg.Population.InitialSize)
 	}
 
 	start := time.Now()
@@ -44,25 +44,31 @@ func main() {
 		if *reportEvery > 0 && i%*reportEvery == 0 {
 			snap := engine.Snapshot()
 			s := snap.Stats
-			topInfo := "-"
-			if len(s.TopLineages) > 0 {
-				top := s.TopLineages[0]
-				role := ""
-				if top.Predator {
-					role = "P"
-				} else if top.Scavenger {
-					role = "S"
-				}
-				topInfo = fmt.Sprintf("#%d%s(%.1f%%,g%d)", top.LineageID, role, top.Share*100, top.MaxGeneration)
-			}
 			phaseTag := "D"
 			if snap.IsNight {
 				phaseTag = "N"
 			}
-			fmt.Printf("tick=%-6d %s%-3d prey=%-4d pred=%-3d(%2dc) scav=%-3d food=%d/%d gen=%-3d fov=%.0f/%.0f/%.0f lin=%-3d top=%s\n",
-				snap.Tick, phaseTag, snap.DayNumber, s.PreyCount, s.PredatorCount, s.PredatorsInCaves, s.ScavengerCount,
-				s.FoodCount, s.CorpseCount, s.MaxGeneration,
-				s.AvgPreyVisionDeg, s.AvgPredVisionDeg, s.AvgScavVisionDeg, s.DistinctLineages, topInfo)
+			var hc, sc, pc, oc int
+			for _, sp := range s.Species {
+				switch sp.Niche {
+				case "herbivore":
+					hc = sp.Count
+				case "scavenger":
+					sc = sp.Count
+				case "predator":
+					pc = sp.Count
+				case "omnivore":
+					oc = sp.Count
+				}
+			}
+			sexPct := 0.0
+			if s.TotalBirths > 0 {
+				sexPct = float64(s.SexualBirths) / float64(s.TotalBirths) * 100
+			}
+			fmt.Printf("tick=%-6d %s%-2d(%s) H=%-4d S=%-3d P=%-3d O=%-3d diet=%.0f/%.0f/%.0f food=%d/%d gen=%-3d hid=%.2f sex=%.0f%% lin=%-3d\n",
+				snap.Tick, phaseTag, snap.DayNumber, snap.Season[:3], hc, sc, pc, oc,
+				s.AvgHerbivory*100, s.AvgCarrion*100, s.AvgCarnivory*100,
+				s.FoodCount, s.CorpseCount, s.MaxGeneration, s.AvgHiddenNeurons, sexPct, s.DistinctLineages)
 		}
 	}
 	elapsed := time.Since(start)

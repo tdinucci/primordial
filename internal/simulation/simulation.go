@@ -22,15 +22,21 @@ type OrganismSnapshot struct {
 	ParentID    uint64  `json:"parent_id"`
 	LineageID   uint64  `json:"lineage_id"`
 	Generation  uint32  `json:"generation"`
-	Role        string  `json:"role"`
-	Predator    bool    `json:"predator,omitempty"`
-	Scavenger   bool    `json:"scavenger,omitempty"`
+	Niche       string  `json:"niche"`
+	Herbivory   float64 `json:"herbivory"`
+	Carrion     float64 `json:"carrion"`
+	Carnivory   float64 `json:"carnivory"`
 	X           float64 `json:"x"`
 	Y           float64 `json:"y"`
 	Heading     float64 `json:"heading"`
 	Speed       float64 `json:"speed"`
 	Energy      float64 `json:"energy"`
 	MaxEnergy   float64 `json:"max_energy"`
+	Stamina     float64 `json:"stamina"`
+	Sprinting   bool    `json:"sprinting,omitempty"`
+	Maturity    float64 `json:"maturity"`
+	BodySize    float64 `json:"body_size"`
+	CanHide     bool    `json:"can_hide,omitempty"`
 	Age         uint64  `json:"age"`
 	FoodEaten   uint32  `json:"food_eaten"`
 	Offspring   uint32  `json:"offspring"`
@@ -39,6 +45,8 @@ type OrganismSnapshot struct {
 	Connections int     `json:"connections"`
 	VisionAngle float64 `json:"vision_angle"`
 	VisionRange float64 `json:"vision_range"`
+	ScentRange  float64 `json:"scent_range"`
+	BiteDamage  float64 `json:"bite_damage"`
 }
 
 // FoodSnapshot captures an immutable view of a food unit.
@@ -54,11 +62,14 @@ type FoodSnapshot struct {
 type WorldSnapshot struct {
 	ExperimentID string             `json:"experiment_id"`
 	Seed         uint64             `json:"seed"`
+	StartMode    string             `json:"start_mode"`
 	Tick         uint64             `json:"tick"`
 	DayNumber    uint64             `json:"day_number"`
-	DayPhase     float64            `json:"day_phase"` // [0, 0.5) = day, [0.5, 1) = night
-	Daylight     float64            `json:"daylight"`  // [0, 1] smooth light level
+	DayPhase     float64            `json:"day_phase"`
+	Daylight     float64            `json:"daylight"`
 	IsNight      bool               `json:"is_night"`
+	Season       string             `json:"season"`
+	SeasonGrowth float64            `json:"season_growth"`
 	Width        float64            `json:"width"`
 	Height       float64            `json:"height"`
 	Stats        evolution.Stats    `json:"stats"`
@@ -101,12 +112,9 @@ type Engine struct {
 	pushX     []float64
 	pushY     []float64
 
-	tick           uint64
-	nextOrgID      uint64
-	totalBirths    uint64
-	totalDeaths    uint64
-	deathsByCause  evolution.DeathBreakdown
-	predatorDeaths evolution.DeathBreakdown
+	tick          uint64
+	nextOrgID     uint64
+	nicheCounters [4]evolution.NicheCounters
 }
 
 var _ Simulation = (*Engine)(nil)
@@ -141,42 +149,38 @@ func New(cfg experiment.Config) (*Engine, error) {
 		nextOrgID: 1,
 	}
 
-	predatorCount := int(math.Round(float64(cfg.Population.InitialSize) * cfg.Population.PredatorRatio))
-	if cfg.Population.InitialSize >= 10 && predatorCount < 1 && cfg.Population.PredatorRatio > 0 {
-		predatorCount = 1
+	seeded := cfg.Population.StartMode == "seeded"
+	predatorCount := 0
+	scavengerCount := 0
+	if seeded {
+		predatorCount = int(math.Round(float64(cfg.Population.InitialSize) * cfg.Population.PredatorRatio))
+		if cfg.Population.InitialSize >= 10 && predatorCount < 1 && cfg.Population.PredatorRatio > 0 {
+			predatorCount = 1
+		}
+		scavengerCount = int(math.Round(float64(cfg.Population.InitialSize) * cfg.Population.ScavengerRatio))
+		if cfg.Population.InitialSize >= 10 && scavengerCount < 1 && cfg.Population.ScavengerRatio > 0 {
+			scavengerCount = 1
+		}
+		// Seed initial corpses so starting carrion specialists have food at tick 0.
+		initCorpses := scavengerCount
+		if initCorpses < 16 {
+			initCorpses = 16
+		}
+		for i := 0; i < initCorpses; i++ {
+			cx := e.rng.Float64() * cfg.World.Width
+			cy := e.rng.Float64() * cfg.World.Height
+			w.AddFood(cx, cy, 32.0, true)
+		}
+		w.RebuildFoodIndex()
 	}
-	scavengerCount := int(math.Round(float64(cfg.Population.InitialSize) * cfg.Population.ScavengerRatio))
-	if cfg.Population.InitialSize >= 10 && scavengerCount < 1 && cfg.Population.ScavengerRatio > 0 {
-		scavengerCount = 1
+
+	jitter := func(amp float64) float64 {
+		return (e.rng.Float64()*2.0 - 1.0) * amp
 	}
 
 	for i := 0; i < cfg.Population.InitialSize; i++ {
 		id := e.nextOrgID
 		e.nextOrgID++
-
-		role := organism.RolePrey
-		if i < predatorCount {
-			role = organism.RolePredator
-		} else if i < predatorCount+scavengerCount {
-			role = organism.RoleScavenger
-		}
-
-		metabolism := organism.DefaultMetabolism
-		initEnergy := cfg.Population.InitialEnergy
-		maxEnergy := cfg.Population.MaxEnergy
-		reproThreshold := cfg.Population.ReproThreshold
-		switch role {
-		case organism.RolePredator:
-			metabolism = organism.PredatorMetabolism
-			initEnergy *= organism.PredatorEnergyMultiplier
-			maxEnergy *= organism.PredatorEnergyMultiplier
-			reproThreshold *= organism.PredatorEnergyMultiplier
-		case organism.RoleScavenger:
-			metabolism = organism.ScavengerMetabolism
-			initEnergy *= organism.ScavengerEnergyMultiplier
-			maxEnergy *= organism.ScavengerEnergyMultiplier
-			reproThreshold *= organism.ScavengerEnergyMultiplier
-		}
 
 		genome := genetics.NewInitial(
 			id,
@@ -185,35 +189,59 @@ func New(cfg experiment.Config) (*Engine, error) {
 			cfg.Brain.InitialNeurons,
 			cfg.Brain.RecurrentConnections,
 			cfg.Evolution.MutationRate,
-			metabolism,
-			reproThreshold,
+			organism.DefaultMetabolism,
+			cfg.Population.ReproThreshold,
 			e.rng,
 		)
+
+		if seeded {
+			switch {
+			case i < predatorCount:
+				genome.Herbivory = 0.04 + math.Max(0, jitter(0.03))
+				genome.Carrion = 0.10 + math.Max(0, jitter(0.04))
+				genome.Carnivory = 0.86 + jitter(0.05)
+			case i < predatorCount+scavengerCount:
+				genome.Herbivory = 0.08 + math.Max(0, jitter(0.04))
+				genome.Carrion = 0.84 + jitter(0.05)
+				genome.Carnivory = 0.08 + math.Max(0, jitter(0.04))
+			default:
+				genome.Herbivory = 0.84 + jitter(0.05)
+				genome.Carrion = 0.10 + math.Max(0, jitter(0.04))
+				genome.Carnivory = 0.06 + math.Max(0, jitter(0.03))
+			}
+		} else {
+			// Pure primordial ancestors: proto-herbivores with small natural variation so
+			// lineages can gradually drift into scavenging, omnivory, and predation.
+			genome.Herbivory = 0.78 + jitter(0.06)
+			genome.Carrion = 0.12 + jitter(0.05)
+			genome.Carnivory = 0.10 + jitter(0.04)
+		}
+		genome.NormalizeDiet()
+
+		initEnergy := cfg.Population.InitialEnergy * organism.EnergyMultiplier(genome)
 		x := e.rng.Float64() * cfg.World.Width
 		y := e.rng.Float64() * cfg.World.Height
-		if role == organism.RolePredator {
-			x, y = w.PushOutOfRefuges(x, y, organism.PredatorRadius)
-		}
 		heading := (e.rng.Float64()*2.0 - 1.0) * math.Pi
 
 		org := organism.New(
 			id,
 			0,
-			id, // founder lineage ID
+			id,
 			0,
-			role,
 			x, y,
 			heading,
 			initEnergy,
-			maxEnergy,
+			cfg.Population.MaxEnergy,
+			1.0, // Initial founders start mature; all offspring begin as juveniles.
 			genome,
 		)
+		if !org.CanEnterRefuge() {
+			org.X, org.Y = w.PushOutOfRefuges(org.X, org.Y, org.Radius())
+		}
 		e.organisms = append(e.organisms, org)
 	}
 
-	// Ensure no initial organisms sit on top of one another.
 	e.resolveCollisions()
-
 	return e, nil
 }
 
@@ -227,18 +255,37 @@ func (e *Engine) Tick() uint64 {
 	return e.tick
 }
 
-// dayCycle returns deterministic (dayNumber, phase [0,1), daylight [0,1], isNight).
-// Uses a smooth clamped sine curve for clear full day, gradual dawn/dusk transitions, and clear full night.
-func (e *Engine) dayCycle() (uint64, float64, float64, bool) {
+// dayAndSeason returns deterministic day/night and seasonal parameters.
+func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonGrowth, seasonCold float64) {
 	cycle := e.cfg.World.DayCycleTicks
 	if cycle == 0 {
 		cycle = 400
 	}
-	dayNum := e.tick/cycle + 1
-	phase := float64(e.tick%cycle) / float64(cycle)
-	daylight := clamp01(0.5 + 0.72*math.Sin(phase*2*math.Pi))
-	isNight := phase >= 0.5
-	return dayNum, phase, daylight, isNight
+	dayNum = e.tick/cycle + 1
+	dayPhase = float64(e.tick%cycle) / float64(cycle)
+	daylight = clamp01(0.5 + 0.72*math.Sin(dayPhase*2*math.Pi))
+	isNight = dayPhase >= 0.5
+
+	seasonCycle := e.cfg.World.SeasonCycleTicks
+	if seasonCycle == 0 {
+		seasonCycle = 16000
+	}
+	sp := float64(e.tick%seasonCycle) / float64(seasonCycle)
+	seasonWave := math.Sin(sp * 2 * math.Pi)
+	seasonGrowth = 0.90 + 0.55*seasonWave // ~1.45 in Summer, ~0.35 in Winter
+	seasonCold = 1.0 - 0.45*seasonWave    // ~0.55 in Summer, ~1.45 in Winter
+
+	switch {
+	case sp < 0.25:
+		seasonName = "Spring"
+	case sp < 0.50:
+		seasonName = "Summer"
+	case sp < 0.75:
+		seasonName = "Autumn"
+	default:
+		seasonName = "Winter"
+	}
+	return
 }
 
 // Step advances the simulation by exactly one deterministic tick.
@@ -249,9 +296,10 @@ func (e *Engine) Step() {
 	maxPop := e.cfg.Population.MaximumSize
 	maxNeurons := e.cfg.Brain.MaxNeurons
 	allowRecurrent := e.cfg.Brain.RecurrentConnections
-	_, _, daylight, isNight := e.dayCycle()
+	baseMaxEnergy := e.cfg.Population.MaxEnergy
+	_, _, daylight, isNight, _, seasonGrowth, seasonCold := e.dayAndSeason()
 
-	// 1. Rebuild organism spatial index for neighbor sensing.
+	// 1. Rebuild organism spatial index.
 	e.orgGrid.Clear()
 	for i, o := range e.organisms {
 		if o.Alive {
@@ -259,7 +307,7 @@ func (e *Engine) Step() {
 		}
 	}
 
-	// 2. Sense, think, move, eat, and reproduce in deterministic organism order.
+	// 2. Role-neutral sense, think, move/sprint, forage/hunt, and reproduce.
 	e.newborns = e.newborns[:0]
 	var inputs [organism.NumInputs]float64
 
@@ -271,87 +319,50 @@ func (e *Engine) Step() {
 		orgVision := o.VisionRange(visionRange, daylight)
 		halfFOV := o.Genome.VisionAngle * 0.5
 
-		// Target sensing (within eye cone):
-		// - Prey: natural food only (never corpses)
-		// - Scavengers: corpses only (never natural food)
-		// - Predators: living exposed non-predators
-		var targetDX, targetDY, targetDist float64
-		var hasTarget bool
-		switch o.Role {
-		case organism.RolePredator:
-			_, targetDX, targetDY, targetDist, hasTarget = e.nearestOrganism(i, o, orgVision, halfFOV, false, true)
-		case organism.RoleScavenger:
-			foodIdx, fdx, fdy, fdist := e.world.NearestFoodInCone(o.X, o.Y, o.Heading, halfFOV, orgVision, true)
-			if foodIdx >= 0 {
-				hasTarget = true
-				targetDX, targetDY, targetDist = fdx, fdy, fdist
-			}
-		default:
-			foodIdx, fdx, fdy, fdist := e.world.NearestFoodInCone(o.X, o.Y, o.Heading, halfFOV, orgVision, false)
-			if foodIdx >= 0 {
-				hasTarget = true
-				targetDX, targetDY, targetDist = fdx, fdy, fdist
-			}
+		// Night-proof carrion scent range scales smoothly with Genome.Carrion.
+		scentRange := o.ScentRange(visionRange)
+		corpseRange := math.Max(orgVision, scentRange)
+		corpseHalfFOV := halfFOV
+		if o.Genome.Carrion >= 0.22 {
+			corpseHalfFOV = math.Min(math.Pi, halfFOV*1.25+(o.Genome.Carrion-0.22)*0.95)
 		}
 
-		// Threat sensing (within eye cone): nearest predator (hunter for prey/scavengers, rival for predators).
-		_, threatDX, threatDY, threatDist, hasThreat := e.nearestOrganism(i, o, orgVision, halfFOV, true, false)
+		plantSectors := e.world.SenseFoodSectors(o.X, o.Y, o.Heading, halfFOV, orgVision, false)
+		corpseSectors := e.world.SenseFoodSectors(o.X, o.Y, o.Heading, corpseHalfFOV, corpseRange, true)
+		orgSectors := e.senseOrganismSectors(i, o, orgVision, halfFOV)
 
-		// Danger zone and local shelter sensing (within eye cone, or felt immediately when inside).
-		ddx, ddy, ddist, hasDanger := e.world.NearestDangerInCone(o.X, o.Y, o.Heading, halfFOV, orgVision)
-		var sdx, sdy, sdist float64
-		var hasShelter bool
-		if o.IsPredator() {
-			sdx, sdy, sdist, hasShelter = e.world.NearestCaveInCone(o.X, o.Y, o.Heading, halfFOV, orgVision)
-		} else {
-			sdx, sdy, sdist, hasShelter = e.world.NearestRefugeInCone(o.X, o.Y, o.Heading, halfFOV, orgVision)
+		shelters := e.world.CaveZones
+		if o.CanEnterRefuge() {
+			shelters = e.world.RefugeZones
+		}
+		envSectors := e.world.SenseEnvironmentSectors(o.X, o.Y, o.Heading, halfFOV, orgVision, shelters)
+
+		for s := 0; s < world.NumVisionSectors; s++ {
+			inputs[s] = plantSectors[s]
+			inputs[5+s] = corpseSectors[s]
+			inputs[10+s] = orgSectors[s]
+			inputs[15+s] = envSectors[s]
 		}
 
-		inputs[0] = clamp01(o.Energy / o.MaxEnergy)
-		if hasTarget {
-			inputs[1] = clamp01(1.0 - targetDist/orgVision)
-			relAngle := wrapAngle(math.Atan2(targetDY, targetDX) - o.Heading)
-			inputs[2] = math.Sin(relAngle)
-			inputs[3] = math.Cos(relAngle)
-		} else {
-			inputs[1] = 0
-			inputs[2] = 0
-			inputs[3] = 0
+		inDanger := e.world.InDangerZone(o.X, o.Y)
+		inCave := e.world.InCaveZone(o.X, o.Y)
+		inRefuge := o.CanEnterRefuge() && e.world.InRefugeZone(o.X, o.Y)
+		zoneFeel := 0.0
+		if inDanger {
+			zoneFeel = -1.0
+		} else if inCave || inRefuge {
+			zoneFeel = 1.0
 		}
 
-		if hasThreat {
-			inputs[4] = clamp01(1.0 - threatDist/orgVision)
-			relAngle := wrapAngle(math.Atan2(threatDY, threatDX) - o.Heading)
-			inputs[5] = math.Sin(relAngle)
-		} else {
-			inputs[4] = 0
-			inputs[5] = 0
-		}
+		inputs[20] = clamp01(o.Energy / o.MaxEnergy)
+		inputs[21] = clamp01(o.Stamina / organism.MaxStamina)
+		inputs[22] = daylight
+		inputs[23] = zoneFeel
 
-		if hasDanger {
-			inputs[6] = clamp01(1.0 - ddist/orgVision)
-			relAngle := wrapAngle(math.Atan2(ddy, ddx) - o.Heading)
-			inputs[7] = math.Sin(relAngle)
-		} else {
-			inputs[6] = 0
-			inputs[7] = 0
-		}
-
-		if hasShelter {
-			inputs[8] = clamp01(1.0 - sdist/orgVision)
-			relAngle := wrapAngle(math.Atan2(sdy, sdx) - o.Heading)
-			inputs[9] = math.Sin(relAngle)
-		} else {
-			inputs[8] = 0
-			inputs[9] = 0
-		}
-		inputs[10] = daylight
-
-		inCave := o.IsPredator() && e.world.InCaveZone(o.X, o.Y)
-		dx, dy := o.Step(inputs, maxSpeed, maxAge, daylight, inCave)
+		dx, dy := o.Step(inputs, maxSpeed, maxAge, daylight, seasonCold, inCave)
 		o.X, o.Y = e.world.Wrap(o.X+dx, o.Y+dy)
-		if o.IsPredator() {
-			o.X, o.Y = e.world.PushOutOfRefuges(o.X, o.Y, organism.PredatorRadius)
+		if !o.CanEnterRefuge() {
+			o.X, o.Y = e.world.PushOutOfRefuges(o.X, o.Y, o.Radius())
 		}
 
 		if o.Alive && e.world.InDangerZone(o.X, o.Y) {
@@ -362,103 +373,242 @@ func (e *Engine) Step() {
 			continue
 		}
 
-		switch o.Role {
-		case organism.RolePredator:
-			if o.AttackCooldown == 0 {
-				if preyIdx, _, _, _, foundPrey := e.nearestOrganism(i, o, organism.AttackRadius, math.Pi, false, true); foundPrey {
-					prey := e.organisms[preyIdx]
-					prey.KillByPredation()
-					o.Feed(organism.PredationEnergy)
-					o.AttackCooldown = organism.PredationCooldownTicks
-				}
-			}
-		case organism.RoleScavenger:
-			// Scavengers can only eat dead organisms (corpses).
-			if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, organism.EatRadius, true); eatIdx >= 0 {
-				if energy := e.world.ConsumeFood(eatIdx); energy > 0 {
-					o.Feed(energy)
-				}
-			}
-		default:
-			// Prey can only eat natural food (never corpses).
+		// Continuous diet foraging: organisms can eat any food type above their digestion threshold,
+		// with super-linear efficiency rewarding specialization.
+		if o.Genome.Herbivory >= organism.DietEatMinThreshold {
 			if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, organism.EatRadius, false); eatIdx >= 0 {
-				if energy := e.world.ConsumeFood(eatIdx); energy > 0 {
-					o.Feed(energy)
+				if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
+					o.Feed(raw * o.PlantEfficiency())
+				}
+			}
+		}
+		if o.Genome.Carrion >= organism.DietEatMinThreshold {
+			if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, organism.EatRadius, true); eatIdx >= 0 {
+				if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
+					o.Feed(raw * o.CorpseEfficiency())
 				}
 			}
 		}
 
-		if o.CanReproduce() && len(e.organisms)+len(e.newborns) < maxPop {
-			childID := e.nextOrgID
-			e.nextOrgID++
-
-			offsetAngle := (e.rng.Float64()*2.0 - 1.0) * math.Pi
-			spawnDist := o.Radius() * 2.05
-			cx, cy := e.world.Wrap(
-				o.X+math.Cos(offsetAngle)*spawnDist,
-				o.Y+math.Sin(offsetAngle)*spawnDist,
-			)
-			if o.IsPredator() {
-				cx, cy = e.world.PushOutOfRefuges(cx, cy, organism.PredatorRadius)
+		// Live predation: gated continuously by Carnivory threshold and the brain's bite actuator.
+		if o.WantBite && o.AttackCooldown == 0 && o.Genome.Carnivory >= organism.CarnivoryBiteThreshold {
+			biteRange := o.Radius() + organism.BaseBodyRadius + 0.5
+			if biteRange < organism.AttackRadius {
+				biteRange = organism.AttackRadius
 			}
+			if targetIdx, found := e.nearestBiteTarget(i, o, biteRange); found {
+				target := e.organisms[targetIdx]
+				damage := o.BiteDamage()
+				o.PayBiteCost()
+				killed, drained := target.TakeBiteDamage(damage)
+				// Carrion-adapted organisms are naturally tougher/less palatable to predators.
+				palatability := 1.0 - 0.50*target.Genome.Carrion
+				killBonus := 0.0
+				if killed {
+					killBonus = 26.0 * target.Genome.BodySize
+				}
+				gain := (drained*0.55 + killBonus) * o.MeatEfficiency() * palatability
+				o.Feed(gain)
+			}
+		}
 
-			child := o.Reproduce(childID, childID, cx, cy, maxNeurons, allowRecurrent, e.rng)
-			e.newborns = append(e.newborns, child)
-			e.totalBirths++
+		// Reproduction: prefer sexual crossover with a genetically compatible adult mate; fallback to asexual cloning.
+		if len(e.organisms)+len(e.newborns) < maxPop && o.CanInitiateMating() {
+			if mateIdx, foundMate := e.findCompatibleMate(i, o, organism.MateRadius); foundMate {
+				mate := e.organisms[mateIdx]
+				childID := e.nextOrgID
+				e.nextOrgID++
+
+				offsetAngle := (e.rng.Float64()*2.0 - 1.0) * math.Pi
+				spawnDist := o.Radius() * 2.05
+				cx, cy := e.world.Wrap(
+					o.X+math.Cos(offsetAngle)*spawnDist,
+					o.Y+math.Sin(offsetAngle)*spawnDist,
+				)
+				child := o.ReproduceSexual(mate, childID, childID, cx, cy, baseMaxEnergy, maxNeurons, allowRecurrent, e.rng)
+				if !child.CanEnterRefuge() {
+					child.X, child.Y = e.world.PushOutOfRefuges(child.X, child.Y, child.Radius())
+				}
+				e.newborns = append(e.newborns, child)
+				ni := int(child.Niche())
+				e.nicheCounters[ni].TotalBirths++
+				e.nicheCounters[ni].SexualBirths++
+			} else if o.CanReproduceAsexual() {
+				childID := e.nextOrgID
+				e.nextOrgID++
+
+				offsetAngle := (e.rng.Float64()*2.0 - 1.0) * math.Pi
+				spawnDist := o.Radius() * 2.05
+				cx, cy := e.world.Wrap(
+					o.X+math.Cos(offsetAngle)*spawnDist,
+					o.Y+math.Sin(offsetAngle)*spawnDist,
+				)
+				child := o.Reproduce(childID, childID, cx, cy, baseMaxEnergy, maxNeurons, allowRecurrent, e.rng)
+				if !child.CanEnterRefuge() {
+					child.X, child.Y = e.world.PushOutOfRefuges(child.X, child.Y, child.Radius())
+				}
+				e.newborns = append(e.newborns, child)
+				ni := int(child.Niche())
+				e.nicheCounters[ni].TotalBirths++
+			}
 		}
 	}
 
-	// 3. Remove dead organisms (leaving corpses for scavengers), then append newborns.
+	// 3. Remove dead organisms (leaving corpses scaled by body size), record per-niche death causes, append newborns.
 	alive := e.organisms[:0]
 	for _, o := range e.organisms {
 		if o.Alive {
 			alive = append(alive, o)
 		} else {
-			e.totalDeaths++
-			corpseEnergy := organism.PreyCorpseEnergy
-			if o.IsPredator() {
-				corpseEnergy = organism.PredCorpseEnergy
-			}
+			ni := int(o.Niche())
+			e.nicheCounters[ni].TotalDeaths++
+			killedByPred := o.DeathCause == organism.DeathPredation
 			switch o.DeathCause {
 			case organism.DeathDanger:
-				e.deathsByCause.Danger++
-				if o.IsPredator() {
-					e.predatorDeaths.Danger++
-				}
-				e.world.AddFood(o.X, o.Y, corpseEnergy, true)
+				e.nicheCounters[ni].Deaths.Danger++
 			case organism.DeathOldAge:
-				e.deathsByCause.OldAge++
-				if o.IsPredator() {
-					e.predatorDeaths.OldAge++
-				}
-				e.world.AddFood(o.X, o.Y, corpseEnergy, true)
+				e.nicheCounters[ni].Deaths.OldAge++
 			case organism.DeathPredation:
-				e.deathsByCause.Predation++
-				// Leave carcass scraps from the kill for scavengers.
-				e.world.AddFood(o.X, o.Y, organism.KillScrapEnergy, true)
+				e.nicheCounters[ni].Deaths.Predation++
 			default:
-				e.deathsByCause.Starvation++
-				if o.IsPredator() {
-					e.predatorDeaths.Starvation++
-				}
-				e.world.AddFood(o.X, o.Y, corpseEnergy, true)
+				e.nicheCounters[ni].Deaths.Starvation++
 			}
+			e.world.AddFood(o.X, o.Y, o.CorpseEnergy(killedByPred), true)
 		}
 	}
 	e.organisms = append(alive, e.newborns...)
 
-	// 4. Separate any overlapping organisms across the entire map (naturally capping hiding spot capacity).
+	// 4. Separate any overlapping organisms across the entire map.
 	e.resolveCollisions()
 
-	// 5. Compact eaten food, regrow during daytime only, and rebuild spatial index.
-	e.world.CompactAndRegrow(e.rng, daylight, isNight)
+	// 5. Compact food, decompose aged corpses into soil nutrients, update fertile zones, and grow daytime plants.
+	e.world.CompactAndRegrow(e.rng, daylight, isNight, seasonGrowth)
 	e.world.RebuildFoodIndex()
 
 	e.tick++
 }
 
+// senseOrganismSectors scans nearby living organisms once and projects them onto 5 angular sectors.
+// Signal is role-neutral: positive = lower-carnivory / non-threatening organism; negative = dangerous carnivore.
+func (e *Engine) senseOrganismSectors(selfIdx int, self *organism.Organism, maxRange, halfFOV float64) [world.NumVisionSectors]float64 {
+	var sectors [world.NumVisionSectors]float64
+	if maxRange <= 0 || halfFOV <= 0 {
+		return sectors
+	}
+	rangeSq := maxRange * maxRange
+	invRange := 1.0 / maxRange
+	invFOV := 1.0 / (2.0 * halfFOV)
+	selfCanHide := self.CanEnterRefuge()
+
+	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
+		if otherIdx == selfIdx {
+			return
+		}
+		other := e.organisms[otherIdx]
+		if !other.Alive {
+			return
+		}
+		// Organisms hidden inside refuges cannot be spotted by organisms too big to enter refuges.
+		if !selfCanHide && other.CanEnterRefuge() && e.world.InRefugeZone(other.X, other.Y) {
+			return
+		}
+		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
+		d2 := odx*odx + ody*ody
+		if d2 > rangeSq {
+			return
+		}
+		rel := wrapAngle(math.Atan2(ody, odx) - self.Heading)
+		if math.Abs(rel) > halfFOV {
+			return
+		}
+		sec := int((rel + halfFOV) * invFOV * float64(world.NumVisionSectors))
+		if sec >= world.NumVisionSectors {
+			sec = world.NumVisionSectors - 1
+		}
+		if sec < 0 {
+			sec = 0
+		}
+		prox := 1.0 - math.Sqrt(d2)*invRange
+		val := prox
+		if other.Genome.Carnivory >= 0.35 && other.BiteDamage() >= self.BiteDamage()*0.80 {
+			val = -prox
+		}
+		if math.Abs(val) > math.Abs(sectors[sec]) {
+			sectors[sec] = val
+		}
+	})
+	return sectors
+}
+
+func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism, maxRange float64) (bestIdx int, found bool) {
+	bestIdx = -1
+	bestDistSq := maxRange * maxRange
+	bestID := uint64(0)
+	selfCanHide := self.CanEnterRefuge()
+
+	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
+		if otherIdx == selfIdx {
+			return
+		}
+		other := e.organisms[otherIdx]
+		if !other.Alive {
+			return
+		}
+		// Avoid attacking mates/identical close kin with same high carnivory if an easier target exists.
+		if other.LineageID == self.LineageID && other.Genome.Carnivory >= 0.45 {
+			return
+		}
+		if !selfCanHide && other.CanEnterRefuge() && e.world.InRefugeZone(other.X, other.Y) {
+			return
+		}
+		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
+		d2 := odx*odx + ody*ody
+		if d2 <= bestDistSq {
+			if !found || d2 < bestDistSq || (d2 == bestDistSq && other.ID < bestID) {
+				found = true
+				bestIdx = otherIdx
+				bestDistSq = d2
+				bestID = other.ID
+			}
+		}
+	})
+	return bestIdx, found
+}
+
+// findCompatibleMate enables emergent speciation: two adults can mate if their diet simplex
+// vectors are within MateDietDistance.
+func (e *Engine) findCompatibleMate(selfIdx int, self *organism.Organism, maxRange float64) (bestIdx int, found bool) {
+	bestIdx = -1
+	bestDistSq := maxRange * maxRange
+	bestID := uint64(0)
+
+	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
+		if otherIdx == selfIdx {
+			return
+		}
+		other := e.organisms[otherIdx]
+		if !other.CanBeMate() {
+			return
+		}
+		if self.Genome.DietDistance(other.Genome) > organism.MateDietDistance {
+			return
+		}
+		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
+		d2 := odx*odx + ody*ody
+		if d2 <= bestDistSq {
+			if !found || d2 < bestDistSq || (d2 == bestDistSq && other.ID < bestID) {
+				found = true
+				bestIdx = otherIdx
+				bestDistSq = d2
+				bestID = other.ID
+			}
+		}
+	})
+	return bestIdx, found
+}
+
 // resolveCollisions enforces non-overlapping body separation across all organisms
-// and keeps predators outside hiding spots.
+// and keeps organisms too bulky for hiding spots outside refuges.
 func (e *Engine) resolveCollisions() {
 	n := len(e.organisms)
 	if n < 2 {
@@ -474,7 +624,7 @@ func (e *Engine) resolveCollisions() {
 
 	const (
 		iterations     = 3
-		maxPairContact = organism.PredatorRadius * 2.0
+		maxPairContact = organism.BaseBodyRadius * 1.35 * 1.45 * 2.0
 	)
 
 	for iter := 0; iter < iterations; iter++ {
@@ -503,7 +653,6 @@ func (e *Engine) resolveCollisions() {
 				anyOverlap = true
 				var nx, ny, overlap float64
 				if d2 < 1e-12 {
-					// Deterministic tie-break angle if two organisms share the exact same coordinate.
 					angle := float64((i+j)%16) * (math.Pi / 8.0)
 					nx, ny = math.Cos(angle), math.Sin(angle)
 					overlap = minDist
@@ -527,65 +676,23 @@ func (e *Engine) resolveCollisions() {
 			if e.pushX[i] != 0 || e.pushY[i] != 0 {
 				o.X, o.Y = e.world.Wrap(o.X+e.pushX[i], o.Y+e.pushY[i])
 			}
-			if o.IsPredator() {
-				o.X, o.Y = e.world.PushOutOfRefuges(o.X, o.Y, organism.PredatorRadius)
+			if !o.CanEnterRefuge() {
+				o.X, o.Y = e.world.PushOutOfRefuges(o.X, o.Y, o.Radius())
 			}
 		}
 	}
-}
-
-func (e *Engine) nearestOrganism(selfIdx int, self *organism.Organism, maxRange, halfFOV float64, wantPredator, excludeHidden bool) (bestIdx int, dx, dy, dist float64, found bool) {
-	bestIdx = -1
-	bestDistSq := maxRange * maxRange
-	bestID := uint64(0)
-
-	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
-		if otherIdx == selfIdx {
-			return
-		}
-		other := e.organisms[otherIdx]
-		if !other.Alive || other.IsPredator() != wantPredator {
-			return
-		}
-		if excludeHidden && e.world.InRefugeZone(other.X, other.Y) {
-			return
-		}
-		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
-		d2 := odx*odx + ody*ody
-		if d2 > bestDistSq {
-			return
-		}
-		if halfFOV < math.Pi && d2 > 1e-12 {
-			if math.Abs(wrapAngle(math.Atan2(ody, odx)-self.Heading)) > halfFOV {
-				return
-			}
-		}
-		if !found || d2 < bestDistSq || (d2 == bestDistSq && other.ID < bestID) {
-			found = true
-			bestIdx = otherIdx
-			bestDistSq = d2
-			bestID = other.ID
-			dx = odx
-			dy = ody
-		}
-	})
-
-	if found {
-		dist = math.Sqrt(bestDistSq)
-	}
-	return bestIdx, dx, dy, dist, found
 }
 
 // Snapshot builds an immutable view of the current world state.
 func (e *Engine) Snapshot() WorldSnapshot {
-	dayNum, dayPhase, daylight, isNight := e.dayCycle()
+	dayNum, dayPhase, daylight, isNight, seasonName, seasonGrowth, _ := e.dayAndSeason()
 	orgs := make([]OrganismSnapshot, len(e.organisms))
-	predsInCaves := 0
+	inCave := make([]bool, len(e.organisms))
+	inRefuge := make([]bool, len(e.organisms))
 	for i, o := range e.organisms {
 		orgs[i] = e.organismToSnapshot(o, daylight)
-		if o.IsPredator() && e.world.InCaveZone(o.X, o.Y) {
-			predsInCaves++
-		}
+		inCave[i] = e.world.InCaveZone(o.X, o.Y)
+		inRefuge[i] = o.CanEnterRefuge() && e.world.InRefugeZone(o.X, o.Y)
 	}
 	foods := make([]FoodSnapshot, len(e.world.Foods))
 	naturalFoodCount := 0
@@ -616,14 +723,17 @@ func (e *Engine) Snapshot() WorldSnapshot {
 	return WorldSnapshot{
 		ExperimentID: e.cfg.ExperimentID,
 		Seed:         e.cfg.Seed,
+		StartMode:    e.cfg.Population.StartMode,
 		Tick:         e.tick,
 		DayNumber:    dayNum,
 		DayPhase:     dayPhase,
 		Daylight:     daylight,
 		IsNight:      isNight,
+		Season:       seasonName,
+		SeasonGrowth: seasonGrowth,
 		Width:        e.world.Width,
 		Height:       e.world.Height,
-		Stats:        evolution.ComputeStats(e.organisms, naturalFoodCount, corpseCount, predsInCaves, e.totalBirths, e.totalDeaths, e.deathsByCause, e.predatorDeaths),
+		Stats:        evolution.ComputeStats(e.organisms, inCave, inRefuge, naturalFoodCount, corpseCount, e.nicheCounters),
 		FoodZones:    foodZones,
 		DangerZones:  dangerZones,
 		RefugeZones:  refugeZones,
@@ -635,7 +745,7 @@ func (e *Engine) Snapshot() WorldSnapshot {
 
 // InspectOrganism returns detailed genome and live neural state for a single organism ID.
 func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
-	_, _, daylight, _ := e.dayCycle()
+	_, _, daylight, _, _, _, _ := e.dayAndSeason()
 	for _, o := range e.organisms {
 		if o.ID == id {
 			stateCopy := make([]float64, len(o.Brain.State))
@@ -660,15 +770,21 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		ParentID:    o.ParentID,
 		LineageID:   o.LineageID,
 		Generation:  o.Generation,
-		Role:        o.Role.String(),
-		Predator:    o.IsPredator(),
-		Scavenger:   o.IsScavenger(),
+		Niche:       o.Niche().String(),
+		Herbivory:   o.Genome.Herbivory,
+		Carrion:     o.Genome.Carrion,
+		Carnivory:   o.Genome.Carnivory,
 		X:           o.X,
 		Y:           o.Y,
 		Heading:     o.Heading,
 		Speed:       o.Speed,
 		Energy:      o.Energy,
 		MaxEnergy:   o.MaxEnergy,
+		Stamina:     o.Stamina,
+		Sprinting:   o.Sprinting,
+		Maturity:    o.Maturity,
+		BodySize:    o.Genome.BodySize,
+		CanHide:     o.CanEnterRefuge(),
 		Age:         o.Age,
 		FoodEaten:   o.FoodEaten,
 		Offspring:   o.Offspring,
@@ -677,27 +793,26 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		Connections: len(o.Brain.Connections),
 		VisionAngle: o.Genome.VisionAngle,
 		VisionRange: o.VisionRange(e.cfg.Population.VisionRange, daylight),
+		ScentRange:  o.ScentRange(e.cfg.Population.VisionRange),
+		BiteDamage:  o.BiteDamage(),
 	}
 }
 
 type engineState struct {
-	FormatVersion int               `json:"format_version"`
-	Config        experiment.Config `json:"config"`
-	Tick          uint64            `json:"tick"`
-	PRNGState     []byte            `json:"prng_state"`
-	NextOrgID     uint64                   `json:"next_org_id"`
-	TotalBirths   uint64                   `json:"total_births"`
-	TotalDeaths    uint64                   `json:"total_deaths"`
-	DeathsByCause  evolution.DeathBreakdown `json:"deaths_by_cause"`
-	PredatorDeaths evolution.DeathBreakdown `json:"predator_deaths"`
-	NextFoodID    uint64          `json:"next_food_id"`
-	RegrowthAccum float64         `json:"regrowth_accum"`
-	FoodZones     []world.Zone    `json:"food_zones"`
-	DangerZones   []world.Zone    `json:"danger_zones"`
-	RefugeZones   []world.Zone    `json:"refuge_zones"`
-	CaveZones     []world.Zone    `json:"cave_zones"`
-	Foods         []world.Food    `json:"foods"`
-	Organisms     []savedOrganism `json:"organisms"`
+	FormatVersion int                        `json:"format_version"`
+	Config        experiment.Config          `json:"config"`
+	Tick          uint64                     `json:"tick"`
+	PRNGState     []byte                     `json:"prng_state"`
+	NextOrgID     uint64                     `json:"next_org_id"`
+	NicheCounters [4]evolution.NicheCounters `json:"niche_counters"`
+	NextFoodID    uint64                     `json:"next_food_id"`
+	RegrowthAccum float64                    `json:"regrowth_accum"`
+	FoodZones     []world.Zone               `json:"food_zones"`
+	DangerZones   []world.Zone               `json:"danger_zones"`
+	RefugeZones   []world.Zone               `json:"refuge_zones"`
+	CaveZones     []world.Zone               `json:"cave_zones"`
+	Foods         []world.Food               `json:"foods"`
+	Organisms     []savedOrganism            `json:"organisms"`
 }
 
 type savedOrganism struct {
@@ -705,13 +820,16 @@ type savedOrganism struct {
 	ParentID       uint64          `json:"parent_id"`
 	LineageID      uint64          `json:"lineage_id"`
 	Generation     uint32          `json:"generation"`
-	Role           organism.Role   `json:"role"`
 	X              float64         `json:"x"`
 	Y              float64         `json:"y"`
 	Heading        float64         `json:"heading"`
 	Speed          float64         `json:"speed"`
 	Energy         float64         `json:"energy"`
 	MaxEnergy      float64         `json:"max_energy"`
+	Stamina        float64         `json:"stamina"`
+	Exhausted      bool            `json:"exhausted,omitempty"`
+	WantBite       bool            `json:"want_bite,omitempty"`
+	Maturity       float64         `json:"maturity"`
 	Age            uint64          `json:"age"`
 	AttackCooldown uint16          `json:"attack_cooldown,omitempty"`
 	FoodEaten      uint32          `json:"food_eaten"`
@@ -736,13 +854,16 @@ func (e *Engine) Save(path string) error {
 			ParentID:       o.ParentID,
 			LineageID:      o.LineageID,
 			Generation:     o.Generation,
-			Role:           o.Role,
 			X:              o.X,
 			Y:              o.Y,
 			Heading:        o.Heading,
 			Speed:          o.Speed,
 			Energy:         o.Energy,
 			MaxEnergy:      o.MaxEnergy,
+			Stamina:        o.Stamina,
+			Exhausted:      o.Exhausted,
+			WantBite:       o.WantBite,
+			Maturity:       o.Maturity,
 			Age:            o.Age,
 			AttackCooldown: o.AttackCooldown,
 			FoodEaten:      o.FoodEaten,
@@ -764,23 +885,20 @@ func (e *Engine) Save(path string) error {
 	copy(caveZones, e.world.CaveZones)
 
 	st := engineState{
-		FormatVersion:  1,
-		Config:         e.cfg,
-		Tick:           e.tick,
-		PRNGState:      prngBytes,
-		NextOrgID:      e.nextOrgID,
-		TotalBirths:    e.totalBirths,
-		TotalDeaths:    e.totalDeaths,
-		DeathsByCause:  e.deathsByCause,
-		PredatorDeaths: e.predatorDeaths,
-		NextFoodID:     e.world.NextFoodID,
-		RegrowthAccum:  e.world.RegrowthAccum,
-		FoodZones:      foodZones,
-		DangerZones:    dangerZones,
-		RefugeZones:    refugeZones,
-		CaveZones:      caveZones,
-		Foods:          foods,
-		Organisms:      savedOrgs,
+		FormatVersion: 2,
+		Config:        e.cfg,
+		Tick:          e.tick,
+		PRNGState:     prngBytes,
+		NextOrgID:     e.nextOrgID,
+		NicheCounters: e.nicheCounters,
+		NextFoodID:    e.world.NextFoodID,
+		RegrowthAccum: e.world.RegrowthAccum,
+		FoodZones:     foodZones,
+		DangerZones:   dangerZones,
+		RefugeZones:   refugeZones,
+		CaveZones:     caveZones,
+		Foods:         foods,
+		Organisms:     savedOrgs,
 	}
 
 	data, err := json.Marshal(st)
@@ -807,7 +925,7 @@ func (e *Engine) Load(path string) error {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return fmt.Errorf("unmarshal simulation state %q: %w", path, err)
 	}
-	if st.FormatVersion != 1 {
+	if st.FormatVersion != 2 {
 		return fmt.Errorf("unsupported format version %d", st.FormatVersion)
 	}
 	st.Config.ApplyDefaults()
@@ -850,14 +968,18 @@ func (e *Engine) Load(path string) error {
 			so.ParentID,
 			so.LineageID,
 			so.Generation,
-			so.Role,
 			so.X, so.Y,
 			so.Heading,
 			so.Energy,
-			so.MaxEnergy,
+			st.Config.Population.MaxEnergy,
+			so.Maturity,
 			so.Genome,
 		)
+		o.MaxEnergy = so.MaxEnergy
 		o.Speed = so.Speed
+		o.Stamina = so.Stamina
+		o.Exhausted = so.Exhausted
+		o.WantBite = so.WantBite
 		o.Age = so.Age
 		o.AttackCooldown = so.AttackCooldown
 		o.FoodEaten = so.FoodEaten
@@ -879,10 +1001,7 @@ func (e *Engine) Load(path string) error {
 	e.newborns = e.newborns[:0]
 	e.tick = st.Tick
 	e.nextOrgID = st.NextOrgID
-	e.totalBirths = st.TotalBirths
-	e.totalDeaths = st.TotalDeaths
-	e.deathsByCause = st.DeathsByCause
-	e.predatorDeaths = st.PredatorDeaths
+	e.nicheCounters = st.NicheCounters
 	return nil
 }
 

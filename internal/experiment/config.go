@@ -26,12 +26,14 @@ type WorldConfig struct {
 	FoodEnergy       float64 `json:"food_energy,omitempty"`
 	FoodRegrowthRate float64 `json:"food_regrowth_rate,omitempty"`
 	DayCycleTicks    uint64  `json:"day_cycle_ticks,omitempty"`
+	SeasonCycleTicks uint64  `json:"season_cycle_ticks,omitempty"`
 }
 
 // PopulationConfig defines organism counts and lifecycle bounds.
 type PopulationConfig struct {
 	InitialSize    int     `json:"initial_size"`
 	MaximumSize    int     `json:"maximum_size"`
+	StartMode      string  `json:"start_mode,omitempty"` // "primordial" (default) or "seeded"
 	PredatorRatio  float64 `json:"predator_ratio,omitempty"`
 	ScavengerRatio float64 `json:"scavenger_ratio,omitempty"`
 	InitialEnergy  float64 `json:"initial_energy,omitempty"`
@@ -69,17 +71,18 @@ func DefaultConfig() Config {
 		World: WorldConfig{
 			Width:       400,
 			Height:      400,
-			FoodDensity: 0.15,
+			FoodDensity: 0.10,
 		},
 		Population: PopulationConfig{
 			InitialSize: 800,
 			MaximumSize: 2500,
+			StartMode:   "primordial",
 		},
 		Evolution: EvolutionConfig{
 			MutationRate: 0.02,
 		},
 		Brain: BrainConfig{
-			InitialNeurons:       12,
+			InitialNeurons:       28,
 			RecurrentConnections: true,
 			PlasticityEnabled:    false,
 		},
@@ -101,10 +104,16 @@ func (c *Config) ApplyDefaults() {
 		c.World.FoodEnergy = 10.0
 	}
 	if c.World.FoodRegrowthRate <= 0 {
-		c.World.FoodRegrowthRate = 0.018
+		c.World.FoodRegrowthRate = 0.008
 	}
 	if c.World.DayCycleTicks == 0 {
 		c.World.DayCycleTicks = 400
+	}
+	if c.World.SeasonCycleTicks == 0 {
+		c.World.SeasonCycleTicks = 16000 // 40 days/year = 10 days per season
+	}
+	if c.Population.StartMode == "" {
+		c.Population.StartMode = "primordial"
 	}
 	if c.Population.InitialEnergy <= 0 {
 		c.Population.InitialEnergy = 75.0
@@ -113,7 +122,7 @@ func (c *Config) ApplyDefaults() {
 		c.Population.PredatorRatio = 0.05
 	}
 	if c.Population.ScavengerRatio <= 0 {
-		c.Population.ScavengerRatio = 0.08
+		c.Population.ScavengerRatio = 0.10
 	}
 	if c.Population.MaxEnergy <= 0 {
 		c.Population.MaxEnergy = 200.0
@@ -154,6 +163,9 @@ func (c Config) Validate() error {
 	}
 	if c.Population.InitialSize > c.Population.MaximumSize {
 		return errors.New("population initial_size must not exceed maximum_size")
+	}
+	if c.Population.StartMode != "primordial" && c.Population.StartMode != "seeded" {
+		return errors.New("population start_mode must be \"primordial\" or \"seeded\"")
 	}
 	if c.Evolution.MutationRate < 0 || c.Evolution.MutationRate > 1 {
 		return errors.New("evolution mutation_rate must be in [0, 1]")

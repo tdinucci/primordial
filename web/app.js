@@ -1,13 +1,24 @@
 (() => {
   const worldCanvas = document.getElementById("world-canvas");
   const wctx = worldCanvas.getContext("2d");
+  const ternaryCanvas = document.getElementById("ternary-canvas");
+  const tctx = ternaryCanvas.getContext("2d");
   const chartCanvas = document.getElementById("chart-canvas");
   const cctx = chartCanvas.getContext("2d");
   const brainCanvas = document.getElementById("brain-canvas");
   const bctx = brainCanvas.getContext("2d");
 
+  const NICHES = ["herbivore", "scavenger", "predator", "omnivore"];
+  const NICHE_META = {
+    herbivore: { label: "Herbivore", short: "H", color: "#34d399", rgb: [52, 211, 153] },
+    scavenger: { label: "Scavenger", short: "S", color: "#f59e0b", rgb: [245, 158, 11] },
+    predator: { label: "Predator", short: "P", color: "#ec4899", rgb: [236, 72, 153] },
+    omnivore: { label: "Omnivore", short: "O", color: "#a78bfa", rgb: [167, 139, 250] },
+  };
+
   const el = {
     expBadge: document.getElementById("exp-badge"),
+    modeBadge: document.getElementById("mode-badge"),
     dayPill: document.getElementById("day-pill"),
     statusPill: document.getElementById("status-pill"),
     btnToggle: document.getElementById("btn-toggle"),
@@ -15,50 +26,44 @@
     btnStep10: document.getElementById("btn-step-10"),
     btnCones: document.getElementById("btn-cones"),
     btnReset: document.getElementById("btn-reset"),
+    btnZoomIn: document.getElementById("btn-zoom-in"),
+    btnZoomOut: document.getElementById("btn-zoom-out"),
+    btnZoomReset: document.getElementById("btn-zoom-reset"),
     tpsSlider: document.getElementById("tps-slider"),
     tpsLabel: document.getElementById("tps-label"),
     tick: document.getElementById("m-tick"),
     tps: document.getElementById("m-tps"),
-    prey: document.getElementById("m-prey"),
-    preds: document.getElementById("m-preds"),
-    scavs: document.getElementById("m-scavs"),
-    food: document.getElementById("m-food"),
-    gen: document.getElementById("m-gen"),
+    pop: document.getElementById("m-pop"),
+    resources: document.getElementById("m-resources"),
     lineages: document.getElementById("m-lineages"),
-    oldest: document.getElementById("m-oldest"),
-    neurons: document.getElementById("m-neurons"),
-    conns: document.getElementById("m-conns"),
-    preyFov: document.getElementById("m-prey-fov"),
-    predFov: document.getElementById("m-pred-fov"),
-    scavFov: document.getElementById("m-scav-fov"),
+    genAge: document.getElementById("m-gen-age"),
+    brain: document.getElementById("m-brain"),
+    sexBirths: document.getElementById("m-sex-births"),
+    speciesCards: document.getElementById("species-cards"),
+    dietMeanLabel: document.getElementById("diet-mean-label"),
     deathWindowLabel: document.getElementById("death-window-label"),
-    barStarvation: document.getElementById("bar-starvation"),
-    barPredation: document.getElementById("bar-predation"),
-    barDanger: document.getElementById("bar-danger"),
-    barOldAge: document.getElementById("bar-oldage"),
-    dStarvation: document.getElementById("d-starvation"),
-    dPredation: document.getElementById("d-predation"),
-    dDanger: document.getElementById("d-danger"),
-    dOldAge: document.getElementById("d-oldage"),
-    predDeathTotal: document.getElementById("pred-death-total"),
-    pbarStarvation: document.getElementById("pbar-starvation"),
-    pbarDanger: document.getElementById("pbar-danger"),
-    pbarOldAge: document.getElementById("pbar-oldage"),
-    pdStarvation: document.getElementById("pd-starvation"),
-    pdDanger: document.getElementById("pd-danger"),
-    pdOldAge: document.getElementById("pd-oldage"),
+    deathBreakdown: document.getElementById("death-breakdown"),
+    chartModeTabs: document.getElementById("chart-mode-tabs"),
+    lineageFilterTabs: document.getElementById("lineage-filter-tabs"),
     btnClearLineage: document.getElementById("btn-clear-lineage"),
     lineageTbody: document.getElementById("lineage-tbody"),
     btnClearSel: document.getElementById("btn-clear-selection"),
     insEmpty: document.getElementById("inspector-empty"),
     insBody: document.getElementById("inspector-body"),
     insId: document.getElementById("ins-id"),
+    insNichePill: document.getElementById("ins-niche-pill"),
+    insBarH: document.getElementById("ins-bar-h"),
+    insBarC: document.getElementById("ins-bar-c"),
+    insBarP: document.getElementById("ins-bar-p"),
+    insDietText: document.getElementById("ins-diet-text"),
     insLineage: document.getElementById("ins-lineage"),
-    insGen: document.getElementById("ins-gen"),
-    insAge: document.getElementById("ins-age"),
+    insGenAge: document.getElementById("ins-gen-age"),
     insEnergy: document.getElementById("ins-energy"),
+    insStamina: document.getElementById("ins-stamina"),
+    insStage: document.getElementById("ins-stage"),
     insFk: document.getElementById("ins-fk"),
     insVision: document.getElementById("ins-vision"),
+    insCombat: document.getElementById("ins-combat"),
     insMetab: document.getElementById("ins-metab"),
     insTopo: document.getElementById("ins-topo"),
   };
@@ -67,15 +72,138 @@
   let selectedOrgID = null;
   let highlightedLineageID = null;
   let showAllCones = false;
+  let chartMode = "abs";
+  let lineageFilter = "balanced";
   let lastRecordedTick = -1;
   const history = [];
-  const MAX_HISTORY = 160;
+  const MAX_HISTORY = 220;
   let inFlight = false;
+
+  // Interactive camera (zoom + pan in canvas pixel space).
+  const cam = { zoom: 1.0, x: 0, y: 0 };
+  let isDragging = false;
+  let dragMoved = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragCamStartX = 0;
+  let dragCamStartY = 0;
+
+  function dietRGB(h, c, p) {
+    const sum = h + c + p || 1;
+    const hn = h / sum;
+    const cn = c / sum;
+    const pn = p / sum;
+    const r = Math.round(hn * 52 + cn * 245 + pn * 236);
+    const g = Math.round(hn * 211 + cn * 158 + pn * 72);
+    const b = Math.round(hn * 153 + cn * 11 + pn * 153);
+    return [r, g, b];
+  }
+
+  function dietColor(h, c, p, alpha = 1.0) {
+    const [r, g, b] = dietRGB(h, c, p);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
 
   function lineageColor(lineageId, alpha = 1.0) {
     const hue = (Number(lineageId) * 137.508) % 360;
     return `hsla(${hue.toFixed(1)}, 78%, 62%, ${alpha})`;
   }
+
+  function clampCamera() {
+    const cw = worldCanvas.width;
+    const ch = worldCanvas.height;
+    if (cam.zoom <= 1.0) {
+      cam.zoom = 1.0;
+      cam.x = 0;
+      cam.y = 0;
+    } else {
+      const minX = cw - cw * cam.zoom;
+      const minY = ch - ch * cam.zoom;
+      cam.x = Math.max(minX, Math.min(0, cam.x));
+      cam.y = Math.max(minY, Math.min(0, cam.y));
+    }
+    el.btnZoomReset.textContent = `${cam.zoom.toFixed(1)}×`;
+  }
+
+  function zoomAt(factor, canvasX, canvasY) {
+    const oldZoom = cam.zoom;
+    const newZoom = Math.max(1.0, Math.min(6.0, oldZoom * factor));
+    if (newZoom === oldZoom) return;
+    const worldCanvasX = (canvasX - cam.x) / oldZoom;
+    const worldCanvasY = (canvasY - cam.y) / oldZoom;
+    cam.zoom = newZoom;
+    cam.x = canvasX - worldCanvasX * newZoom;
+    cam.y = canvasY - worldCanvasY * newZoom;
+    clampCamera();
+    if (latestSnapshot) renderWorld(latestSnapshot);
+  }
+
+  el.btnZoomIn.addEventListener("click", () => zoomAt(1.35, worldCanvas.width * 0.5, worldCanvas.height * 0.5));
+  el.btnZoomOut.addEventListener("click", () => zoomAt(1 / 1.35, worldCanvas.width * 0.5, worldCanvas.height * 0.5));
+  el.btnZoomReset.addEventListener("click", () => {
+    cam.zoom = 1.0;
+    clampCamera();
+    if (latestSnapshot) renderWorld(latestSnapshot);
+  });
+
+  worldCanvas.addEventListener("wheel", (evt) => {
+    evt.preventDefault();
+    const rect = worldCanvas.getBoundingClientRect();
+    const cx = ((evt.clientX - rect.left) / rect.width) * worldCanvas.width;
+    const cy = ((evt.clientY - rect.top) / rect.height) * worldCanvas.height;
+    zoomAt(evt.deltaY < 0 ? 1.18 : 1 / 1.18, cx, cy);
+  }, { passive: false });
+
+  worldCanvas.addEventListener("mousedown", (evt) => {
+    if (evt.button !== 0) return;
+    isDragging = true;
+    dragMoved = false;
+    dragStartX = evt.clientX;
+    dragStartY = evt.clientY;
+    dragCamStartX = cam.x;
+    dragCamStartY = cam.y;
+    worldCanvas.classList.add("dragging");
+  });
+
+  window.addEventListener("mousemove", (evt) => {
+    if (!isDragging) return;
+    const rect = worldCanvas.getBoundingClientRect();
+    const dxScreen = evt.clientX - dragStartX;
+    const dyScreen = evt.clientY - dragStartY;
+    if (Math.hypot(dxScreen, dyScreen) > 4) dragMoved = true;
+    if (cam.zoom > 1.0) {
+      cam.x = dragCamStartX + (dxScreen / rect.width) * worldCanvas.width;
+      cam.y = dragCamStartY + (dyScreen / rect.height) * worldCanvas.height;
+      clampCamera();
+      if (latestSnapshot) renderWorld(latestSnapshot);
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!isDragging) return;
+    isDragging = false;
+    worldCanvas.classList.remove("dragging");
+  });
+
+  el.chartModeTabs.addEventListener("click", (evt) => {
+    const btn = evt.target.closest("[data-mode]");
+    if (!btn) return;
+    chartMode = btn.dataset.mode;
+    for (const b of el.chartModeTabs.querySelectorAll(".tab-btn")) {
+      b.classList.toggle("active", b === btn);
+    }
+    renderChart();
+  });
+
+  el.lineageFilterTabs.addEventListener("click", (evt) => {
+    const btn = evt.target.closest("[data-niche]");
+    if (!btn) return;
+    lineageFilter = btn.dataset.niche;
+    for (const b of el.lineageFilterTabs.querySelectorAll(".tab-btn")) {
+      b.classList.toggle("active", b === btn);
+    }
+    if (latestSnapshot) renderLineages(latestSnapshot.stats);
+  });
 
   async function sendControl(payload) {
     try {
@@ -111,12 +239,10 @@
   el.btnReset.addEventListener("click", () => sendControl({ action: "reset" }));
 
   el.tpsSlider.addEventListener("input", () => {
-    const tps = Number(el.tpsSlider.value);
-    el.tpsLabel.textContent = `${tps} tps`;
+    el.tpsLabel.textContent = `${Number(el.tpsSlider.value)} tps`;
   });
   el.tpsSlider.addEventListener("change", () => {
-    const tps = Number(el.tpsSlider.value);
-    sendControl({ action: "speed", tps });
+    sendControl({ action: "speed", tps: Number(el.tpsSlider.value) });
   });
 
   el.btnClearSel.addEventListener("click", () => {
@@ -129,19 +255,21 @@
     highlightedLineageID = null;
     el.btnClearLineage.classList.add("hidden");
     if (latestSnapshot) {
-      renderLineages(latestSnapshot.stats.top_lineages || []);
+      renderLineages(latestSnapshot.stats);
       renderWorld(latestSnapshot);
     }
   });
 
   worldCanvas.addEventListener("click", (evt) => {
-    if (!latestSnapshot || !latestSnapshot.organisms) return;
+    if (dragMoved || !latestSnapshot || !latestSnapshot.organisms) return;
     const rect = worldCanvas.getBoundingClientRect();
-    const wx = ((evt.clientX - rect.left) / rect.width) * latestSnapshot.width;
-    const wy = ((evt.clientY - rect.top) / rect.height) * latestSnapshot.height;
+    const cx = ((evt.clientX - rect.left) / rect.width) * worldCanvas.width;
+    const cy = ((evt.clientY - rect.top) / rect.height) * worldCanvas.height;
+    const wx = (((cx - cam.x) / cam.zoom) / worldCanvas.width) * latestSnapshot.width;
+    const wy = (((cy - cam.y) / cam.zoom) / worldCanvas.height) * latestSnapshot.height;
 
     let best = null;
-    const clickRadius = (16 / rect.width) * latestSnapshot.width;
+    const clickRadius = ((16 / rect.width) * latestSnapshot.width) / cam.zoom;
     let bestDistSq = clickRadius * clickRadius;
     for (const o of latestSnapshot.organisms) {
       const dx = o.x - wx;
@@ -174,17 +302,26 @@
         }
         return;
       }
-      const detail = await res.json();
-      renderInspector(detail);
+      renderInspector(await res.json());
     } catch (err) {
       console.error("inspect failed:", err);
     }
   }
 
+  function speciesMap(stats) {
+    const map = {};
+    for (const sp of stats.species || []) {
+      map[sp.niche] = sp;
+    }
+    return map;
+  }
+
   function updateUI(snap) {
     el.expBadge.textContent = `${snap.experiment_id} · seed ${snap.seed}`;
+    el.modeBadge.textContent = snap.start_mode || "primordial";
     const dayNum = snap.day_number || 1;
-    el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum}` : `☀ Day ${dayNum}`;
+    const season = snap.season || "Spring";
+    el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum} · ${season}` : `☀ Day ${dayNum} · ${season}`;
     el.dayPill.className = `pill ${snap.is_night ? "night" : "day"}`;
     el.statusPill.textContent = snap.paused ? "Paused" : "Running";
     el.statusPill.className = `pill ${snap.paused ? "paused" : "running"}`;
@@ -198,157 +335,171 @@
     const s = snap.stats;
     el.tick.textContent = snap.tick.toLocaleString();
     el.tps.textContent = snap.actual_tps.toFixed(1);
-    el.prey.textContent = (s.prey_count || 0).toLocaleString();
-    const predCount = s.predator_count || 0;
-    const inCaves = s.predators_in_caves || 0;
-    el.preds.textContent = inCaves > 0 ? `${predCount.toLocaleString()} (${inCaves} cave)` : predCount.toLocaleString();
-    el.scavs.textContent = (s.scavenger_count || 0).toLocaleString();
-    el.food.textContent = `${s.food_count.toLocaleString()} / ${(s.corpse_count || 0).toLocaleString()}`;
-    el.gen.textContent = s.max_generation.toLocaleString();
+    el.pop.textContent = s.population.toLocaleString();
+    el.resources.textContent = `${s.food_count.toLocaleString()} / ${(s.corpse_count || 0).toLocaleString()}`;
     el.lineages.textContent = s.distinct_lineages.toLocaleString();
-    el.oldest.textContent = s.oldest_age.toLocaleString();
-    el.neurons.textContent = s.avg_neurons.toFixed(1);
-    el.conns.textContent = s.avg_connections.toFixed(1);
-    el.preyFov.textContent = `${Math.round(s.avg_prey_vision_deg || 0)}°`;
-    el.predFov.textContent = `${Math.round(s.avg_pred_vision_deg || 0)}°`;
-    el.scavFov.textContent = `${Math.round(s.avg_scav_vision_deg || 0)}°`;
+    el.genAge.textContent = `${s.max_generation} / ${s.oldest_age}`;
+    el.brain.textContent = `${s.avg_neurons.toFixed(1)} / ${s.avg_connections.toFixed(1)}`;
+    const sexPct = s.total_births > 0 ? Math.round(((s.sexual_births || 0) / s.total_births) * 100) : 0;
+    el.sexBirths.textContent = `${sexPct}% (${s.juvenile_count || 0} juv)`;
+    el.dietMeanLabel.textContent = `H ${Math.round((s.avg_herbivory || 0) * 100)}% · C ${Math.round((s.avg_carrion || 0) * 100)}% · P ${Math.round((s.avg_carnivory || 0) * 100)}%`;
 
+    const spMap = speciesMap(s);
     if (snap.tick !== lastRecordedTick) {
-      if (snap.tick < lastRecordedTick) {
-        history.length = 0;
-      }
+      if (snap.tick < lastRecordedTick) history.length = 0;
       lastRecordedTick = snap.tick;
-      const dc = s.deaths_by_cause || { starvation: 0, predation: 0, danger: 0, old_age: 0 };
-      const pdc = s.predator_deaths || { starvation: 0, danger: 0, old_age: 0 };
-      history.push({
+      const point = {
         tick: snap.tick,
-        prey: s.prey_count || 0,
-        predsScaled: (s.predator_count || 0) * 5,
-        scavsScaled: (s.scavenger_count || 0) * 3,
-        lineages: s.distinct_lineages,
-        starvation: dc.starvation || 0,
-        predation: dc.predation || 0,
-        danger: dc.danger || 0,
-        old_age: dc.old_age || 0,
-        pStarvation: pdc.starvation || 0,
-        pDanger: pdc.danger || 0,
-        pOldAge: pdc.old_age || 0,
-      });
-      if (history.length > MAX_HISTORY) {
-        history.shift();
+        counts: {},
+        lineages: {},
+        deaths: {},
+      };
+      for (const n of NICHES) {
+        const sp = spMap[n];
+        point.counts[n] = sp ? sp.count : 0;
+        point.lineages[n] = sp ? sp.lineages : 0;
+        point.deaths[n] = sp && sp.deaths_by_cause ? { ...sp.deaths_by_cause } : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
       }
+      point.deathsAll = s.deaths_by_cause ? { ...s.deaths_by_cause } : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
+      history.push(point);
+      if (history.length > MAX_HISTORY) history.shift();
     }
 
-    renderDeathBreakdown(
-      s.deaths_by_cause || { starvation: 0, predation: 0, danger: 0, old_age: 0 },
-      s.predator_deaths || { starvation: 0, danger: 0, old_age: 0 }
-    );
-    renderLineages(s.top_lineages || []);
+    renderSpeciesCards(spMap);
+    renderDeathBreakdown(s, spMap);
+    renderLineages(s);
   }
 
-  function renderDeathBreakdown(dc, pdc) {
-    const starv = dc.starvation || 0;
-    const pred = dc.predation || 0;
-    const dang = dc.danger || 0;
-    const age = dc.old_age || 0;
-    const total = starv + pred + dang + age;
+  function renderSpeciesCards(spMap) {
+    el.speciesCards.innerHTML = "";
+    for (const n of NICHES) {
+      const sp = spMap[n] || {
+        niche: n,
+        count: 0,
+        share: 0,
+        juveniles: 0,
+        lineages: 0,
+        max_generation: 0,
+        avg_energy: 0,
+        avg_body_size: 0,
+        avg_vision_deg: 0,
+        avg_neurons: 0,
+        avg_connections: 0,
+        total_births: 0,
+        sexual_births: 0,
+        total_deaths: 0,
+        in_caves: 0,
+        in_refuges: 0,
+      };
+      const sharePct = Math.round((sp.share || 0) * 100);
+      const sexPct = sp.total_births > 0 ? Math.round((sp.sexual_births / sp.total_births) * 100) : 0;
+      const card = document.createElement("div");
+      card.className = `species-card ${n}`;
+      card.innerHTML = `
+        <div class="species-card-head">
+          <span class="species-name ${n}">${NICHE_META[n].label}</span>
+          <span class="species-pop mono">${sp.count.toLocaleString()} <span class="muted">(${sharePct}%)</span></span>
+        </div>
+        <div class="species-row"><span class="k">Lin / Gen</span><span class="mono">${sp.lineages} / g${sp.max_generation}</span></div>
+        <div class="species-row"><span class="k">Juv / Shelter</span><span class="mono">${sp.juveniles} / ${sp.in_caves + sp.in_refuges}</span></div>
+        <div class="species-row"><span class="k">FOV / Size</span><span class="mono">${Math.round(sp.avg_vision_deg || 0)}° / ${(sp.avg_body_size || 0).toFixed(2)}×</span></div>
+        <div class="species-row"><span class="k">Brain (N/E)</span><span class="mono">${(sp.avg_neurons || 0).toFixed(1)} / ${(sp.avg_connections || 0).toFixed(0)}</span></div>
+        <div class="species-row"><span class="k">Birth (Sex)</span><span class="mono">${sp.total_births.toLocaleString()} (${sexPct}%)</span></div>
+        <div class="species-row"><span class="k">Deaths</span><span class="mono">${sp.total_deaths.toLocaleString()}</span></div>
+      `;
+      el.speciesCards.appendChild(card);
+    }
+  }
 
-    let rStarv = starv;
-    let rPred = pred;
-    let rDang = dang;
-    let rAge = age;
+  function renderDeathBreakdown(stats, spMap) {
     let windowTicks = 0;
-    if (history.length >= 2) {
-      const oldest = history[0];
-      const newest = history[history.length - 1];
-      const dS = newest.starvation - oldest.starvation;
-      const dP = newest.predation - oldest.predation;
-      const dD = newest.danger - oldest.danger;
-      const dA = newest.old_age - oldest.old_age;
-      if (dS + dP + dD + dA > 0) {
-        rStarv = dS;
-        rPred = dP;
-        rDang = dD;
-        rAge = dA;
-        windowTicks = newest.tick - oldest.tick;
-      }
+    const oldest = history.length >= 2 ? history[0] : null;
+    const newest = history.length >= 2 ? history[history.length - 1] : null;
+    if (oldest && newest) {
+      windowTicks = newest.tick - oldest.tick;
     }
-    const rTotal = rStarv + rPred + rDang + rAge;
+    el.deathWindowLabel.textContent = windowTicks > 0 ? `bars: last ${windowTicks}t` : "total";
 
-    const pct = (n, d) => (d > 0 ? Math.round((n / d) * 100) : 0);
-    const barBase = rTotal > 0 ? rTotal : total;
-    const bS = rTotal > 0 ? rStarv : starv;
-    const bP = rTotal > 0 ? rPred : pred;
-    const bD = rTotal > 0 ? rDang : dang;
-    const bA = rTotal > 0 ? rAge : age;
+    const rows = [
+      { key: "all", label: "All", color: "#e6edf3", total: stats.deaths_by_cause || {} },
+      ...NICHES.map((n) => ({
+        key: n,
+        label: NICHE_META[n].label,
+        color: NICHE_META[n].color,
+        total: (spMap[n] && spMap[n].deaths_by_cause) || {},
+      })),
+    ];
 
-    el.barStarvation.style.width = `${barBase > 0 ? (bS / barBase) * 100 : 0}%`;
-    el.barPredation.style.width = `${barBase > 0 ? (bP / barBase) * 100 : 0}%`;
-    el.barDanger.style.width = `${barBase > 0 ? (bD / barBase) * 100 : 0}%`;
-    el.barOldAge.style.width = `${barBase > 0 ? (bA / barBase) * 100 : 0}%`;
+    el.deathBreakdown.innerHTML = "";
+    for (const row of rows) {
+      const t = {
+        starvation: row.total.starvation || 0,
+        predation: row.total.predation || 0,
+        danger: row.total.danger || 0,
+        old_age: row.total.old_age || 0,
+      };
+      const sumAll = t.starvation + t.predation + t.danger + t.old_age;
 
-    el.deathWindowLabel.textContent =
-      windowTicks > 0 ? `bar: last ${windowTicks}t` : "total";
-
-    const fmtRow = (count, tot, recCount, recTot) => {
-      const totalPct = pct(count, tot);
-      if (windowTicks > 0 && recTot > 0) {
-        return `${count.toLocaleString()} (${totalPct}% · rec ${pct(recCount, recTot)}%)`;
+      let b = t;
+      if (oldest && newest) {
+        const oldD = row.key === "all" ? oldest.deathsAll : oldest.deaths[row.key];
+        const newD = row.key === "all" ? newest.deathsAll : newest.deaths[row.key];
+        const dS = newD.starvation - oldD.starvation;
+        const dP = newD.predation - oldD.predation;
+        const dD = newD.danger - oldD.danger;
+        const dA = newD.old_age - oldD.old_age;
+        if (dS + dP + dD + dA > 0) {
+          b = { starvation: dS, predation: dP, danger: dD, old_age: dA };
+        }
       }
-      return `${count.toLocaleString()} (${totalPct}%)`;
-    };
+      const bSum = b.starvation + b.predation + b.danger + b.old_age;
+      const wPct = (v) => (bSum > 0 ? ((v / bSum) * 100).toFixed(1) : "0");
+      const totPct = (v) => (sumAll > 0 ? Math.round((v / sumAll) * 100) : 0);
 
-    el.dStarvation.textContent = fmtRow(starv, total, rStarv, rTotal);
-    el.dPredation.textContent = fmtRow(pred, total, rPred, rTotal);
-    el.dDanger.textContent = fmtRow(dang, total, rDang, rTotal);
-    el.dOldAge.textContent = fmtRow(age, total, rAge, rTotal);
-
-    // Predator-only death breakdown.
-    const pStarv = pdc.starvation || 0;
-    const pDang = pdc.danger || 0;
-    const pAge = pdc.old_age || 0;
-    const pTotal = pStarv + pDang + pAge;
-
-    let rpStarv = pStarv;
-    let rpDang = pDang;
-    let rpAge = pAge;
-    let rpTotal = 0;
-    if (history.length >= 2) {
-      const oldest = history[0];
-      const newest = history[history.length - 1];
-      const dPS = newest.pStarvation - oldest.pStarvation;
-      const dPD = newest.pDanger - oldest.pDanger;
-      const dPA = newest.pOldAge - oldest.pOldAge;
-      if (dPS + dPD + dPA > 0) {
-        rpStarv = dPS;
-        rpDang = dPD;
-        rpAge = dPA;
-        rpTotal = dPS + dPD + dPA;
-      }
+      const div = document.createElement("div");
+      div.className = "death-block";
+      div.innerHTML = `
+        <div class="death-block-head">
+          <span style="color:${row.color};font-weight:700">${row.label}</span>
+          <span class="muted mono">${sumAll.toLocaleString()} total</span>
+        </div>
+        <div class="death-bar">
+          <div class="bar-seg starvation" style="width:${wPct(b.starvation)}%"></div>
+          <div class="bar-seg predation" style="width:${wPct(b.predation)}%"></div>
+          <div class="bar-seg danger" style="width:${wPct(b.danger)}%"></div>
+          <div class="bar-seg oldage" style="width:${wPct(b.old_age)}%"></div>
+        </div>
+        <div class="death-compact-nums mono">
+          <span>S ${totPct(t.starvation)}%</span>
+          <span>P ${totPct(t.predation)}%</span>
+          <span>D ${totPct(t.danger)}%</span>
+          <span>A ${totPct(t.old_age)}%</span>
+        </div>
+      `;
+      el.deathBreakdown.appendChild(div);
     }
-
-    const pBarBase = rpTotal > 0 ? rpTotal : pTotal;
-    const pbS = rpTotal > 0 ? rpStarv : pStarv;
-    const pbD = rpTotal > 0 ? rpDang : pDang;
-    const pbA = rpTotal > 0 ? rpAge : pAge;
-
-    el.predDeathTotal.textContent = `${pTotal.toLocaleString()} total`;
-    el.pbarStarvation.style.width = `${pBarBase > 0 ? (pbS / pBarBase) * 100 : 0}%`;
-    el.pbarDanger.style.width = `${pBarBase > 0 ? (pbD / pBarBase) * 100 : 0}%`;
-    el.pbarOldAge.style.width = `${pBarBase > 0 ? (pbA / pBarBase) * 100 : 0}%`;
-
-    el.pdStarvation.textContent = fmtRow(pStarv, pTotal, rpStarv, rpTotal);
-    el.pdDanger.textContent = fmtRow(pDang, pTotal, rpDang, rpTotal);
-    el.pdOldAge.textContent = fmtRow(pAge, pTotal, rpAge, rpTotal);
   }
 
-  function renderLineages(list) {
+  function renderLineages(stats) {
+    let list;
+    if (lineageFilter === "balanced") {
+      list = stats.top_by_niche || stats.top_lineages || [];
+    } else {
+      const source = stats.top_by_niche || stats.top_lineages || [];
+      list = source.filter((l) => l.niche === lineageFilter);
+    }
+
     el.lineageTbody.innerHTML = "";
+    if (list.length === 0) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td colspan="6" class="muted" style="text-align:center;padding:0.6rem">No surviving lineages in this niche yet.</td>`;
+      el.lineageTbody.appendChild(tr);
+      return;
+    }
+
     for (const lin of list) {
       const tr = document.createElement("tr");
-      if (highlightedLineageID === lin.lineage_id) {
-        tr.classList.add("active");
-      }
+      if (highlightedLineageID === lin.lineage_id) tr.classList.add("active");
       tr.addEventListener("click", () => {
         if (highlightedLineageID === lin.lineage_id) {
           highlightedLineageID = null;
@@ -357,23 +508,20 @@
           highlightedLineageID = lin.lineage_id;
           el.btnClearLineage.classList.remove("hidden");
         }
-        renderLineages(list);
+        renderLineages(stats);
         if (latestSnapshot) renderWorld(latestSnapshot);
       });
 
-      const color = lineageColor(lin.lineage_id, 1);
+      const color = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
       const sharePct = (lin.share * 100).toFixed(1);
-      const roleBadge = lin.predator
-        ? `<span class="pred-tag">P</span>`
-        : lin.scavenger
-          ? `<span class="scav-tag">S</span>`
-          : "";
+      const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
+      const dietTxt = `${Math.round((lin.avg_herbivory || 0) * 100)}/${Math.round((lin.avg_carrion || 0) * 100)}/${Math.round((lin.avg_carnivory || 0) * 100)}`;
 
       tr.innerHTML = `
         <td>
           <div class="lin-id-cell mono">
             <span class="lin-swatch" style="background:${color}"></span>
-            #${lin.lineage_id} ${roleBadge}
+            #${lin.lineage_id} <span class="niche-pill ${lin.niche}">${meta.short}</span>
           </div>
           <div class="share-bar-wrap">
             <div class="share-bar-fill" style="width:${Math.min(100, lin.share * 100)}%;background:${color}"></div>
@@ -381,11 +529,87 @@
         </td>
         <td class="mono">${lin.count} <span class="muted">(${sharePct}%)</span></td>
         <td class="mono">${lin.max_generation}</td>
-        <td class="mono">${lin.avg_food_eaten.toFixed(1)}</td>
+        <td class="mono">${dietTxt}</td>
         <td class="mono">${Math.round(lin.avg_vision_deg || 0)}°</td>
-        <td class="mono">${lin.avg_neurons.toFixed(1)}/${lin.avg_connections.toFixed(0)}</td>
+        <td class="mono">${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}</td>
       `;
       el.lineageTbody.appendChild(tr);
+    }
+  }
+
+  function renderTernary(snap) {
+    const cw = ternaryCanvas.width;
+    const ch = ternaryCanvas.height;
+    tctx.fillStyle = "#080c11";
+    tctx.fillRect(0, 0, cw, ch);
+
+    const padX = 56;
+    const topY = 26;
+    const botY = ch - 28;
+    const top = { x: cw * 0.5, y: topY };               // Herbivore (H=1)
+    const left = { x: padX, y: botY };                  // Scavenger (C=1)
+    const right = { x: cw - padX, y: botY };            // Predator (P=1)
+
+    // Subtle triangle gridlines (55% specialist threshold boundaries).
+    tctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    tctx.lineWidth = 1;
+    tctx.beginPath();
+    tctx.moveTo(top.x, top.y);
+    tctx.lineTo(left.x, left.y);
+    tctx.lineTo(right.x, right.y);
+    tctx.closePath();
+    tctx.stroke();
+
+    const toXY = (h, c, p) => ({
+      x: h * top.x + c * left.x + p * right.x,
+      y: h * top.y + c * left.y + p * right.y,
+    });
+
+    // Draw dashed specialist boundary lines at 0.55 on each axis.
+    tctx.setLineDash([3, 3]);
+    tctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+    const drawIso = (a, b) => {
+      const p1 = toXY(a[0], a[1], a[2]);
+      const p2 = toXY(b[0], b[1], b[2]);
+      tctx.beginPath();
+      tctx.moveTo(p1.x, p1.y);
+      tctx.lineTo(p2.x, p2.y);
+      tctx.stroke();
+    };
+    drawIso([0.55, 0.45, 0], [0.55, 0, 0.45]);
+    drawIso([0.45, 0.55, 0], [0, 0.55, 0.45]);
+    drawIso([0.45, 0, 0.55], [0, 0.45, 0.55]);
+    tctx.setLineDash([]);
+
+    // Corner labels.
+    tctx.font = "bold 11px ui-monospace, monospace";
+    tctx.textAlign = "center";
+    tctx.fillStyle = NICHE_META.herbivore.color;
+    tctx.fillText("HERBIVORE (H)", top.x, top.y - 11);
+    tctx.textAlign = "left";
+    tctx.fillStyle = NICHE_META.scavenger.color;
+    tctx.fillText("SCAVENGER (C)", left.x - 36, left.y + 16);
+    tctx.textAlign = "right";
+    tctx.fillStyle = NICHE_META.predator.color;
+    tctx.fillText("PREDATOR (P)", right.x + 36, right.y + 16);
+
+    // Plot every living organism inside the simplex.
+    for (const o of snap.organisms || []) {
+      const h = o.herbivory || 0;
+      const c = o.carrion || 0;
+      const p = o.carnivory || 0;
+      const pt = toXY(h, c, p);
+      const isSelected = o.id === selectedOrgID;
+      const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
+      tctx.fillStyle = dietColor(h, c, p, isSelected ? 1.0 : isHighlighted ? 0.95 : 0.52);
+      tctx.beginPath();
+      tctx.arc(pt.x, pt.y, isSelected ? 4.5 : isHighlighted ? 2.8 : 2.1, 0, Math.PI * 2);
+      tctx.fill();
+      if (isSelected) {
+        tctx.strokeStyle = "#fff";
+        tctx.lineWidth = 1.4;
+        tctx.stroke();
+      }
     }
   }
 
@@ -395,10 +619,9 @@
     const sx = cw / snap.width;
     const sy = ch / snap.height;
 
-    // Gradual day -> dusk -> night -> dawn map palette so time of day is immediately clear.
     const light = snap.daylight !== undefined ? snap.daylight : 1.0;
     const phase = snap.day_phase !== undefined ? snap.day_phase : 0.25;
-    const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0); // peaks cleanly at dawn/dusk
+    const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0);
 
     const bgR = Math.round(4 + light * 42 + twilight * 26);
     const bgG = Math.round(7 + light * 58 + twilight * 12);
@@ -406,11 +629,14 @@
     wctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
     wctx.fillRect(0, 0, cw, ch);
 
-    // Subtle spatial grid lines (brighter in day, dimmer at night).
+    wctx.save();
+    wctx.translate(cam.x, cam.y);
+    wctx.scale(cam.zoom, cam.zoom);
+
     wctx.strokeStyle = `rgba(${Math.round(90 + light * 90)}, ${Math.round(115 + light * 95)}, ${Math.round(145 + light * 80)}, ${(0.12 + light * 0.14).toFixed(3)})`;
-    wctx.lineWidth = 1;
+    wctx.lineWidth = 1 / cam.zoom;
     const step = snap.width >= 300 ? 40 : 20;
-    const scaleFactor = Math.max(0.62, Math.min(1.0, Math.min(sx, sy) / 4.0));
+    const pxPerUnit = Math.min(sx, sy);
     wctx.beginPath();
     for (let x = step; x < snap.width; x += step) {
       const px = x * sx;
@@ -424,7 +650,6 @@
     }
     wctx.stroke();
 
-    // Helper to draw circular zones seamlessly across toroidal edges.
     const drawZones = (zones, fillStyle, strokeStyle, dashed) => {
       if (!zones || zones.length === 0) return;
       wctx.fillStyle = fillStyle;
@@ -449,53 +674,54 @@
       wctx.setLineDash([]);
     };
 
-    // Render zones: abundant food (green), caves (slate stone), danger (red), hiding spots (cyan).
-    drawZones(snap.food_zones, "rgba(63, 185, 80, 0.08)", "rgba(63, 185, 80, 0.32)", true);
+    if (snap.food_zones) {
+      wctx.lineWidth = 1.5;
+      wctx.setLineDash([6, 5]);
+      for (const z of snap.food_zones) {
+        const fert = Math.max(0.08, Math.min(1.0, z.fertility !== undefined ? z.fertility : 1.0));
+        wctx.fillStyle = `rgba(63, 185, 80, ${(0.02 + fert * 0.11).toFixed(3)})`;
+        wctx.strokeStyle = `rgba(63, 185, 80, ${(0.12 + fert * 0.38).toFixed(3)})`;
+        const rx = z.radius * sx;
+        const ry = z.radius * sy;
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const cx = (z.x + ox * snap.width) * sx;
+            const cy = (z.y + oy * snap.height) * sy;
+            if (cx + rx < 0 || cx - rx > cw || cy + ry < 0 || cy - ry > ch) continue;
+            wctx.beginPath();
+            wctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+            wctx.fill();
+            wctx.stroke();
+          }
+        }
+      }
+      wctx.setLineDash([]);
+    }
+
     drawZones(snap.cave_zones, "rgba(148, 163, 184, 0.22)", "rgba(203, 213, 225, 0.72)", false);
     if (snap.cave_zones && snap.cave_zones.length > 0) {
       wctx.font = "bold 11px ui-monospace, monospace";
       wctx.fillStyle = "rgba(226, 232, 240, 0.65)";
       wctx.textAlign = "center";
       wctx.textBaseline = "middle";
-      for (const c of snap.cave_zones) {
-        wctx.fillText("CAVE", c.x * sx, c.y * sy);
-      }
+      for (const c of snap.cave_zones) wctx.fillText("CAVE", c.x * sx, c.y * sy);
     }
     drawZones(snap.danger_zones, "rgba(248, 81, 73, 0.22)", "rgba(248, 81, 73, 0.82)", false);
     drawZones(snap.refuge_zones, "rgba(56, 189, 248, 0.16)", "rgba(56, 189, 248, 0.82)", false);
 
-    // Render food with soft halos so regular and corpse food stand out clearly.
-    const foodHaloR = 5.0 * scaleFactor;
-    const foodCoreR = 2.8 * scaleFactor;
-    const corpseHaloR = 5.6 * scaleFactor;
-    const corpseCoreR = 3.2 * scaleFactor;
+    // Small crisp food pellets and corpses so organisms stand out cleanly.
+    const foodCoreR = Math.max(1.4, pxPerUnit * 0.50);
+    const corpseCoreR = Math.max(2.0, pxPerUnit * 0.72);
     for (const f of snap.foods) {
       const fx = f.x * sx;
       const fy = f.y * sy;
-      if (f.corpse) {
-        wctx.fillStyle = "rgba(250, 204, 21, 0.28)";
-        wctx.beginPath();
-        wctx.arc(fx, fy, corpseHaloR, 0, Math.PI * 2);
-        wctx.fill();
-
-        wctx.fillStyle = "#facc15";
-        wctx.beginPath();
-        wctx.arc(fx, fy, corpseCoreR, 0, Math.PI * 2);
-        wctx.fill();
-      } else {
-        wctx.fillStyle = "rgba(74, 222, 128, 0.25)";
-        wctx.beginPath();
-        wctx.arc(fx, fy, foodHaloR, 0, Math.PI * 2);
-        wctx.fill();
-
-        wctx.fillStyle = "#4ade80";
-        wctx.beginPath();
-        wctx.arc(fx, fy, foodCoreR, 0, Math.PI * 2);
-        wctx.fill();
-      }
+      wctx.fillStyle = f.corpse ? "rgba(250, 204, 21, 0.90)" : "rgba(74, 222, 128, 0.76)";
+      wctx.beginPath();
+      wctx.arc(fx, fy, f.corpse ? corpseCoreR : foodCoreR, 0, Math.PI * 2);
+      wctx.fill();
     }
 
-    // Draw vision cones for selected organism, highlighted lineage, or all when toggled on.
+    // Vision cones (and carrion scent ring for selected organism) colored uniformly by diet.
     for (const o of snap.organisms) {
       const isSelected = o.id === selectedOrgID;
       const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
@@ -506,18 +732,10 @@
       const vr = (o.vision_range || 18) * ((sx + sy) * 0.5);
       const halfAngle = (o.vision_angle || Math.PI) * 0.5;
       const fillAlpha = isSelected ? 0.16 : isHighlighted ? 0.08 : 0.035;
-      const strokeAlpha = isSelected ? 0.65 : isHighlighted ? 0.3 : 0.1;
+      const strokeAlpha = isSelected ? 0.65 : isHighlighted ? 0.30 : 0.10;
 
-      wctx.fillStyle = o.predator
-        ? `rgba(236, 72, 153, ${fillAlpha})`
-        : isSelected
-          ? `rgba(56, 189, 248, ${fillAlpha})`
-          : lineageColor(o.lineage_id, fillAlpha);
-      wctx.strokeStyle = o.predator
-        ? `rgba(244, 114, 182, ${strokeAlpha})`
-        : isSelected
-          ? `rgba(125, 211, 252, ${strokeAlpha})`
-          : lineageColor(o.lineage_id, strokeAlpha);
+      wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, fillAlpha);
+      wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, strokeAlpha);
       wctx.lineWidth = isSelected ? 1.4 : 0.8;
 
       wctx.beginPath();
@@ -530,69 +748,93 @@
       }
       wctx.fill();
       wctx.stroke();
+
+      if (isSelected) {
+        // 5 eye-sector dividers.
+        wctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        wctx.lineWidth = 0.9;
+        wctx.beginPath();
+        for (let sec = 1; sec < 5; sec++) {
+          const a = o.heading - halfAngle + (sec / 5) * (halfAngle * 2);
+          wctx.moveTo(px, py);
+          wctx.lineTo(px + Math.cos(a) * vr, py + Math.sin(a) * vr);
+        }
+        wctx.stroke();
+
+        // Dashed night-proof carrion scent range ring.
+        const sr = (o.scent_range || 0) * ((sx + sy) * 0.5);
+        if (sr > 2) {
+          wctx.setLineDash([4, 4]);
+          wctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
+          wctx.lineWidth = 1.0 / cam.zoom;
+          wctx.beginPath();
+          wctx.arc(px, py, sr, 0, Math.PI * 2);
+          wctx.stroke();
+          wctx.setLineDash([]);
+        }
+      }
     }
 
-    // Render organisms: prey (darts), scavengers (amber kites), predators (magenta chevrons), with eyes.
+    // Organisms colored smoothly by diet simplex (H=green/teal, C=amber, P=pink).
     for (const o of snap.organisms) {
       const px = o.x * sx;
       const py = o.y * sy;
-      const eNorm = Math.max(0.2, Math.min(1.0, o.energy / o.max_energy));
+      const eNorm = Math.max(0.25, Math.min(1.0, o.energy / o.max_energy));
       const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
       const isDimmed = highlightedLineageID !== null && !isHighlighted;
-      const baseR = (o.predator ? 6.4 : o.scavenger ? 5.1 : 4.2) * scaleFactor;
-      const r = (isHighlighted ? baseR + 1.2 : baseR) + eNorm * 2.2 * scaleFactor;
+      const dietBulk = 1.0 + 0.10 * (o.carrion || 0) + 0.35 * (o.carnivory || 0);
+      const bodyScale = (o.body_size || 1.0) * (0.68 + 0.32 * (o.maturity !== undefined ? o.maturity : 1.0));
+      const r = (1.72 * dietBulk * bodyScale + (isHighlighted ? 0.45 : 0) + eNorm * 0.32) * pxPerUnit;
       const cos = Math.cos(o.heading);
       const sin = Math.sin(o.heading);
 
-      const alpha = isDimmed ? 0.16 : isHighlighted ? 1.0 : o.predator || o.scavenger ? 0.95 : 0.45 + eNorm * 0.55;
-      wctx.fillStyle = o.predator
-        ? `rgba(236, 72, 153, ${alpha})`
-        : o.scavenger
-          ? `rgba(245, 158, 11, ${alpha})`
-          : lineageColor(o.lineage_id, alpha);
+      if (o.sprinting && !isDimmed) {
+        wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, 0.72);
+        wctx.lineWidth = Math.max(1.2, pxPerUnit * 0.5);
+        wctx.beginPath();
+        wctx.moveTo(px - cos * r * 0.9, py - sin * r * 0.9);
+        wctx.lineTo(px - cos * r * 2.5, py - sin * r * 2.5);
+        wctx.stroke();
+      }
+
+      const alpha = isDimmed ? 0.13 : isHighlighted ? 1.0 : 0.72 + eNorm * 0.28;
+      wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, alpha);
 
       wctx.beginPath();
-      if (o.predator) {
-        // Sharp notched hunter chevron.
-        wctx.moveTo(px + cos * r * 1.55, py + sin * r * 1.55);
+      if (o.niche === "predator") {
+        wctx.moveTo(px + cos * r * 1.5, py + sin * r * 1.5);
         wctx.lineTo(px - cos * r * 0.95 - sin * r * 0.95, py - sin * r * 0.95 + cos * r * 0.95);
         wctx.lineTo(px - cos * r * 0.35, py - sin * r * 0.35);
         wctx.lineTo(px - cos * r * 0.95 + sin * r * 0.95, py - sin * r * 0.95 - cos * r * 0.95);
-      } else if (o.scavenger) {
-        // Sleek four-point kite/diamond.
-        wctx.moveTo(px + cos * r * 1.4, py + sin * r * 1.4);
+      } else if (o.niche === "scavenger") {
+        wctx.moveTo(px + cos * r * 1.38, py + sin * r * 1.38);
         wctx.lineTo(px - sin * r * 0.85, py + cos * r * 0.85);
-        wctx.lineTo(px - cos * r * 1.1, py - sin * r * 1.1);
+        wctx.lineTo(px - cos * r * 1.08, py - sin * r * 1.08);
         wctx.lineTo(px + sin * r * 0.85, py - cos * r * 0.85);
+      } else if (o.niche === "omnivore") {
+        wctx.moveTo(px + cos * r * 1.35, py + sin * r * 1.35);
+        wctx.lineTo(px + cos * r * 0.3 - sin * r * 0.88, py + sin * r * 0.3 + cos * r * 0.88);
+        wctx.lineTo(px - cos * r * 0.95 - sin * r * 0.55, py - sin * r * 0.95 + cos * r * 0.55);
+        wctx.lineTo(px - cos * r * 0.95 + sin * r * 0.55, py - sin * r * 0.95 - cos * r * 0.55);
+        wctx.lineTo(px + cos * r * 0.3 + sin * r * 0.88, py + sin * r * 0.3 - cos * r * 0.88);
       } else {
-        wctx.moveTo(px + cos * r * 1.45, py + sin * r * 1.45);
+        wctx.moveTo(px + cos * r * 1.4, py + sin * r * 1.4);
         wctx.lineTo(px - cos * r - sin * r * 0.72, py - sin * r + cos * r * 0.72);
         wctx.lineTo(px - cos * r + sin * r * 0.72, py - sin * r - cos * r * 0.72);
       }
       wctx.closePath();
       wctx.fill();
 
-      if (o.predator && !isDimmed) {
-        wctx.strokeStyle = isHighlighted ? "#ffffff" : "rgba(255, 255, 255, 0.85)";
-        wctx.lineWidth = isHighlighted ? 1.8 : 1.1;
-        wctx.stroke();
-      } else if (o.scavenger && !isDimmed) {
-        wctx.strokeStyle = isHighlighted ? "#ffffff" : "rgba(254, 240, 138, 0.85)";
-        wctx.lineWidth = isHighlighted ? 1.6 : 1.0;
-        wctx.stroke();
-      } else if (isHighlighted) {
-        wctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
-        wctx.lineWidth = 1.2;
-        wctx.stroke();
-      }
-
-      // Draw two eyes whose spread reflects narrow (forward binocular) vs. wide (side-mounted) FOV.
       if (!isDimmed) {
+        wctx.strokeStyle = isHighlighted ? "#ffffff" : "rgba(8, 12, 17, 0.65)";
+        wctx.lineWidth = (isHighlighted ? 1.8 : 0.95) / cam.zoom;
+        wctx.stroke();
+
         const fovFrac = Math.max(0.1, Math.min(1, (o.vision_angle || Math.PI) / (Math.PI * 2)));
-        const eyeSpread = 0.25 + fovFrac * 0.85; // radians off nose
-        const eyeDist = r * (o.predator ? 0.78 : 0.72);
-        const eyeR = (o.predator ? 1.5 : 1.15) * scaleFactor;
-        wctx.fillStyle = o.predator ? "#fef08a" : "#ffffff";
+        const eyeSpread = 0.25 + fovFrac * 0.85;
+        const eyeDist = r * 0.72;
+        const eyeR = Math.max(0.9, r * 0.21);
+        wctx.fillStyle = "#ffffff";
         for (const side of [-1, 1]) {
           const ea = o.heading + side * eyeSpread;
           wctx.beginPath();
@@ -603,14 +845,15 @@
 
       if (o.id === selectedOrgID) {
         wctx.strokeStyle = "#ffffff";
-        wctx.lineWidth = 2;
+        wctx.lineWidth = 2 / cam.zoom;
         wctx.beginPath();
-        wctx.arc(px, py, r + 6, 0, Math.PI * 2);
+        wctx.arc(px, py, r + 5 / cam.zoom, 0, Math.PI * 2);
         wctx.stroke();
       }
     }
 
-    // Gradual twilight / night atmospheric wash over the world map.
+    wctx.restore();
+
     if (twilight > 0.02) {
       wctx.fillStyle = `rgba(245, 130, 55, ${(twilight * 0.10).toFixed(3)})`;
       wctx.fillRect(0, 0, cw, ch);
@@ -621,7 +864,6 @@
       wctx.fillRect(0, 0, cw, ch);
     }
 
-    // Crisp on-map Day/Night HUD badge in the top-right corner of the canvas.
     let phaseName = "DAY";
     let phaseIcon = "☀";
     let accent = "#fde047";
@@ -639,29 +881,29 @@
       accent = "#a5b4fc";
     }
 
-    const hudW = 128;
-    const hudH = 38;
-    const hudX = cw - hudW - 14;
-    const hudY = 14;
-    wctx.fillStyle = "rgba(11, 15, 22, 0.78)";
+    const hudW = 216;
+    const hudH = 48;
+    const hudX = cw - hudW - 18;
+    const hudY = 18;
+    wctx.fillStyle = "rgba(11, 15, 22, 0.82)";
     wctx.strokeStyle = accent;
-    wctx.lineWidth = 1.2;
+    wctx.lineWidth = 1.6;
     wctx.beginPath();
-    wctx.roundRect(hudX, hudY, hudW, hudH, 8);
+    wctx.roundRect(hudX, hudY, hudW, hudH, 10);
     wctx.fill();
     wctx.stroke();
 
-    wctx.font = "bold 12px ui-monospace, monospace";
+    wctx.font = "bold 15px ui-monospace, monospace";
     wctx.fillStyle = accent;
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1}`, hudX + 10, hudY + 14);
+    const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort}`, hudX + 12, hudY + 18);
 
-    // Daylight progress bar inside the on-map HUD.
-    const barX = hudX + 10;
-    const barY = hudY + 26;
-    const barW = hudW - 20;
-    const barH = 5;
+    const barX = hudX + 12;
+    const barY = hudY + 33;
+    const barW = hudW - 24;
+    const barH = 6;
     wctx.fillStyle = "rgba(148, 163, 184, 0.25)";
     wctx.fillRect(barX, barY, barW, barH);
     wctx.fillStyle = accent;
@@ -673,39 +915,43 @@
     const ch = chartCanvas.height;
     cctx.fillStyle = "#080c11";
     cctx.fillRect(0, 0, cw, ch);
-
     if (history.length < 2) return;
-
-    let maxVal = 10;
-    for (const pt of history) {
-      if (pt.prey > maxVal) maxVal = pt.prey;
-      if (pt.predsScaled > maxVal) maxVal = pt.predsScaled;
-      if (pt.scavsScaled > maxVal) maxVal = pt.scavsScaled;
-      if (pt.lineages > maxVal) maxVal = pt.lineages;
-    }
 
     const padX = 8;
     const padY = 12;
     const plotW = cw - padX * 2;
     const plotH = ch - padY * 2;
 
-    const drawSeries = (key, color) => {
-      cctx.strokeStyle = color;
-      cctx.lineWidth = 1.8;
+    const seriesValues = {};
+    let globalMax = 1;
+    for (const n of NICHES) {
+      const vals = history.map((pt) => (chartMode === "lineages" ? pt.lineages[n] : pt.counts[n]));
+      seriesValues[n] = vals;
+      for (const v of vals) {
+        if (v > globalMax) globalMax = v;
+      }
+    }
+
+    const drawSeries = (n) => {
+      const vals = seriesValues[n];
+      let localMax = 1;
+      for (const v of vals) if (v > localMax) localMax = v;
+      const denom = chartMode === "norm" ? localMax : chartMode === "log" ? Math.log10(globalMax + 1) : globalMax;
+
+      cctx.strokeStyle = NICHE_META[n].color;
+      cctx.lineWidth = 1.9;
       cctx.beginPath();
-      for (let i = 0; i < history.length; i++) {
-        const x = padX + (i / (history.length - 1)) * plotW;
-        const y = padY + plotH - (history[i][key] / maxVal) * plotH;
+      for (let i = 0; i < vals.length; i++) {
+        const x = padX + (i / (vals.length - 1)) * plotW;
+        const raw = chartMode === "log" ? Math.log10(vals[i] + 1) : vals[i];
+        const y = padY + plotH - (raw / (denom || 1)) * plotH;
         if (i === 0) cctx.moveTo(x, y);
         else cctx.lineTo(x, y);
       }
       cctx.stroke();
     };
 
-    drawSeries("prey", "#38bdf8");
-    drawSeries("predsScaled", "#ec4899");
-    drawSeries("scavsScaled", "#f59e0b");
-    drawSeries("lineages", "#3fb950");
+    for (const n of NICHES) drawSeries(n);
   }
 
   function renderInspector(detail) {
@@ -721,16 +967,32 @@
     el.insEmpty.classList.add("hidden");
     el.insBody.classList.remove("hidden");
 
-    const roleLabel = detail.predator ? "Pred" : detail.scavenger ? "Scav" : "Prey";
-    el.insId.textContent = `#${detail.id} [${roleLabel}]`;
+    const hPct = Math.round((detail.herbivory || 0) * 100);
+    const cPct = Math.round((detail.carrion || 0) * 100);
+    const pPct = Math.max(0, 100 - hPct - cPct);
+    const niche = detail.niche || "omnivore";
+    const meta = NICHE_META[niche] || NICHE_META.omnivore;
+
+    el.insId.textContent = `#${detail.id}`;
+    el.insNichePill.textContent = meta.label;
+    el.insNichePill.className = `niche-pill ${niche}`;
+    el.insBarH.style.width = `${hPct}%`;
+    el.insBarC.style.width = `${cPct}%`;
+    el.insBarP.style.width = `${pPct}%`;
+    el.insDietText.textContent = `Herb ${hPct}% · Carrion ${cPct}% · Carn ${pPct}%`;
+
     el.insLineage.textContent = `#${detail.lineage_id}`;
-    el.insLineage.style.color = lineageColor(detail.lineage_id);
-    el.insGen.textContent = String(detail.generation);
-    el.insAge.textContent = String(detail.age);
+    el.insLineage.style.color = dietColor(detail.herbivory, detail.carrion, detail.carnivory, 1);
+    el.insGenAge.textContent = `g${detail.generation} / ${detail.age}`;
     el.insEnergy.textContent = `${detail.energy.toFixed(1)} / ${detail.max_energy.toFixed(0)}`;
+    el.insStamina.textContent = `${Math.round(detail.stamina || 0)}%${detail.sprinting ? " ⚡" : ""}`;
+    const mat = detail.maturity !== undefined ? detail.maturity : 1.0;
+    const stageStr = mat >= 1.0 ? "Adult" : `Juv ${Math.round(mat * 100)}%`;
+    el.insStage.textContent = `${stageStr} · ${(detail.body_size || 1).toFixed(2)}×`;
     el.insFk.textContent = `${detail.food_eaten} / ${detail.offspring}`;
     const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
-    el.insVision.textContent = `${deg}° · r${(detail.vision_range || 0).toFixed(1)}`;
+    el.insVision.textContent = `${deg}° r${(detail.vision_range || 0).toFixed(0)} / s${(detail.scent_range || 0).toFixed(0)}`;
+    el.insCombat.textContent = `${(detail.bite_damage || 0).toFixed(0)} / ${detail.can_hide ? "Yes" : "No"}`;
     el.insMetab.textContent = detail.genome.metabolism.toFixed(2);
     el.insTopo.textContent = `${detail.neurons}N (${detail.hidden}H) · ${detail.connections}E`;
 
@@ -764,18 +1026,15 @@
     const layoutCol = (list, x) => {
       const count = list.length;
       for (let i = 0; i < count; i++) {
-        const y = ((i + 1) / (count + 1)) * (ch - 20) + 10;
+        const y = ((i + 1) / (count + 1)) * (ch - 18) + 9;
         posByIdx.set(list[i].idx, { x, y, item: list[i] });
       }
     };
 
-    layoutCol(inputs, 54);
-    if (hidden.length > 0) {
-      layoutCol(hidden, cw * 0.5);
-    }
-    layoutCol(outputs, cw - 54);
+    layoutCol(inputs, 56);
+    if (hidden.length > 0) layoutCol(hidden, cw * 0.5);
+    layoutCol(outputs, cw - 56);
 
-    // Draw connections (dashed if reading previous-tick state).
     for (const c of conns) {
       const from = posByIdx.get(c.from);
       const to = posByIdx.get(c.to);
@@ -785,14 +1044,14 @@
       const isDelayed = c.from >= numInputs;
       bctx.strokeStyle =
         c.weight >= 0
-          ? `rgba(56, 189, 248, ${0.25 + mag * 0.7})`
-          : `rgba(248, 113, 113, ${0.25 + mag * 0.7})`;
-      bctx.lineWidth = 0.8 + mag * 2.0;
+          ? `rgba(56, 189, 248, ${0.22 + mag * 0.72})`
+          : `rgba(248, 113, 113, ${0.22 + mag * 0.72})`;
+      bctx.lineWidth = 0.75 + mag * 1.9;
       bctx.setLineDash(isDelayed ? [4, 3] : []);
 
       bctx.beginPath();
       if (c.from === c.to) {
-        bctx.arc(from.x, from.y - 11, 7, 0, Math.PI * 2);
+        bctx.arc(from.x, from.y - 10, 6.5, 0, Math.PI * 2);
       } else {
         bctx.moveTo(from.x, from.y);
         bctx.lineTo(to.x, to.y);
@@ -801,8 +1060,7 @@
     }
     bctx.setLineDash([]);
 
-    // Draw neurons and I/O labels.
-    bctx.font = "10px ui-monospace, monospace";
+    bctx.font = "9.5px ui-monospace, monospace";
     bctx.textBaseline = "middle";
 
     for (const [idx, p] of posByIdx.entries()) {
@@ -810,13 +1068,13 @@
       const fill =
         act >= 0
           ? `rgb(${Math.round(30 + act * 40)}, ${Math.round(80 + act * 140)}, ${Math.round(120 + act * 130)})`
-          : `rgb(${Math.round(100 - act * 145)}, ${Math.round(50)}, ${Math.round(70)})`;
+          : `rgb(${Math.round(100 - act * 145)}, 50, 70)`;
 
       bctx.fillStyle = fill;
       bctx.strokeStyle = "#e6edf3";
-      bctx.lineWidth = 1.2;
+      bctx.lineWidth = 1.1;
       bctx.beginPath();
-      bctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+      bctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2);
       bctx.fill();
       bctx.stroke();
 
@@ -824,13 +1082,13 @@
         const label = (detail.input_names && detail.input_names[idx]) || `in${idx}`;
         bctx.fillStyle = "#8b9bb0";
         bctx.textAlign = "right";
-        bctx.fillText(label.slice(0, 7), p.x - 10, p.y);
+        bctx.fillText(label.slice(0, 7), p.x - 8, p.y);
       } else if (idx < hiddenStart) {
         const outIdx = idx - numInputs;
         const label = (detail.output_names && detail.output_names[outIdx]) || `out${outIdx}`;
         bctx.fillStyle = "#8b9bb0";
         bctx.textAlign = "left";
-        bctx.fillText(label, p.x + 10, p.y);
+        bctx.fillText(label, p.x + 8, p.y);
       }
     }
   }
@@ -845,10 +1103,9 @@
       latestSnapshot = snap;
       updateUI(snap);
       renderWorld(snap);
+      renderTernary(snap);
       renderChart();
-      if (selectedOrgID) {
-        await fetchSelectedOrganism();
-      }
+      if (selectedOrgID) await fetchSelectedOrganism();
     } catch (err) {
       console.error("snapshot poll error:", err);
     } finally {

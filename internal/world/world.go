@@ -15,22 +15,30 @@ const (
 	DefaultDangerZoneCount = 5
 	DefaultRefugeZoneCount = 50
 	DefaultCaveZoneCount   = 4
+
+	// NumVisionSectors is the number of angular visual slices across an organism's FOV cone.
+	NumVisionSectors = 5
+
+	// CorpseDecayTicks is how long an uneaten carcass persists before decomposing into soil nutrients.
+	CorpseDecayTicks = 450
 )
 
-// Zone represents a circular region in the world (fertile food area or lethal danger area).
+// Zone represents a circular region in the world (fertile food area, danger area, refuge, or cave).
 type Zone struct {
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Radius float64 `json:"radius"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Radius    float64 `json:"radius"`
+	Fertility float64 `json:"fertility,omitempty"` // Live [0, 1] fertility for abundant food zones
 }
 
-// Food represents an edible energy unit at a continuous 2D coordinate.
+// Food represents an edible energy unit (natural plant or carcass) at a continuous 2D coordinate.
 type Food struct {
 	ID     uint64  `json:"id"`
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`
 	Energy float64 `json:"energy"`
 	Corpse bool    `json:"corpse,omitempty"`
+	Age    uint16  `json:"age,omitempty"`
 }
 
 // SpatialGrid partitions 2D toroidal space into uniform cells for fast neighbor queries.
@@ -169,7 +177,7 @@ type World struct {
 	foodGrid *SpatialGrid
 }
 
-// New creates a World with 5 fertile food zones, 5 danger zones, and an initial food supply.
+// New creates a World with 4 corner caves, 5 depleting fertile zones, 5 danger zones, 50 hiding spots, and initial food.
 func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand.Rand) *World {
 	maxFood := int((width / FoodTileSize) * (height / FoodTileSize) * foodDensity)
 	if foodDensity > 0 && maxFood < 1 {
@@ -194,7 +202,6 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 	refugeRadius := math.Max(4.0, math.Min(6.2, minDim*0.016))
 	caveRadius := minDim * 0.06 // ~24 units in each corner on a 400x400 world
 
-	// Place the 4 predator caves tucked into the 4 corners of the map.
 	margin := caveRadius * 1.15
 	w.CaveZones = []Zone{
 		{X: margin, Y: margin, Radius: caveRadius},
@@ -204,6 +211,10 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 	}
 
 	w.FoodZones = w.placeZones(DefaultFoodZoneCount, foodRadius, w.CaveZones, rng)
+	for i := range w.FoodZones {
+		w.FoodZones[i].Fertility = 0.65 + rng.Float64()*0.35
+	}
+
 	avoidForDanger := make([]Zone, 0, len(w.FoodZones)+len(w.CaveZones))
 	avoidForDanger = append(avoidForDanger, w.CaveZones...)
 	avoidForDanger = append(avoidForDanger, w.FoodZones...)
@@ -211,7 +222,7 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 	w.RefugeZones = w.placeZones(DefaultRefugeZoneCount, refugeRadius, w.CaveZones, rng)
 
 	for i := 0; i < maxFood; i++ {
-		w.spawnFood(rng)
+		w.spawnFood(rng, false)
 	}
 	w.RebuildFoodIndex()
 	return w
@@ -220,58 +231,99 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 func (w *World) placeZones(count int, radius float64, avoid []Zone, rng *rand.Rand) []Zone {
 	zones := make([]Zone, 0, count)
 	for i := 0; i < count; i++ {
-		best := Zone{
-			X:      rng.Float64() * w.Width,
-			Y:      rng.Float64() * w.Height,
-			Radius: radius,
-		}
-		bestClearance := -1e9
-
-		// Pick the best-spaced candidate from deterministic random trials.
-		for attempt := 0; attempt < 40; attempt++ {
-			cand := Zone{
-				X:      rng.Float64() * w.Width,
-				Y:      rng.Float64() * w.Height,
-				Radius: radius,
-			}
-			minClearance := 1e9
-			for _, z := range zones {
-				dx, dy := w.Delta(cand.X, cand.Y, z.X, z.Y)
-				c := math.Hypot(dx, dy) - (cand.Radius + z.Radius)
-				if c < minClearance {
-					minClearance = c
-				}
-			}
-			for _, z := range avoid {
-				dx, dy := w.Delta(cand.X, cand.Y, z.X, z.Y)
-				c := math.Hypot(dx, dy) - (cand.Radius + z.Radius)
-				// Strongly penalize overlapping avoided zones (e.g., caves) so refuges never sit inside them.
-				if c < 0 {
-					c -= 1000
-				}
-				if c < minClearance {
-					minClearance = c
-				}
-			}
-			if minClearance > bestClearance {
-				bestClearance = minClearance
-				best = cand
-			}
-		}
-		zones = append(zones, best)
+		zones = append(zones, w.placeOneZone(radius, zones, avoid, rng))
 	}
 	return zones
 }
 
-func (w *World) spawnFood(rng *rand.Rand) {
+func (w *World) placeOneZone(radius float64, siblings, avoid []Zone, rng *rand.Rand) Zone {
+	best := Zone{
+		X:      rng.Float64() * w.Width,
+		Y:      rng.Float64() * w.Height,
+		Radius: radius,
+	}
+	bestClearance := -1e9
+
+	for attempt := 0; attempt < 40; attempt++ {
+		cand := Zone{
+			X:      rng.Float64() * w.Width,
+			Y:      rng.Float64() * w.Height,
+			Radius: radius,
+		}
+		minClearance := 1e9
+		for _, z := range siblings {
+			dx, dy := w.Delta(cand.X, cand.Y, z.X, z.Y)
+			c := math.Hypot(dx, dy) - (cand.Radius + z.Radius)
+			if c < minClearance {
+				minClearance = c
+			}
+		}
+		for _, z := range avoid {
+			dx, dy := w.Delta(cand.X, cand.Y, z.X, z.Y)
+			c := math.Hypot(dx, dy) - (cand.Radius + z.Radius)
+			if c < 0 {
+				c -= 1000
+			}
+			if c < minClearance {
+				minClearance = c
+			}
+		}
+		if minClearance > bestClearance {
+			bestClearance = minClearance
+			best = cand
+		}
+	}
+	return best
+}
+
+func (w *World) relocateFoodZone(idx int, rng *rand.Rand) {
+	siblings := make([]Zone, 0, len(w.FoodZones)-1)
+	for i, z := range w.FoodZones {
+		if i != idx {
+			siblings = append(siblings, z)
+		}
+	}
+	avoid := make([]Zone, 0, len(w.CaveZones)+len(w.DangerZones))
+	avoid = append(avoid, w.CaveZones...)
+	avoid = append(avoid, w.DangerZones...)
+
+	nz := w.placeOneZone(w.FoodZones[idx].Radius, siblings, avoid, rng)
+	nz.Fertility = 0.25
+	w.FoodZones[idx] = nz
+}
+
+func (w *World) spawnFood(rng *rand.Rand, depleteZone bool) {
 	var x, y float64
+	chosenZone := -1
+
+	totalFert := 0.0
+	for _, z := range w.FoodZones {
+		if z.Fertility > 0.05 {
+			totalFert += z.Fertility
+		}
+	}
+
 	for attempt := 0; attempt < 8; attempt++ {
-		// 80% of natural food spawns inside one of the fertile zones; 20% spawns across the open world.
-		if len(w.FoodZones) > 0 && rng.Float64() < 0.80 {
-			z := w.FoodZones[rng.IntN(len(w.FoodZones))]
-			angle := rng.Float64() * 2 * math.Pi
-			dist := math.Sqrt(rng.Float64()) * z.Radius
-			x, y = w.Wrap(z.X+math.Cos(angle)*dist, z.Y+math.Sin(angle)*dist)
+		chosenZone = -1
+		if totalFert > 0 && rng.Float64() < 0.80 {
+			pick := rng.Float64() * totalFert
+			acc := 0.0
+			for i, z := range w.FoodZones {
+				if z.Fertility <= 0.05 {
+					continue
+				}
+				acc += z.Fertility
+				if pick <= acc || i == len(w.FoodZones)-1 {
+					chosenZone = i
+					break
+				}
+			}
+			if chosenZone >= 0 {
+				z := w.FoodZones[chosenZone]
+				angle := rng.Float64() * 2 * math.Pi
+				dist := math.Sqrt(rng.Float64()) * z.Radius
+				x, y = w.Wrap(z.X+math.Cos(angle)*dist, z.Y+math.Sin(angle)*dist)
+			}
 		} else {
 			x = rng.Float64() * w.Width
 			y = rng.Float64() * w.Height
@@ -280,10 +332,18 @@ func (w *World) spawnFood(rng *rand.Rand) {
 			break
 		}
 	}
+
+	if depleteZone && chosenZone >= 0 {
+		w.FoodZones[chosenZone].Fertility -= 0.0038
+		if w.FoodZones[chosenZone].Fertility < 0 {
+			w.FoodZones[chosenZone].Fertility = 0
+		}
+	}
+
 	w.AddFood(x, y, w.FoodEnergy, false)
 }
 
-// AddFood places a food pellet at (x, y) (wrapped to world bounds).
+// AddFood places a food pellet or carcass at (x, y) (wrapped to world bounds).
 func (w *World) AddFood(x, y, energy float64, corpse bool) {
 	if energy <= 0 {
 		return
@@ -310,12 +370,6 @@ func (w *World) InCaveZone(x, y float64) bool {
 	return false
 }
 
-// NearestCaveInCone returns the signed vector to the nearest cave visible within the vision cone
-// (or any cave the organism is already inside) and the distance to its edge.
-func (w *World) NearestCaveInCone(x, y, heading, halfFOV, maxRange float64) (dx, dy, edgeDist float64, found bool) {
-	return w.nearestZoneInCone(w.CaveZones, x, y, heading, halfFOV, maxRange)
-}
-
 // InRefugeZone reports whether (x, y) lies inside any hiding spot.
 func (w *World) InRefugeZone(x, y float64) bool {
 	for _, z := range w.RefugeZones {
@@ -327,46 +381,15 @@ func (w *World) InRefugeZone(x, y float64) bool {
 	return false
 }
 
-// NearestRefugeInCone returns the signed vector to the nearest hiding spot visible within the vision cone
-// (or any hiding spot the organism is already inside) and the distance to its edge.
-func (w *World) NearestRefugeInCone(x, y, heading, halfFOV, maxRange float64) (dx, dy, edgeDist float64, found bool) {
-	return w.nearestZoneInCone(w.RefugeZones, x, y, heading, halfFOV, maxRange)
-}
-
-// NearestDangerInCone returns the signed vector to the nearest danger zone visible within the vision cone
-// (or any danger zone the organism is already inside) and the distance to its edge.
-func (w *World) NearestDangerInCone(x, y, heading, halfFOV, maxRange float64) (dx, dy, edgeDist float64, found bool) {
-	return w.nearestZoneInCone(w.DangerZones, x, y, heading, halfFOV, maxRange)
-}
-
-func (w *World) nearestZoneInCone(zones []Zone, x, y, heading, halfFOV, maxRange float64) (dx, dy, edgeDist float64, found bool) {
-	bestEdge := maxRange
-	for _, z := range zones {
-		zdx, zdy := w.Delta(x, y, z.X, z.Y)
-		centerDist := math.Hypot(zdx, zdy)
-		ed := centerDist - z.Radius
-		if ed < 0 {
-			ed = 0
-		}
-		if ed > bestEdge {
-			continue
-		}
-		// Inside a zone is always felt; outside requires the zone edge to intersect the vision cone.
-		if ed > 0 && halfFOV < math.Pi {
-			rel := math.Abs(wrapAngle(math.Atan2(zdy, zdx) - heading))
-			angHalf := math.Asin(math.Min(1.0, z.Radius/centerDist))
-			if rel > halfFOV+angHalf {
-				continue
-			}
-		}
-		if !found || ed < bestEdge {
-			found = true
-			bestEdge = ed
-			dx = zdx
-			dy = zdy
+// InDangerZone reports whether (x, y) lies inside any danger zone.
+func (w *World) InDangerZone(x, y float64) bool {
+	for _, z := range w.DangerZones {
+		dx, dy := w.Delta(x, y, z.X, z.Y)
+		if dx*dx+dy*dy <= z.Radius*z.Radius {
+			return true
 		}
 	}
-	return dx, dy, bestEdge, found
+	return false
 }
 
 // PushOutOfRefuges moves a body of bodyRadius cleanly outside any hiding spot it overlaps.
@@ -384,40 +407,6 @@ func (w *World) PushOutOfRefuges(x, y, bodyRadius float64) (float64, float64) {
 		}
 	}
 	return x, y
-}
-
-// InDangerZone reports whether (x, y) lies inside any danger zone.
-func (w *World) InDangerZone(x, y float64) bool {
-	for _, z := range w.DangerZones {
-		dx, dy := w.Delta(x, y, z.X, z.Y)
-		if dx*dx+dy*dy <= z.Radius*z.Radius {
-			return true
-		}
-	}
-	return false
-}
-
-// NearestDanger returns the signed vector to the nearest danger zone center and the distance
-// to its edge (0 if inside) when within maxRange of the zone's edge.
-func (w *World) NearestDanger(x, y, maxRange float64) (dx, dy, edgeDist float64, found bool) {
-	bestEdge := maxRange
-	for _, z := range w.DangerZones {
-		zdx, zdy := w.Delta(x, y, z.X, z.Y)
-		centerDist := math.Hypot(zdx, zdy)
-		ed := centerDist - z.Radius
-		if ed < 0 {
-			ed = 0
-		}
-		if ed <= bestEdge {
-			if !found || ed < bestEdge {
-				found = true
-				bestEdge = ed
-				dx = zdx
-				dy = zdy
-			}
-		}
-	}
-	return dx, dy, bestEdge, found
 }
 
 // Wrap maps (x, y) into [0, Width) x [0, Height) using toroidal wrap-around.
@@ -461,8 +450,7 @@ func (w *World) RebuildFoodIndex() {
 }
 
 // NearestFood finds the closest active food item within maxRange of (x, y)
-// and also counts how many active food items are visible within maxRange.
-// Returns idx == -1 if no food is in range.
+// and counts how many active food items are visible within maxRange.
 func (w *World) NearestFood(x, y, maxRange float64) (idx int, dx, dy, dist float64, count int) {
 	idx = -1
 	bestDistSq := maxRange * maxRange
@@ -521,12 +509,16 @@ func (w *World) NearestFoodByKind(x, y, maxRange float64, wantCorpse bool) (idx 
 	return idx, dx, dy, dist
 }
 
-// NearestFoodInCone finds the closest active food item matching wantCorpse within maxRange
-// and inside the organism's vision cone [heading-halfFOV, heading+halfFOV].
-func (w *World) NearestFoodInCone(x, y, heading, halfFOV, maxRange float64, wantCorpse bool) (idx int, dx, dy, dist float64) {
-	idx = -1
-	bestDistSq := maxRange * maxRange
-	rangeSq := bestDistSq
+// SenseFoodSectors projects matching food (plant or corpse) within the creature's vision cone
+// onto NumVisionSectors angular slices, returning the closest proximity [0, 1] per sector.
+func (w *World) SenseFoodSectors(x, y, heading, halfFOV, maxRange float64, wantCorpse bool) [NumVisionSectors]float64 {
+	var sectors [NumVisionSectors]float64
+	if maxRange <= 0 || halfFOV <= 0 {
+		return sectors
+	}
+	rangeSq := maxRange * maxRange
+	invRange := 1.0 / maxRange
+	invFOV := 1.0 / (2.0 * halfFOV)
 
 	w.foodGrid.VisitRange(x, y, maxRange, func(i int) {
 		f := w.Foods[i]
@@ -538,23 +530,68 @@ func (w *World) NearestFoodInCone(x, y, heading, halfFOV, maxRange float64, want
 		if d2 > rangeSq {
 			return
 		}
-		if halfFOV < math.Pi && d2 > 1e-12 {
-			if math.Abs(wrapAngle(math.Atan2(fdy, fdx)-heading)) > halfFOV {
-				return
-			}
+		rel := wrapAngle(math.Atan2(fdy, fdx) - heading)
+		if math.Abs(rel) > halfFOV {
+			return
 		}
-		if d2 < bestDistSq || (d2 == bestDistSq && (idx < 0 || f.ID < w.Foods[idx].ID)) {
-			bestDistSq = d2
-			idx = i
-			dx = fdx
-			dy = fdy
+		sec := int((rel + halfFOV) * invFOV * float64(NumVisionSectors))
+		if sec >= NumVisionSectors {
+			sec = NumVisionSectors - 1
+		}
+		if sec < 0 {
+			sec = 0
+		}
+		prox := 1.0 - math.Sqrt(d2)*invRange
+		if prox > sectors[sec] {
+			sectors[sec] = prox
 		}
 	})
+	return sectors
+}
 
-	if idx >= 0 {
-		dist = math.Sqrt(bestDistSq)
+// SenseEnvironmentSectors projects danger zones (negative) and shelters (positive) within
+// the organism's vision cone onto NumVisionSectors slices in [-1, 1].
+func (w *World) SenseEnvironmentSectors(x, y, heading, halfFOV, maxRange float64, shelters []Zone) [NumVisionSectors]float64 {
+	var sectors [NumVisionSectors]float64
+	if maxRange <= 0 || halfFOV <= 0 {
+		return sectors
 	}
-	return idx, dx, dy, dist
+	invRange := 1.0 / maxRange
+	invFOV := 1.0 / (2.0 * halfFOV)
+
+	project := func(zones []Zone, sign float64) {
+		for _, z := range zones {
+			zdx, zdy := w.Delta(x, y, z.X, z.Y)
+			centerDist := math.Hypot(zdx, zdy)
+			ed := centerDist - z.Radius
+			if ed > maxRange {
+				continue
+			}
+			if ed < 0 {
+				ed = 0
+			}
+			prox := 1.0 - ed*invRange
+			rel := wrapAngle(math.Atan2(zdy, zdx) - heading)
+			if math.Abs(rel) > halfFOV {
+				continue
+			}
+			sec := int((rel + halfFOV) * invFOV * float64(NumVisionSectors))
+			if sec >= NumVisionSectors {
+				sec = NumVisionSectors - 1
+			}
+			if sec < 0 {
+				sec = 0
+			}
+			val := sign * prox
+			if math.Abs(val) > math.Abs(sectors[sec]) {
+				sectors[sec] = val
+			}
+		}
+	}
+
+	project(shelters, 1.0)
+	project(w.DangerZones, -1.0)
+	return sectors
 }
 
 func wrapAngle(a float64) float64 {
@@ -580,20 +617,56 @@ func (w *World) ConsumeFood(idx int) float64 {
 	return e
 }
 
-// CompactAndRegrow removes consumed food items and replenishes natural food during the day only,
-// scaling smoothly with daylight across dawn and dusk transitions.
-func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool) {
+// CompactAndRegrow removes consumed food, decomposes aged corpses into soil nutrients,
+// depletes/relocates exhausted fertile zones, and grows new plants during daytime.
+func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth float64) {
 	kept := w.Foods[:0]
 	naturalCount := 0
+	type sprout struct{ x, y float64 }
+	var sprouts []sprout
+
 	for _, f := range w.Foods {
-		if f.Energy > 0 {
-			kept = append(kept, f)
-			if !f.Corpse {
-				naturalCount++
-			}
+		if f.Energy <= 0 {
+			continue
 		}
+		if f.Corpse {
+			f.Age++
+			if f.Age >= CorpseDecayTicks {
+				// Decompose corpse: enrich nearby fertile soil and occasionally sprout a plant.
+				for i := range w.FoodZones {
+					dx, dy := w.Delta(f.X, f.Y, w.FoodZones[i].X, w.FoodZones[i].Y)
+					r := w.FoodZones[i].Radius * 1.25
+					if dx*dx+dy*dy <= r*r {
+						w.FoodZones[i].Fertility = math.Min(1.0, w.FoodZones[i].Fertility+0.04)
+					}
+				}
+				if rng.Float64() < 0.35 && !w.InCaveZone(f.X, f.Y) && !w.InRefugeZone(f.X, f.Y) {
+					sprouts = append(sprouts, sprout{f.X, f.Y})
+				}
+				continue
+			}
+		} else {
+			naturalCount++
+		}
+		kept = append(kept, f)
 	}
 	w.Foods = kept
+
+	for _, sp := range sprouts {
+		if naturalCount < w.MaxFood {
+			w.AddFood(sp.x, sp.y, w.FoodEnergy, false)
+			naturalCount++
+		}
+	}
+
+	// Update fertile zones: relocate exhausted patches and slowly regenerate healthy ones in sunlight.
+	for i := range w.FoodZones {
+		if w.FoodZones[i].Fertility <= 0.05 {
+			w.relocateFoodZone(i, rng)
+		} else if !isNight && daylight > 0 {
+			w.FoodZones[i].Fertility = math.Min(1.0, w.FoodZones[i].Fertility+0.0012*daylight*seasonGrowth)
+		}
+	}
 
 	if isNight || daylight <= 0 {
 		return
@@ -605,8 +678,7 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool)
 		return
 	}
 
-	// Scale daytime photosynthesis so total 24-hour food inflow remains balanced despite zero night growth.
-	dayFactor := daylight * 1.9
+	dayFactor := daylight * 1.9 * seasonGrowth
 	w.RegrowthAccum += (float64(missing)*w.RegrowthRate + float64(w.MaxFood)*0.004) * dayFactor
 	toSpawn := int(w.RegrowthAccum)
 	if toSpawn > missing {
@@ -615,7 +687,7 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool)
 	if toSpawn > 0 {
 		w.RegrowthAccum -= float64(toSpawn)
 		for i := 0; i < toSpawn; i++ {
-			w.spawnFood(rng)
+			w.spawnFood(rng, true)
 		}
 	}
 }

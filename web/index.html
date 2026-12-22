@@ -11,6 +11,7 @@
     <div class="brand">
       <h1>Primordial</h1>
       <span id="exp-badge" class="badge">exp —</span>
+      <span id="mode-badge" class="badge">primordial</span>
       <span id="day-pill" class="pill day">☀ Day 1</span>
       <span id="status-pill" class="pill running">Running</span>
     </div>
@@ -31,96 +32,91 @@
 
   <main class="workspace">
     <section class="viewport-card">
-      <canvas id="world-canvas" width="800" height="800"></canvas>
+      <canvas id="world-canvas" width="1200" height="1200"></canvas>
       <div class="canvas-footer">
         <div class="world-legend">
-          <span class="legend-item"><i class="dot food"></i>Food</span>
+          <span class="legend-item"><i class="dot herb"></i>Herbivore</span>
+          <span class="legend-item"><i class="dot scav"></i>Scavenger</span>
+          <span class="legend-item"><i class="dot pred"></i>Predator</span>
+          <span class="legend-item"><i class="dot omni"></i>Omnivore</span>
+          <span class="legend-item"><i class="dot food"></i>Plant</span>
           <span class="legend-item"><i class="dot corpse"></i>Corpse</span>
-          <span class="legend-item"><i class="dot predator"></i>Predator</span>
-          <span class="legend-item"><i class="dot scavenger"></i>Scavenger</span>
           <span class="legend-item"><i class="dot fertile"></i>Abundant</span>
           <span class="legend-item"><i class="dot refuge"></i>Hiding</span>
           <span class="legend-item"><i class="dot cave"></i>Cave</span>
           <span class="legend-item"><i class="dot danger"></i>Danger</span>
         </div>
-        <span class="canvas-hint">Click any organism to inspect its brain</span>
+        <div class="zoom-controls">
+          <button id="btn-zoom-out" class="btn small" title="Zoom out">−</button>
+          <button id="btn-zoom-reset" class="btn small mono" title="Reset view">1.0×</button>
+          <button id="btn-zoom-in" class="btn small" title="Zoom in">+</button>
+          <span class="canvas-hint">Scroll zoom · Drag pan · Click inspect</span>
+        </div>
       </div>
     </section>
 
     <aside class="sidebar">
       <section class="panel">
-        <h2>Telemetry</h2>
-        <div class="metrics-grid">
+        <h2>World Telemetry</h2>
+        <div class="metrics-grid world-metrics">
           <div class="metric"><span class="label">Tick</span><span id="m-tick" class="value mono">0</span></div>
           <div class="metric"><span class="label">Actual TPS</span><span id="m-tps" class="value mono">0.0</span></div>
-          <div class="metric"><span class="label">Prey</span><span id="m-prey" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Predators</span><span id="m-preds" class="value mono pred-text">0</span></div>
-          <div class="metric"><span class="label">Scavengers</span><span id="m-scavs" class="value mono scav-text">0</span></div>
-          <div class="metric"><span class="label">Food / Corpse</span><span id="m-food" class="value mono">0 / 0</span></div>
+          <div class="metric"><span class="label">Population</span><span id="m-pop" class="value mono">0</span></div>
+          <div class="metric"><span class="label">Plants / Corpses</span><span id="m-resources" class="value mono">0 / 0</span></div>
           <div class="metric"><span class="label">Lineages</span><span id="m-lineages" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Max Gen</span><span id="m-gen" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Oldest Age</span><span id="m-oldest" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Avg Neurons</span><span id="m-neurons" class="value mono">0.0</span></div>
-          <div class="metric"><span class="label">Avg Conns</span><span id="m-conns" class="value mono">0.0</span></div>
-          <div class="metric"><span class="label">Prey FOV</span><span id="m-prey-fov" class="value mono">0°</span></div>
-          <div class="metric"><span class="label">Pred FOV</span><span id="m-pred-fov" class="value mono pred-text">0°</span></div>
-          <div class="metric"><span class="label">Scav FOV</span><span id="m-scav-fov" class="value mono scav-text">0°</span></div>
+          <div class="metric"><span class="label">Max Gen / Oldest</span><span id="m-gen-age" class="value mono">0 / 0</span></div>
+          <div class="metric"><span class="label">Avg Brain (N/E)</span><span id="m-brain" class="value mono">0.0 / 0.0</span></div>
+          <div class="metric"><span class="label">Sexual Births</span><span id="m-sex-births" class="value mono">0%</span></div>
         </div>
       </section>
 
       <section class="panel">
         <div class="panel-header">
-          <h2>Causes of Death</h2>
-          <span id="death-window-label" class="muted mono">recent —</span>
+          <h2>Species Overview</h2>
+          <span class="muted">Color blends H · C · P</span>
         </div>
-        <div class="death-bar" aria-label="Death cause proportions">
-          <div id="bar-starvation" class="bar-seg starvation" style="width: 0%"></div>
-          <div id="bar-predation" class="bar-seg predation" style="width: 0%"></div>
-          <div id="bar-danger" class="bar-seg danger" style="width: 0%"></div>
-          <div id="bar-oldage" class="bar-seg oldage" style="width: 0%"></div>
-        </div>
-        <div class="death-rows">
-          <div class="death-row">
-            <span class="legend-item"><i class="dot starvation"></i>Starvation</span>
-            <span id="d-starvation" class="mono">0 (0%)</span>
-          </div>
-          <div class="death-row">
-            <span class="legend-item"><i class="dot predation"></i>Predation</span>
-            <span id="d-predation" class="mono">0 (0%)</span>
-          </div>
-          <div class="death-row">
-            <span class="legend-item"><i class="dot danger-solid"></i>Danger zone</span>
-            <span id="d-danger" class="mono">0 (0%)</span>
-          </div>
-          <div class="death-row">
-            <span class="legend-item"><i class="dot oldage"></i>Old age</span>
-            <span id="d-oldage" class="mono">0 (0%)</span>
-          </div>
-        </div>
+        <div id="species-cards" class="species-grid"></div>
+      </section>
 
-        <div class="death-subhead">
-          <span class="label pred-text">Predator Deaths</span>
-          <span id="pred-death-total" class="muted mono">0 total</span>
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Diet Space</h2>
+          <span id="diet-mean-label" class="muted mono">H — · C — · P —</span>
         </div>
-        <div class="death-bar" aria-label="Predator death cause proportions">
-          <div id="pbar-starvation" class="bar-seg starvation" style="width: 0%"></div>
-          <div id="pbar-danger" class="bar-seg danger" style="width: 0%"></div>
-          <div id="pbar-oldage" class="bar-seg oldage" style="width: 0%"></div>
-        </div>
-        <div class="death-rows">
-          <div class="death-row">
-            <span class="legend-item"><i class="dot starvation"></i>Starvation</span>
-            <span id="pd-starvation" class="mono">0 (0%)</span>
-          </div>
-          <div class="death-row">
-            <span class="legend-item"><i class="dot danger-solid"></i>Danger zone</span>
-            <span id="pd-danger" class="mono">0 (0%)</span>
-          </div>
-          <div class="death-row">
-            <span class="legend-item"><i class="dot oldage"></i>Old age</span>
-            <span id="pd-oldage" class="mono">0 (0%)</span>
+        <canvas id="ternary-canvas" width="380" height="220"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Population &amp; Lineages</h2>
+          <div class="tab-group" id="chart-mode-tabs">
+            <button class="tab-btn active" data-mode="abs">Abs</button>
+            <button class="tab-btn" data-mode="norm">Norm %</button>
+            <button class="tab-btn" data-mode="log">Log</button>
+            <button class="tab-btn" data-mode="lineages">Lin</button>
           </div>
         </div>
+        <div class="chart-legend">
+          <span class="legend-item"><i class="dot herb"></i>Herbivore</span>
+          <span class="legend-item"><i class="dot scav"></i>Scavenger</span>
+          <span class="legend-item"><i class="dot pred"></i>Predator</span>
+          <span class="legend-item"><i class="dot omni"></i>Omnivore</span>
+        </div>
+        <canvas id="chart-canvas" width="380" height="135"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Causes of Death</h2>
+          <span id="death-window-label" class="muted mono">total</span>
+        </div>
+        <div class="death-legend">
+          <span class="legend-item"><i class="dot starvation"></i>Starve</span>
+          <span class="legend-item"><i class="dot predation"></i>Predation</span>
+          <span class="legend-item"><i class="dot danger-solid"></i>Danger</span>
+          <span class="legend-item"><i class="dot oldage"></i>Old age</span>
+        </div>
+        <div id="death-breakdown" class="death-species-list"></div>
       </section>
 
       <section class="panel">
@@ -128,33 +124,29 @@
           <h2>Top Lineages</h2>
           <button id="btn-clear-lineage" class="btn small hidden">Clear highlight</button>
         </div>
-        <div class="lineage-hint muted">Click a lineage to highlight it on the map</div>
+        <div class="tab-row">
+          <div class="tab-group" id="lineage-filter-tabs">
+            <button class="tab-btn active" data-niche="balanced">All</button>
+            <button class="tab-btn" data-niche="herbivore">Herb</button>
+            <button class="tab-btn" data-niche="scavenger">Scav</button>
+            <button class="tab-btn" data-niche="predator">Pred</button>
+            <button class="tab-btn" data-niche="omnivore">Omni</button>
+          </div>
+          <span class="lineage-hint muted">Click row to highlight</span>
+        </div>
         <table class="lineage-table">
           <thead>
             <tr>
               <th>Lineage</th>
               <th>Pop</th>
               <th>Gen</th>
-              <th>Food</th>
+              <th>Diet</th>
               <th>FOV</th>
               <th>Brain</th>
             </tr>
           </thead>
           <tbody id="lineage-tbody"></tbody>
         </table>
-      </section>
-
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Population &amp; Species</h2>
-          <div class="legend">
-            <span class="legend-item"><i class="dot pop"></i>Prey</span>
-            <span class="legend-item"><i class="dot predation"></i>Pred×5</span>
-            <span class="legend-item"><i class="dot scavenger"></i>Scav×3</span>
-            <span class="legend-item"><i class="dot lin"></i>Lin</span>
-          </div>
-        </div>
-        <canvas id="chart-canvas" width="340" height="120"></canvas>
       </section>
 
       <section class="panel inspector">
@@ -164,21 +156,35 @@
         </div>
         <div id="inspector-empty" class="muted">No organism selected.</div>
         <div id="inspector-body" class="hidden">
+          <div class="ins-top-row">
+            <span id="ins-id" class="mono ins-id">#—</span>
+            <span id="ins-niche-pill" class="niche-pill">—</span>
+          </div>
+          <div class="diet-bar-wrap">
+            <div class="diet-bar" aria-label="Diet simplex proportions">
+              <div id="ins-bar-h" class="diet-seg herb" style="width: 33%"></div>
+              <div id="ins-bar-c" class="diet-seg scav" style="width: 33%"></div>
+              <div id="ins-bar-p" class="diet-seg pred" style="width: 34%"></div>
+            </div>
+            <div id="ins-diet-text" class="diet-text mono">H 0% · C 0% · P 0%</div>
+          </div>
           <div class="inspector-meta">
-            <div><span class="label">ID</span><span id="ins-id" class="mono">—</span></div>
             <div><span class="label">Lineage</span><span id="ins-lineage" class="mono">—</span></div>
-            <div><span class="label">Gen</span><span id="ins-gen" class="mono">—</span></div>
-            <div><span class="label">Age</span><span id="ins-age" class="mono">—</span></div>
+            <div><span class="label">Gen / Age</span><span id="ins-gen-age" class="mono">—</span></div>
             <div><span class="label">Energy</span><span id="ins-energy" class="mono">—</span></div>
+            <div><span class="label">Stamina</span><span id="ins-stamina" class="mono">—</span></div>
+            <div><span class="label">Stage / Size</span><span id="ins-stage" class="mono">—</span></div>
             <div><span class="label">Food / Kids</span><span id="ins-fk" class="mono">—</span></div>
-            <div><span class="label">Vision</span><span id="ins-vision" class="mono">—</span></div>
+            <div><span class="label">Vision / Scent</span><span id="ins-vision" class="mono">—</span></div>
+            <div><span class="label">Bite / Hide</span><span id="ins-combat" class="mono">—</span></div>
             <div><span class="label">Metab</span><span id="ins-metab" class="mono">—</span></div>
+            <div><span class="label">Topology</span><span id="ins-topo" class="mono">—</span></div>
           </div>
           <div class="brain-header">
             <span class="label">Live Neural Topology</span>
-            <span id="ins-topo" class="mono muted">—</span>
+            <span class="muted">24 in · 4 out</span>
           </div>
-          <canvas id="brain-canvas" width="340" height="210"></canvas>
+          <canvas id="brain-canvas" width="380" height="295"></canvas>
           <div class="brain-legend muted">
             Solid: feed-forward · Dashed: recurrent · Cyan: +w · Coral: -w
           </div>

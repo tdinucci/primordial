@@ -8,9 +8,9 @@ import (
 // Verifies structural invariants (valid indices, no edges into inputs, recurrence bounds) across heavy mutation.
 func TestMutationInvariants(t *testing.T) {
 	const (
-		numInputs  = 8
-		numOutputs = 2
-		maxNeurons = 32
+		numInputs  = 24
+		numOutputs = 4
+		maxNeurons = 64
 	)
 	for _, allowRecurrent := range []bool{false, true} {
 		name := "feedforward"
@@ -19,13 +19,18 @@ func TestMutationInvariants(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			rng := rand.New(rand.NewPCG(12345, 67890))
-			g := NewInitial(1, numInputs, numOutputs, 12, allowRecurrent, 0.2, 0.28, 130, rng)
+			a := NewInitial(1, numInputs, numOutputs, 28, allowRecurrent, 0.2, 0.24, 130, rng)
+			b := NewInitial(2, numInputs, numOutputs, 28, allowRecurrent, 0.2, 0.24, 130, rng)
 
-			for step := 0; step < 500; step++ {
-				g.Mutate(rng, numInputs, numOutputs, maxNeurons, allowRecurrent)
-				if err := g.Validate(numInputs, numOutputs, allowRecurrent); err != nil {
-					t.Fatalf("step %d produced invalid genome: %v", step, err)
+			for step := 0; step < 300; step++ {
+				a.Mutate(rng, numInputs, numOutputs, maxNeurons, allowRecurrent)
+				b.Mutate(rng, numInputs, numOutputs, maxNeurons, allowRecurrent)
+				child := Crossover(a, b, uint64(step+3), numInputs, numOutputs, allowRecurrent, rng)
+				child.Mutate(rng, numInputs, numOutputs, maxNeurons, allowRecurrent)
+				if err := child.Validate(numInputs, numOutputs, allowRecurrent); err != nil {
+					t.Fatalf("step %d produced invalid crossover/mutated genome: %v", step, err)
 				}
+				a = child
 			}
 		})
 	}

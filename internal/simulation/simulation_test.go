@@ -99,7 +99,7 @@ func TestOffspringDoesNotInheritLiveBrainState(t *testing.T) {
 	}
 
 	parent := eng.organisms[0]
-	child := parent.Reproduce(999, 999, parent.X, parent.Y, 32, true, eng.rng)
+	child := parent.Reproduce(999, 999, parent.X, parent.Y, cfg.Population.MaxEnergy, 32, true, eng.rng)
 	for i, v := range child.Brain.State {
 		if v != 0 {
 			t.Fatalf("child brain neuron %d inherited non-zero state %v", i, v)
