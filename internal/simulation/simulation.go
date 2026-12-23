@@ -438,7 +438,8 @@ func (e *Engine) applyLifetimePlasticity(o *organism.Organism, coverFactor float
 }
 
 func (e *Engine) handleReproduction(selfIdx int, o *organism.Organism, nichePop [numNiches]int) {
-	if len(e.organisms)+len(e.newborns) >= e.cfg.Population.MaximumSize || !o.CanInitiateMating() {
+	maxPop := e.cfg.Population.MaximumSize
+	if (maxPop > 0 && len(e.organisms)+len(e.newborns) >= maxPop) || !o.CanInitiateMating() {
 		return
 	}
 

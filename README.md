@@ -3,7 +3,7 @@
 **Primordial** is a pure-Go, zero-dependency artificial-life simulation for studying open-ended evolution, evolvable neural networks, memory/plasticity, and emergent behaviors like seasonal hibernation.
 
 ## Core Principles
-- **Zero dependencies:** Go standard library only for the engine and server, plus vanilla HTML/CSS/JS Canvas for the browser observer.
+- **Zero Go dependencies:** Pure Go standard library for the engine and server (frontend JS libraries are optional when useful).
 - **Deterministic & reproducible:** Every run is driven by a JSON config, a PRNG seed, and a tick clock (independent of wall-clock speed).
 - **Smooth, open-ended evolution:** No hard-coded species castes and no sharp behavioral cliffs — diets, morphology, senses, movement, and torpor all evolve along continuous gradients.
 - **Laptop-first, Pi-ready:** Fast to iterate locally, designed to run headless on Raspberry Pi workers later.

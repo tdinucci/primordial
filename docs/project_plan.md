@@ -6,8 +6,8 @@ Primordial is a pure-Go artificial-life lab for exploring open-ended evolution, 
 It starts on a laptop for quick iteration and is designed to eventually run unattended on Raspberry Pi workers with local checkpoints and remote backups.
 
 ## 2. Hard Constraints
-- **Go standard library only** — no external Go packages, ML libraries, or frontend frameworks.
-- **Vanilla web UI** — plain HTML, CSS, and JS Canvas served by `net/http`.
+- **Pure Go standard library only** — zero external Go dependencies for the engine, persistence, and HTTP server.
+- **Lightweight web UI** — served directly via Go's `net/http`; frontend JS libraries are allowed where they improve visualization/UX.
 - **Evolvable brains from day one** — topologies, weights, and neuron biases evolve through mutation and crossover.
 - **Strict inheritance separation** — offspring inherit the parent genome (topology, base weights, biases, learning/forgetting rates), never live neuron activations or lifetime-learned weight changes.
 - **Deterministic replay** — identical config + seed (or `Save` + `Load`) produces identical trajectories.
@@ -72,7 +72,7 @@ type Simulation interface {
 
 ## 5. Default Config (`configs/baseline.json`)
 - World: `520×320`, `food_density: 0.12`, `food_regrowth_rate: 0.012` (defaults: `food_energy: 12`, `day_cycle_ticks: 400`, `season_cycle_ticks: 32000`)
-- Population: `initial_size: 800`, `maximum_size: 2500` (defaults: `initial_energy: 120`, `max_energy: 280`, `repro_threshold: 130`, `vision_range: 28`, `max_speed: 2.0`)
+- Population: `initial_size: 800`, unlimited by default (`maximum_size: 0`; defaults: `initial_energy: 120`, `max_energy: 280`, `repro_threshold: 130`, `vision_range: 28`, `max_speed: 2.0`)
 - Brain & Evolution: `mutation_rate: 0.02`, `initial_neurons: 35`, `max_neurons: 64`, recurrent + plasticity enabled
 
 ## 6. Roadmap

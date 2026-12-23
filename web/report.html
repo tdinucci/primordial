@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Primordial — Run Reports</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="report.css">
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Primordial <span class="brand-sub">Run Reports</span></h1>
+      <span id="run-status-pill" class="pill running">—</span>
+      <div class="tab-group view-tabs" id="report-view-tabs">
+        <button class="tab-btn active" data-view="report">Run Report</button>
+        <button class="tab-btn" data-view="reference">World, Genomes &amp; Brains</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <label class="run-picker-label" for="run-select">
+        <span>Run</span>
+        <select id="run-select" class="run-select"></select>
+      </label>
+      <button id="btn-refresh" class="btn primary">Refresh</button>
+      <a href="/" class="btn">Live Observer</a>
+    </div>
+  </header>
+
+  <main class="report-main">
+    <div id="report-run-view">
+      <div id="report-empty" class="panel empty-state hidden">
+        <h2>No recorded runs found yet</h2>
+        <p class="muted">Start the observer (<code>./start.sh</code>) or run <code>cmd/primordial -record data/runs</code> and refresh this page.</p>
+      </div>
+
+      <div id="report-content" class="hidden">
+      <!-- 0. Auto-Restart Tweak Lineage Banner (only visible for auto-restarted runs) -->
+      <section id="tweak-banner" class="panel tweak-banner hidden"></section>
+
+      <!-- 1. Headline Summary Cards -->
+      <section class="summary-grid" id="summary-cards"></section>
+
+      <!-- 2. Emergent Behaviors & Re-run Commands -->
+      <section class="two-col">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Highlights &amp; Emergent Behaviours</h2>
+            <span id="insight-window-label" class="muted mono"></span>
+          </div>
+          <div id="insights-list" class="insights-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Re-run &amp; Reproducibility</h2>
+            <span id="rerun-seed-badge" class="badge mono">seed —</span>
+          </div>
+          <div id="rerun-params" class="rerun-params"></div>
+          <div id="rerun-commands" class="rerun-commands"></div>
+          <details class="config-details">
+            <summary class="muted">Inspect full config.json</summary>
+            <pre id="config-json" class="config-pre mono"></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- 3. Synchronized ECharts Multi-Track Timeline -->
+      <section class="panel charts-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Synchronized Run Timeline</h2>
+            <div class="season-key muted">
+              <span class="season-swatch spr">Spring</span>
+              <span class="season-swatch sum">Summer</span>
+              <span class="season-swatch aut">Autumn</span>
+              <span class="season-swatch win">Winter</span>
+              <span class="chart-hint">· Drag to zoom · Wheel zoom · Drag bottom slider to pan · Click legend to toggle series</span>
+            </div>
+          </div>
+          <div class="chart-toolbar">
+            <div class="tab-group" id="drag-mode-tabs">
+              <button class="tab-btn active" data-drag="select" title="Click &amp; drag on any chart to zoom into a section">Select Zoom</button>
+              <button class="tab-btn" data-drag="pan" title="Click &amp; drag on any chart to pan left/right">Pan</button>
+            </div>
+            <button id="btn-chart-zoom-reset" class="btn small mono" title="Reset zoom to full run">Reset Zoom</button>
+            <div class="tab-group" id="pop-scale-tabs">
+              <button class="tab-btn active" data-scale="lin">Linear</button>
+              <button class="tab-btn" data-scale="log">Log</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="echarts-missing" class="muted hidden" style="padding: 1rem 0;">
+          Failed to load ECharts from CDN. Check your internet connection and refresh.
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">Population by Niche</span></div>
+          <div id="track-pop" class="echart-track h-225"></div>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">World Resources &amp; Oasis Fertility</span></div>
+          <div id="track-world" class="echart-track h-195"></div>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">Deaths per Sample Window</span></div>
+          <div id="track-deaths" class="echart-track h-185"></div>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">Behaviour, Hibernation &amp; Swarming</span></div>
+          <div id="track-evo" class="echart-track h-195"></div>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">Brain Complexity</span></div>
+          <div id="track-brain" class="echart-track h-195"></div>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head"><span class="track-title">Memory &amp; Lifetime Plasticity</span></div>
+          <div id="track-memory" class="echart-track h-235"></div>
+        </div>
+      </section>
+
+      <!-- 4. Events Log & Saved Checkpoints -->
+      <section class="two-col">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Chronological Event Log</h2>
+            <span id="events-count" class="muted mono">0 events</span>
+          </div>
+          <div class="table-scroll">
+            <table class="report-table">
+              <thead>
+                <tr>
+                  <th>Tick</th>
+                  <th>When</th>
+                  <th>Event</th>
+                  <th>Pop</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="events-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Saved Checkpoints</h2>
+            <span id="ckpts-count" class="muted mono">0 files</span>
+          </div>
+          <div class="table-scroll">
+            <table class="report-table">
+              <thead>
+                <tr>
+                  <th>Tick</th>
+                  <th>File</th>
+                  <th>Size</th>
+                  <th>Replay</th>
+                </tr>
+              </thead>
+              <tbody id="ckpts-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+      </div>
+    </div>
+
+    <!-- Static Simulation Reference: World, Genomes & Brains -->
+    <div id="report-reference" class="hidden">
+      <div id="ref-config-banner" class="panel ref-banner"></div>
+
+      <!-- Section 1: World & Climate -->
+      <section class="ref-section">
+        <div class="ref-section-head">
+          <h2>1. World, Climate &amp; Nutrient Loop</h2>
+          <span class="muted">Deterministic day/night &amp; seasonal cycles, stochastic weather, and terrain zones</span>
+        </div>
+
+        <div class="ref-grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
+              <span class="muted mono">0.30× Winter – 1.50× Summer</span>
+            </div>
+            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress kicks in once ambient cold exceeds 0.25.</p>
+            <div id="ref-chart-year" class="ref-chart h-250"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Day / Night Cycle (1 Day)</h3>
+              <span class="muted mono">Vision night floor: 8%</span>
+            </div>
+            <p class="ref-desc">Vision dims smoothly to 8% at night, making carrion scent and thermal cover feel crucial in the dark. Midnight adds +0.35 cold, pushing Winter nights to full 1.0 freezing exposure.</p>
+            <div id="ref-chart-day" class="ref-chart h-250"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Terrain Zones &amp; Nutrient Loop</h3>
+            <span class="muted">Toroidal continuous 2D world (wraps seamlessly at edges)</span>
+          </div>
+          <div class="ref-zone-grid">
+            <div class="ref-zone-card oasis">
+              <div class="ref-zone-title">8 Fertile Oases</div>
+              <p>Hold fertility in <span class="mono">0.30–1.00</span>. Spawning plants depletes fertility; Rain restores it <span class="mono">2.4×</span> faster while Drought slowly dries it out.</p>
+            </div>
+            <div class="ref-zone-card cover">
+              <div class="ref-zone-title">36 Cover Patches</div>
+              <p>5 large, 11 medium, 20 small shelters. Block sightlines, shield from cold, unlock <span class="mono">0.22×</span> rest and <span class="mono">0.15×</span> deep torpor, and sprout only <span class="mono">12%</span> as many plants.</p>
+            </div>
+            <div class="ref-zone-card danger">
+              <div class="ref-zone-title">5 Ephemeral Hazards</div>
+              <p>Active for <span class="mono">420–1,000t</span> with an <span class="mono">80t</span> fade warning, then relocate. Drain up to <span class="mono">3.0 energy/t</span> (scaled by vulnerability) at full core intensity.</p>
+            </div>
+            <div class="ref-zone-card obstacle">
+              <div class="ref-zone-title">10 Solid Obstacles</div>
+              <p>Impassable rock formations that push organisms around their perimeter and block visual line-of-sight.</p>
+            </div>
+          </div>
+          <div class="nutrient-flow">
+            <div class="flow-node"><strong>Sunlight + Fertility</strong><span>Daytime logistic regrowth</span></div>
+            <span class="flow-arrow">→</span>
+            <div class="flow-node"><strong>Plants</strong><span>Max 1,800t age (2× faster wilt in Drought)</span></div>
+            <span class="flow-arrow">→</span>
+            <div class="flow-node"><strong>Organisms</strong><span>Graze, hunt, or scavenge energy</span></div>
+            <span class="flow-arrow">→</span>
+            <div class="flow-node"><strong>Carcasses</strong><span>Persist 450t; night-scent beacon</span></div>
+            <span class="flow-arrow">→</span>
+            <div class="flow-node"><strong>Soil Recycling</strong><span>35% chance to sprout fresh plant + fertility</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 2: Genomes, Metabolism & Lifecycle -->
+      <section class="ref-section">
+        <div class="ref-section-head">
+          <h2>2. Genomes, Metabolism &amp; Lifecycle</h2>
+          <span class="muted">Smooth evolutionary trade-offs with no hard age cap or discrete biological castes</span>
+        </div>
+
+        <div class="ref-grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Energy Burn &amp; Expected Lifespan vs. Behaviour</h3>
+              <span class="muted mono">BioAge budget = 8,200</span>
+            </div>
+            <p class="ref-desc">Aging follows a rate-of-living wear budget (<span class="mono">BioAge += energyCost + 0.08/t</span>). A day-forager that enters deep cover torpor at night lives ~1 full year; continuous sprinting burns out in ~9k ticks; deep torpor lets an unfed organism survive an entire 8,000-tick Winter.</p>
+            <div id="ref-chart-energy" class="ref-chart h-260"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Lifecycle: Maturation &amp; Elder Senescence</h3>
+              <span class="muted mono">No hard chronological cap</span>
+            </div>
+            <p class="ref-desc">Newborns start at 45% maturity (smaller, slower, more fragile) and grow via time and meals to adulthood. Over the final 30% of BioAge, vitality smoothly tapers from 1.0 to 0.40 while metabolic wear rises +35%.</p>
+            <div id="ref-chart-lifecycle" class="ref-chart h-260"></div>
+          </div>
+        </div>
+
+        <div class="ref-grid-3">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Body Size Allometry</h3>
+              <span class="muted mono">0.75× – 1.45×</span>
+            </div>
+            <p class="ref-desc">Larger bodies store more energy (<span class="mono">s^1.30</span>) and live longer (<span class="mono">s^0.55</span>), but burn more upkeep (<span class="mono">s^1.35</span>) and turn slower (<span class="mono">s^-0.35</span>).</p>
+            <div id="ref-chart-size" class="ref-chart h-230"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Diet Specialization &amp; Bite Power</h3>
+              <span class="muted mono">H + C + P = 1.0</span>
+            </div>
+            <p class="ref-desc">Convex curves above a 5% zero-start floor reward specialists while keeping proto-predators viable; high Carnivory adds metabolic and cold-exposure upkeep.</p>
+            <div id="ref-chart-diet" class="ref-chart h-230"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Eye FOV vs. Vision Range &amp; Cost</h3>
+              <span class="muted mono">20° – 360°</span>
+            </div>
+            <p class="ref-desc">Fixed-budget optics: narrow predator cones see up to 2.2× farther for minimal energy, while wide herbivore eyes pay higher upkeep for 360° vigilance.</p>
+            <div id="ref-chart-vision" class="ref-chart h-230"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Evolvable Genome Traits</h3>
+            <span class="muted">All genes mutate continuously; sexual crossover blends compatible mates (genome distance ≤ 0.36)</span>
+          </div>
+          <div class="table-scroll">
+            <table class="report-table">
+              <thead>
+                <tr>
+                  <th>Gene</th>
+                  <th>Starter Value</th>
+                  <th>Allowed Range</th>
+                  <th>Mutation Rate / Step</th>
+                  <th>Biological Effect</th>
+                </tr>
+              </thead>
+              <tbody id="ref-traits-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: Brains & Memory -->
+      <section class="ref-section">
+        <div class="ref-section-head">
+          <h2>3. Neural Brains &amp; Two Timescales of Memory</h2>
+          <span class="muted">Synchronous 1-tick recurrent networks with reward-modulated Hebbian plasticity</span>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Brain Architecture &amp; Signal Flow</h3>
+            <span class="muted mono">31 Inputs → Evolvable Hidden Layer (tanh) → 4 Motor Outputs</span>
+          </div>
+          <div class="brain-arch">
+            <div class="brain-col">
+              <div class="brain-col-title">31 Sensory Inputs <span class="mono muted">[0..30]</span></div>
+              <div class="channel-card"><span class="ch-idx mono">0–4</span><div><strong>Plant Vision</strong><span>5 FOV sectors (L2, L1, C, R1, R2)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">5–9</span><div><strong>Corpse Vision / Scent</strong><span>5 sectors; widens &amp; works at night with Carrion</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">10–14</span><div><strong>Organism Vision</strong><span>5 sectors; signed (+ prey / − larger predator threat)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">15–19</span><div><strong>Cover &amp; Hazard Vision</strong><span>5 sectors; + cover / − danger (thermal feel at night)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">20–23</span><div><strong>Internal State</strong><span>Energy, Stamina, Daylight, Zone Feel (cover − danger)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">24–29</span><div><strong>Scent Gradients</strong><span>Herbivore, Scavenger &amp; Predator trails (L/R &amp; Fwd)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">30</span><div><strong>Ambient Temperature</strong><span>+1.0 hot Summer noon → −1.0 freezing Winter night</span></div></div>
+            </div>
+
+            <div class="brain-arrow">→</div>
+
+            <div class="brain-col brain-mid">
+              <div class="brain-col-title">Hidden &amp; Recurrent Core</div>
+              <div class="brain-core-box">
+                <div class="core-badge mono">tanh(bias + Σ w · src)</div>
+                <p><strong>Synchronous 1-tick recurrence:</strong> Inputs read current tick <span class="mono">State[t]</span>; synapses from hidden or output neurons read <span class="mono">PreviousState[t-1]</span>.</p>
+                <p><strong>Evolvable biases &amp; topology:</strong> Evolution adds/prunes hidden neurons, biases, and directed or self-recurrent synapses.</p>
+                <div class="core-costs mono">
+                  <span>+0.0012 energy/t per hidden neuron</span>
+                  <span>+0.0005 energy/t per synapse</span>
+                  <span>Weights clamped to [−4, +4]</span>
+                </div>
+                <div class="recurrent-loop-pill mono">↺ Feedback Loop: State[t-1] → State[t]</div>
+              </div>
+            </div>
+
+            <div class="brain-arrow">→</div>
+
+            <div class="brain-col">
+              <div class="brain-col-title">4 Motor Outputs <span class="mono muted">[31..34]</span></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Thrust</strong><span>[−1, +1] mapped smoothly to 0..100% speed</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Sprint</strong><span>[0, 1] up to 1.65× speed; drains stamina &amp; +0.32/t</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 3</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 22t cooldown, damage ∝ Carnivory</span></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ref-grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Short-Term Working Memory (Recurrent Synapses)</h3>
+              <span class="muted mono">Timescale: ~5 – 30 ticks</span>
+            </div>
+            <p class="ref-desc">A hidden neuron with a self-recurrent loop retains a fading trace of a brief sighting long after the stimulus leaves its field of view—enabling pursuit behind cover, fleeing persistence, or turn smoothing.</p>
+            <div id="ref-chart-recurrent" class="ref-chart h-230"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Lifetime Learning (Reward-Modulated Hebbian Plasticity)</h3>
+              <span class="muted mono">Δw = lr·r·pre·post − fr·(w − w_base)</span>
+            </div>
+            <p class="ref-desc">Positive energy rewards reinforce active synapses while hazards weaken them; quiet ticks gently decay weights back toward inherited <span class="mono">BaseWeights</span>. Learned changes stay individual and are never written back to the genome.</p>
+            <div id="ref-chart-plasticity" class="ref-chart h-230"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="reference.js"></script>
+  <script src="report.js"></script>
+</body>
+</html>

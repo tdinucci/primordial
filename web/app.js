@@ -84,7 +84,7 @@
     btnStep1: document.getElementById("btn-step-1"),
     btnStep10: document.getElementById("btn-step-10"),
     btnCones: document.getElementById("btn-cones"),
-    btnAutoPause: document.getElementById("btn-auto-pause"),
+    btnAutoRestart: document.getElementById("btn-auto-restart"),
     btnReset: document.getElementById("btn-reset"),
     btnZoomIn: document.getElementById("btn-zoom-in"),
     btnZoomOut: document.getElementById("btn-zoom-out"),
@@ -135,9 +135,6 @@
   let highlightedNiche = null;
   let inspectSeq = 0;
   let showAllCones = false;
-  let autoPauseNewNiche = false;
-  let seenNiches = new Set();
-  let autoPauseFired = false;
   let chartMode = "abs";
   let lineageFilter = "balanced";
   let lastRecordedTick = -1;
@@ -285,8 +282,6 @@
         selectedOrgID = null;
         highlightedLineageID = null;
         highlightedNiche = null;
-        seenNiches.clear();
-        autoPauseFired = false;
         el.lineageTbody.innerHTML = "";
         el.btnClearLineage.classList.add("hidden");
         renderInspector(null);
@@ -306,23 +301,15 @@
     el.btnCones.classList.toggle("active", showAllCones);
     if (latestSnapshot) renderWorld(latestSnapshot);
   });
-  el.btnAutoPause.addEventListener("click", () => {
-    autoPauseNewNiche = !autoPauseNewNiche;
-    autoPauseFired = false;
-    el.btnAutoPause.classList.toggle("active", autoPauseNewNiche);
-    if (autoPauseNewNiche) {
-      seenNiches = new Set();
-      if (latestSnapshot && latestSnapshot.stats && latestSnapshot.stats.species) {
-        for (const sp of latestSnapshot.stats.species) {
-          if (sp.count > 0) seenNiches.add(sp.niche);
-        }
-      }
-      el.btnAutoPause.textContent = "Watch Niches: On";
-    } else {
-      el.btnAutoPause.textContent = "Watch Niches: Off";
+  el.btnAutoRestart.addEventListener("click", () => sendControl({ action: "auto_restart" }));
+  el.btnReset.addEventListener("click", () => {
+    const tick = latestSnapshot ? latestSnapshot.tick.toLocaleString() : "0";
+    const pop = latestSnapshot && latestSnapshot.stats ? latestSnapshot.stats.population.toLocaleString() : "0";
+    if (!window.confirm(`Reset the simulation?\n\nCurrent run is at tick ${tick} with ${pop} organisms. A fresh run will start from tick 0.`)) {
+      return;
     }
+    sendControl({ action: "reset" });
   });
-  el.btnReset.addEventListener("click", () => sendControl({ action: "reset" }));
 
   el.tpsSlider.addEventListener("input", () => {
     el.tpsLabel.textContent = `${Number(el.tpsSlider.value)} tps`;
@@ -434,6 +421,14 @@
     el.statusPill.textContent = snap.paused ? "Paused" : "Running";
     el.statusPill.className = `pill ${snap.paused ? "paused" : "running"}`;
     el.btnToggle.textContent = snap.paused ? "Play" : "Pause";
+    if (el.btnAutoRestart) {
+      const enabled = Boolean(snap.auto_restart);
+      const count = snap.auto_restart_count || 0;
+      el.btnAutoRestart.textContent = enabled
+        ? (count > 0 ? `Auto-Restart: On (${count})` : "Auto-Restart: On")
+        : "Auto-Restart: Off";
+      el.btnAutoRestart.classList.toggle("active", enabled);
+    }
 
     if (document.activeElement !== el.tpsSlider) {
       el.tpsSlider.value = String(snap.target_tps);
@@ -454,7 +449,14 @@
 
     const spMap = speciesMap(s);
     if (snap.tick !== lastRecordedTick) {
-      if (snap.tick < lastRecordedTick) history.length = 0;
+      if (snap.tick < lastRecordedTick) {
+        history.length = 0;
+        selectedOrgID = null;
+        highlightedLineageID = null;
+        highlightedNiche = null;
+        el.btnClearLineage.classList.add("hidden");
+        renderInspector(null);
+      }
       lastRecordedTick = snap.tick;
       const point = {
         tick: snap.tick,
@@ -471,30 +473,6 @@
       point.deathsAll = s.deaths_by_cause ? { ...s.deaths_by_cause } : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
       history.push(point);
       if (history.length > MAX_HISTORY) history.shift();
-    }
-
-    // Auto-pause the instant a previously unseen niche emerges when Watch Niches is enabled.
-    if (autoPauseNewNiche && !snap.paused && !autoPauseFired) {
-      for (const n of NICHES) {
-        const sp = spMap[n];
-        if (sp && sp.count > 0 && !seenNiches.has(n)) {
-          seenNiches.add(n);
-          autoPauseFired = true;
-          highlightedLineageID = null;
-          highlightedNiche = n;
-          el.btnClearLineage.classList.remove("hidden");
-          el.btnAutoPause.textContent = `Found ${NICHE_META[n].label}!`;
-          const rep = pickRepresentativeOrganism(null, n);
-          if (rep) {
-            selectedOrgID = rep.id;
-            fetchSelectedOrganism();
-          }
-          sendControl({ action: "pause" }).then(() => {
-            autoPauseFired = false;
-          });
-          break;
-        }
-      }
     }
 
     renderSpeciesCards(spMap);

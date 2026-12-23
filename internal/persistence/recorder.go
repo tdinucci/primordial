@@ -3,6 +3,7 @@ package persistence
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,22 +16,31 @@ import (
 
 const (
 	// Default recording cadence and retention bounds.
-	DefaultTelemetryInterval  = 200  // Record 1 telemetry row twice per 400-tick day
+	DefaultTelemetryInterval  = 200  // Sample twice per 400-tick day (exact Noon & Midnight)
 	DefaultCheckpointInterval = 5000 // Save 1 gzipped checkpoint every 5,000 ticks
 	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints (~2-3 MB max)
 	DefaultBottleneckPop      = 30   // Log a bottleneck event below this population
+	DefaultStagnationYears    = 4    // Flag stagnation after 4 consecutive flat single-niche years
 
 	bottleneckRecoveryMult  = 2    // Clear bottleneck state once pop reaches 2x threshold
 	nicheEmergeMinPop       = 5    // Minority niche counts as emerged at >= 5 organisms
 	torporSurgeMinPop       = 10   // Minimum population to evaluate torpor surge
 	torporSurgeEnterFrac    = 0.10 // Trigger torpor_surge when >= 10% are in torpor
 	torporSurgeClearFrac    = 0.05 // Clear torpor_surge when < 5% are in torpor
+	fallbackDayCycle        = 400
 	fallbackSeasonCycle     = 32000
 	maxRunDirSuffixAttempts = 100
+
+	// Stagnation thresholds across DefaultStagnationYears consecutive years.
+	stagnantSingleNicheShare = 0.98
+	stagnantMaxHiddenDrift   = 0.25
+	stagnantMaxTraitDrift    = 0.03
+	stagnantMaxBehaviorDrift = 0.05
 
 	runDirPerm         = 0o755
 	logFilePerm        = 0o644
 	metaFileName       = "meta.json"
+	configFileName     = "config.json"
 	telemetryFileName  = "telemetry.jsonl"
 	eventsFileName     = "events.jsonl"
 	checkpointsDirName = "checkpoints"
@@ -45,7 +55,9 @@ type RecorderOptions struct {
 	CheckpointInterval uint64
 	MaxCheckpoints     int
 	BottleneckPop      int
+	StagnationYears    int
 	DisableCheckpoints bool
+	AutoTweak          *AutoTweakInfo
 }
 
 func (o RecorderOptions) withDefaults() RecorderOptions {
@@ -63,6 +75,9 @@ func (o RecorderOptions) withDefaults() RecorderOptions {
 	if o.BottleneckPop <= 0 {
 		o.BottleneckPop = DefaultBottleneckPop
 	}
+	if o.StagnationYears <= 0 {
+		o.StagnationYears = DefaultStagnationYears
+	}
 	return o
 }
 
@@ -74,6 +89,7 @@ type RunMeta struct {
 	CheckpointInterval uint64            `json:"checkpoint_interval"`
 	MaxCheckpoints     int               `json:"max_checkpoints"`
 	Config             experiment.Config `json:"config"`
+	AutoTweak          *AutoTweakInfo    `json:"auto_tweak,omitempty"`
 }
 
 // TelemetryRow is one JSONL line in telemetry.jsonl, combining state summary with windowed deltas.
@@ -98,29 +114,101 @@ type RunEvent struct {
 	Details map[string]any `json:"details,omitempty"`
 }
 
+// yearDigest accumulates one simulation year's metrics to detect multi-year stagnation.
+type yearDigest struct {
+	samples        int
+	singleNicheAll bool
+	sumHidden      float64
+	sumMetab       float64
+	sumBodySize    float64
+	sumDietH       float64
+	sumDietC       float64
+	sumDietP       float64
+	sumTorporShare float64
+	sumCoverShare  float64
+}
+
+func newYearDigest() yearDigest {
+	return yearDigest{singleNicheAll: true}
+}
+
+func (y *yearDigest) add(s simulation.TelemetrySample) {
+	if s.Pop <= 0 {
+		return
+	}
+	y.samples++
+	popF := float64(s.Pop)
+	maxNiche := max(s.Herbivores, max(s.Scavengers, max(s.Predators, s.Omnivores)))
+	if float64(maxNiche)/popF < stagnantSingleNicheShare {
+		y.singleNicheAll = false
+	}
+	y.sumHidden += s.AvgHidden
+	y.sumMetab += s.AvgMetabolism
+	y.sumBodySize += s.AvgBodySize
+	y.sumDietH += s.AvgHerbivory
+	y.sumDietC += s.AvgCarrion
+	y.sumDietP += s.AvgCarnivory
+	y.sumTorporShare += float64(s.InTorpor) / popF
+	y.sumCoverShare += float64(s.InCover) / popF
+}
+
+type yearSummary struct {
+	singleNiche bool
+	avgHidden   float64
+	avgMetab    float64
+	avgBodySize float64
+	dietH       float64
+	dietC       float64
+	dietP       float64
+	torporShare float64
+	coverShare  float64
+}
+
+func (y yearDigest) finish() yearSummary {
+	if y.samples == 0 {
+		return yearSummary{}
+	}
+	n := float64(y.samples)
+	return yearSummary{
+		singleNiche: y.singleNicheAll,
+		avgHidden:   y.sumHidden / n,
+		avgMetab:    y.sumMetab / n,
+		avgBodySize: y.sumBodySize / n,
+		dietH:       y.sumDietH / n,
+		dietC:       y.sumDietC / n,
+		dietP:       y.sumDietP / n,
+		torporShare: y.sumTorporShare / n,
+		coverShare:  y.sumCoverShare / n,
+	}
+}
+
 // Recorder streams compact telemetry, milestone events, and rolling gzipped checkpoints for one run.
 // It automatically stops recording if total extinction occurs so pre-extinction checkpoints stay frozen.
 type Recorder struct {
-	dir     string
-	ckptDir string
-	opts    RecorderOptions
-	season  uint64
+	dir          string
+	ckptDir      string
+	opts         RecorderOptions
+	season       uint64
+	sampleOffset uint64 // Aligns twice-daily sampling to exact Noon & Midnight
 
 	telemetryFile *os.File
 	eventsFile    *os.File
 
 	stopped       bool
+	stagnant      bool
 	inBottleneck  bool
 	inTorporSurge bool
 	lastYear      uint64
 	activeNiches  map[string]bool
+	currentYear   yearDigest
+	yearHistory   []yearSummary
 
 	prevSample   simulation.TelemetrySample
 	hasPrev      bool
 	lastSampleAt uint64
 }
 
-// NewRecorder creates a new run folder under baseDir, writes meta.json, and opens JSONL logs.
+// NewRecorder creates a new run folder under baseDir, writes config.json + meta.json, and opens JSONL logs.
 func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*Recorder, error) {
 	opts = opts.withDefaults()
 	runDir, err := createUniqueRunDir(baseDir, cfg.ExperimentID, time.Now().UTC())
@@ -134,6 +222,15 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		}
 	}
 
+	// Standalone config.json lets users re-run any recorded simulation with a single -config flag.
+	cfgBytes, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal run config: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, configFileName), cfgBytes, logFilePerm); err != nil {
+		return nil, fmt.Errorf("write run config: %w", err)
+	}
+
 	meta := RunMeta{
 		StartedAt:          time.Now().UTC().Format(time.RFC3339),
 		RunDir:             runDir,
@@ -141,6 +238,7 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		CheckpointInterval: opts.CheckpointInterval,
 		MaxCheckpoints:     opts.MaxCheckpoints,
 		Config:             cfg,
+		AutoTweak:          opts.AutoTweak,
 	}
 	metaBytes, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
@@ -160,9 +258,20 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		return nil, fmt.Errorf("open events log: %w", err)
 	}
 
+	dayCycle := cfg.World.DayCycleTicks
+	if dayCycle == 0 {
+		dayCycle = fallbackDayCycle
+	}
 	seasonCycle := cfg.World.SeasonCycleTicks
 	if seasonCycle == 0 {
 		seasonCycle = fallbackSeasonCycle
+	}
+
+	// When sampling twice per day (e.g. every 200 ticks on a 400-tick day), offset by quarter-day
+	// so rows land cleanly on Noon (dayPhase=0.25) and Midnight (dayPhase=0.75) instead of dawn/dusk.
+	sampleOffset := uint64(0)
+	if opts.TelemetryInterval*2 == dayCycle {
+		sampleOffset = opts.TelemetryInterval / 2
 	}
 
 	return &Recorder{
@@ -170,13 +279,15 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		ckptDir:       ckptDir,
 		opts:          opts,
 		season:        seasonCycle,
+		sampleOffset:  sampleOffset,
 		telemetryFile: telemetryFile,
 		eventsFile:    eventsFile,
 		activeNiches:  make(map[string]bool),
+		currentYear:   newYearDigest(),
 	}, nil
 }
 
-// Dir returns the run directory path where meta.json, logs, and checkpoints are stored.
+// Dir returns the run directory path where config.json, meta.json, logs, and checkpoints are stored.
 func (r *Recorder) Dir() string {
 	return r.dir
 }
@@ -184,6 +295,11 @@ func (r *Recorder) Dir() string {
 // Stopped reports whether recording has halted (e.g. after total extinction).
 func (r *Recorder) Stopped() bool {
 	return r.stopped
+}
+
+// Stagnant reports whether the run has been flagged as evolutionarily stagnant.
+func (r *Recorder) Stagnant() bool {
+	return r.stagnant
 }
 
 // Observe inspects the engine after a tick, logging telemetry/events/checkpoints on schedule.
@@ -195,7 +311,8 @@ func (r *Recorder) Observe(eng *simulation.Engine) error {
 
 	tick := eng.Tick()
 	extinct := eng.Population() == 0
-	shouldSample := extinct || !r.hasPrev || (tick > r.lastSampleAt && tick%r.opts.TelemetryInterval == 0)
+	onCadence := tick > r.lastSampleAt && tick%r.opts.TelemetryInterval == r.sampleOffset
+	shouldSample := extinct || !r.hasPrev || onCadence
 
 	if shouldSample {
 		if err := r.recordSample(eng); err != nil {
@@ -283,6 +400,8 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 		return err
 	}
 
+	r.currentYear.add(s)
+
 	if !r.inBottleneck && s.Pop < r.opts.BottleneckPop {
 		r.inBottleneck = true
 		if err := r.writeEvent(s, "bottleneck", map[string]any{
@@ -344,6 +463,9 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 	year := s.Tick / r.season
 	if year > r.lastYear {
 		r.lastYear = year
+		r.yearHistory = append(r.yearHistory, r.currentYear.finish())
+		r.currentYear = newYearDigest()
+
 		if err := r.writeEvent(s, "new_year", map[string]any{
 			"year":       year + 1,
 			"max_gen":    s.MaxGen,
@@ -353,8 +475,62 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 		}); err != nil {
 			return err
 		}
+
+		isStagnantNow := isWindowStagnant(r.yearHistory, r.opts.StagnationYears)
+		if isStagnantNow && !r.stagnant {
+			r.stagnant = true
+			if err := r.writeEvent(s, "stagnant", map[string]any{
+				"years":      r.opts.StagnationYears,
+				"lineages":   s.Lineages,
+				"avg_hidden": s.AvgHidden,
+			}); err != nil {
+				return err
+			}
+		} else if !isStagnantNow {
+			r.stagnant = false
+		}
 	}
 	return nil
+}
+
+func isWindowStagnant(history []yearSummary, windowYears int) bool {
+	if windowYears <= 0 || len(history) < windowYears {
+		return false
+	}
+	win := history[len(history)-windowYears:]
+	for _, y := range win {
+		if !y.singleNiche {
+			return false
+		}
+	}
+	spread := func(get func(yearSummary) float64) float64 {
+		lo, hi := get(win[0]), get(win[0])
+		for _, y := range win[1:] {
+			v := get(y)
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
+		}
+		return hi - lo
+	}
+	if spread(func(y yearSummary) float64 { return y.avgHidden }) >= stagnantMaxHiddenDrift {
+		return false
+	}
+	if spread(func(y yearSummary) float64 { return y.avgMetab }) >= stagnantMaxTraitDrift ||
+		spread(func(y yearSummary) float64 { return y.avgBodySize }) >= stagnantMaxTraitDrift ||
+		spread(func(y yearSummary) float64 { return y.dietH }) >= stagnantMaxTraitDrift ||
+		spread(func(y yearSummary) float64 { return y.dietC }) >= stagnantMaxTraitDrift ||
+		spread(func(y yearSummary) float64 { return y.dietP }) >= stagnantMaxTraitDrift {
+		return false
+	}
+	if spread(func(y yearSummary) float64 { return y.torporShare }) >= stagnantMaxBehaviorDrift ||
+		spread(func(y yearSummary) float64 { return y.coverShare }) >= stagnantMaxBehaviorDrift {
+		return false
+	}
+	return true
 }
 
 func (r *Recorder) writeEvent(s simulation.TelemetrySample, eventType string, details map[string]any) error {
@@ -467,4 +643,10 @@ func subSat(cur, prev uint64) uint64 {
 		return 0
 	}
 	return cur - prev
+}
+
+// roundFloat avoids ugly floating-point noise in generated report insights.
+func roundFloat(v float64, decimals int) float64 {
+	p := math.Pow10(decimals)
+	return math.Round(v*p) / p
 }

@@ -1,0 +1,831 @@
+(() => {
+  // Static simulation reference curves & diagrams grounded directly in Go engine constants.
+  // Exposes window.PrimordialReference = { render(cfg), resize() }.
+
+  const refCharts = {};
+  let lastRenderedCfgKey = null;
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function fmtInt(n) {
+    return Number(n || 0).toLocaleString();
+  }
+
+  function resolveConfig(cfg) {
+    const w = (cfg && cfg.world) || {};
+    const p = (cfg && cfg.population) || {};
+    const b = (cfg && cfg.brain) || {};
+    return {
+      width: w.width || 520,
+      height: w.height || 320,
+      dayCycleTicks: w.day_cycle_ticks || 400,
+      seasonCycleTicks: w.season_cycle_ticks || 32000,
+      foodEnergy: w.food_energy || 12.0,
+      baseMaxEnergy: p.max_energy || 280.0,
+      visionRange: p.vision_range || 28.0,
+      maxSpeed: p.max_speed || 2.0,
+      initialNeurons: b.initial_neurons || 35,
+      fromRun: Boolean(cfg),
+    };
+  }
+
+  function initOrGetChart(id) {
+    if (typeof window.echarts === "undefined") return null;
+    if (refCharts[id]) return refCharts[id];
+    const dom = document.getElementById(id);
+    if (!dom) return null;
+    const ch = window.echarts.init(dom, null, { renderer: "canvas" });
+    refCharts[id] = ch;
+    return ch;
+  }
+
+  function baseAxisStyle(opts = {}) {
+    return {
+      type: opts.type || "value",
+      min: opts.min,
+      max: opts.max,
+      name: opts.name || "",
+      nameTextStyle: { color: "#64748b", fontSize: 10 },
+      axisLine: { lineStyle: { color: "#273244" } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: opts.color || "#8b9bb0",
+        fontSize: 10,
+        fontFamily: "ui-monospace, monospace",
+        formatter: opts.formatter,
+      },
+      splitLine: {
+        show: opts.splitLine !== false,
+        lineStyle: { color: "rgba(148, 163, 184, 0.11)" },
+      },
+    };
+  }
+
+  function baseTooltip(formatter) {
+    return {
+      trigger: "axis",
+      confine: true,
+      padding: [6, 10],
+      backgroundColor: "rgba(15, 23, 42, 0.96)",
+      borderColor: "#334155",
+      borderWidth: 1,
+      textStyle: { color: "#e6edf3", fontSize: 12 },
+      axisPointer: { type: "line", lineStyle: { color: "rgba(226, 232, 240, 0.45)", width: 1 } },
+      formatter,
+    };
+  }
+
+  function renderBanner(rc) {
+    const banner = document.getElementById("ref-config-banner");
+    if (!banner) return;
+    const source = rc.fromRun ? "Curves computed from selected run's config.json" : "Curves computed from baseline defaults";
+    banner.innerHTML =
+      `<strong>${source}</strong> ` +
+      `<span class="mono muted">· ${rc.width}×${rc.height} world · ${fmtInt(rc.dayCycleTicks)}t/day · ` +
+      `${fmtInt(rc.seasonCycleTicks)}t/year (${fmtInt(rc.seasonCycleTicks / 4)}t/season) · ` +
+      `base max energy ${rc.baseMaxEnergy} · vision range ${rc.visionRange} · plant energy ~${rc.foodEnergy}</span>`;
+  }
+
+  // 1A. Annual Climate & Plant Regrowth (1 Full Year)
+  function renderAnnualClimateChart(rc) {
+    const ch = initOrGetChart("ref-chart-year");
+    if (!ch) return;
+
+    const year = rc.seasonCycleTicks;
+    const steps = 160;
+    const mild = [];
+    const rain = [];
+    const drought = [];
+    const coldNoon = [];
+    const coldNight = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const sp = i / steps;
+      const tick = Math.round(sp * year);
+      const wave = Math.sin(sp * 2 * Math.PI);
+      const seasonGrowth = wave >= 0 ? 1.0 + 0.50 * wave : 1.0 + 0.70 * wave;
+      const gMild = Math.max(0.22, seasonGrowth * 1.00);
+      const gRain = Math.max(0.22, seasonGrowth * 1.65);
+      const gDrought = Math.max(0.22, seasonGrowth * 0.42);
+      const seasonChill = (1.0 - wave) * 0.5;
+      const noonCold = clamp(0.65 * seasonChill, 0, 1);
+      const nightCold = clamp(0.65 * seasonChill + 0.35, 0, 1);
+
+      mild.push([tick, Number(gMild.toFixed(2))]);
+      rain.push([tick, Number(gRain.toFixed(2))]);
+      drought.push([tick, Number(gDrought.toFixed(2))]);
+      coldNoon.push([tick, Number(noonCold.toFixed(2))]);
+      coldNight.push([tick, Number(nightCold.toFixed(2))]);
+    }
+
+    const q = year / 4;
+    const seasonAreas = [
+      [{ xAxis: 0, itemStyle: { color: "rgba(52, 211, 153, 0.08)" }, name: "Spring" }, { xAxis: q }],
+      [{ xAxis: q, itemStyle: { color: "rgba(250, 204, 21, 0.08)" }, name: "Summer" }, { xAxis: 2 * q }],
+      [{ xAxis: 2 * q, itemStyle: { color: "rgba(249, 115, 22, 0.08)" }, name: "Autumn" }, { xAxis: 3 * q }],
+      [{ xAxis: 3 * q, itemStyle: { color: "rgba(56, 189, 248, 0.10)" }, name: "Winter" }, { xAxis: year }],
+    ];
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 52, right: 52, top: 34, bottom: 28 },
+      legend: { top: 4, left: 48, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const tick = params[0].value[0];
+        const sp = tick / year;
+        const season = sp < 0.25 ? "Spring" : sp < 0.5 ? "Summer" : sp < 0.75 ? "Autumn" : "Winter";
+        const rows = params.map((p) => {
+          const isCold = p.seriesName.includes("Cold");
+          const val = isCold ? Number(p.value[1]).toFixed(2) : `${Number(p.value[1]).toFixed(2)}×`;
+          return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
+        });
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>t=${fmtInt(tick)}</strong> · ${season}</div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({
+        min: 0,
+        max: year,
+        splitLine: false,
+        formatter: (v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`),
+      }),
+      yAxis: [
+        baseAxisStyle({ min: 0, max: 2.6, formatter: (v) => `${v.toFixed(1)}×` }),
+        baseAxisStyle({ min: 0, max: 1.0, color: "#38bdf8", splitLine: false, formatter: (v) => v.toFixed(1) }),
+      ],
+      series: [
+        {
+          name: "Mild Regrowth",
+          type: "line",
+          showSymbol: false,
+          data: mild,
+          lineStyle: { color: "#34d399", width: 2.2 },
+          itemStyle: { color: "#34d399" },
+          markArea: {
+            silent: true,
+            label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
+            data: seasonAreas,
+          },
+        },
+        {
+          name: "Rain Regrowth (1.65×)",
+          type: "line",
+          showSymbol: false,
+          data: rain,
+          lineStyle: { color: "#4ade80", width: 1.4, type: "dashed" },
+          itemStyle: { color: "#4ade80" },
+        },
+        {
+          name: "Drought Regrowth (0.42×, ≥0.22×)",
+          type: "line",
+          showSymbol: false,
+          data: drought,
+          lineStyle: { color: "#f59e0b", width: 1.6, type: "dashed" },
+          itemStyle: { color: "#f59e0b" },
+        },
+        {
+          name: "Daytime Cold",
+          type: "line",
+          yAxisIndex: 1,
+          showSymbol: false,
+          data: coldNoon,
+          lineStyle: { color: "#38bdf8", width: 1.8 },
+          itemStyle: { color: "#38bdf8" },
+        },
+        {
+          name: "Midnight Cold",
+          type: "line",
+          yAxisIndex: 1,
+          showSymbol: false,
+          data: coldNight,
+          lineStyle: { color: "#818cf8", width: 1.5, type: "dotted" },
+          itemStyle: { color: "#818cf8" },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            data: [{ yAxis: 0.25, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≥0.25", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+          },
+        },
+      ],
+    });
+  }
+
+  // 1B. Day / Night Cycle (1 Day)
+  function renderDayNightChart(rc) {
+    const ch = initOrGetChart("ref-chart-day");
+    if (!ch) return;
+
+    const dayLen = rc.dayCycleTicks;
+    const steps = 100;
+    const daylight = [];
+    const visionPct = [];
+    const summerCold = [];
+    const winterCold = [];
+
+    for (let i = 0; i <= steps; i++) {
+      const dp = i / steps;
+      const tick = Math.round(dp * dayLen);
+      const dl = clamp(0.50 + 0.72 * Math.sin(dp * 2 * Math.PI), 0, 1);
+      const vis = (0.08 + 0.92 * dl) * 100;
+      const nightChill = 1.0 - dl;
+      // Peak Summer: seasonWave = +1 -> seasonChill = 0
+      // Deep Winter: seasonWave = -1 -> seasonChill = 1
+      const cSum = clamp(0.35 * nightChill, 0, 1) * 100;
+      const cWin = clamp(0.65 + 0.35 * nightChill, 0, 1) * 100;
+
+      daylight.push([tick, Number((dl * 100).toFixed(1))]);
+      visionPct.push([tick, Number(vis.toFixed(1))]);
+      summerCold.push([tick, Number(cSum.toFixed(1))]);
+      winterCold.push([tick, Number(cWin.toFixed(1))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 18, top: 34, bottom: 28 },
+      legend: { top: 4, left: 44, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const tick = params[0].value[0];
+        const isNight = tick >= dayLen / 2;
+        const rows = params.map((p) => {
+          const suffix = p.seriesName.includes("Cold") ? "" : "%";
+          const val = p.seriesName.includes("Cold") ? (p.value[1] / 100).toFixed(2) : `${Number(p.value[1]).toFixed(1)}%`;
+          return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}${suffix && !val.endsWith("%") ? suffix : ""}</strong></div>`;
+        });
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Tick ${fmtInt(tick)} / ${fmtInt(dayLen)}</strong> · ${isNight ? "Night" : "Day"}</div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({ min: 0, max: dayLen, splitLine: false, formatter: (v) => `${v}t` }),
+      yAxis: baseAxisStyle({ min: 0, max: 100, formatter: (v) => `${v}%` }),
+      series: [
+        {
+          name: "Daylight",
+          type: "line",
+          showSymbol: false,
+          data: daylight,
+          lineStyle: { color: "#fde047", width: 2.0 },
+          itemStyle: { color: "#fde047" },
+          areaStyle: { color: "rgba(250, 204, 21, 0.08)" },
+          markArea: {
+            silent: true,
+            label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
+            data: [[{ xAxis: dayLen / 2, itemStyle: { color: "rgba(99, 102, 241, 0.11)" }, name: "Night (50%)" }, { xAxis: dayLen }]],
+          },
+        },
+        {
+          name: "Vision Range (% of max)",
+          type: "line",
+          showSymbol: false,
+          data: visionPct,
+          lineStyle: { color: "#34d399", width: 1.8, type: "dashed" },
+          itemStyle: { color: "#34d399" },
+        },
+        {
+          name: "Summer Cold (0–1)",
+          type: "line",
+          showSymbol: false,
+          data: summerCold,
+          lineStyle: { color: "#7dd3fc", width: 1.6 },
+          itemStyle: { color: "#7dd3fc" },
+        },
+        {
+          name: "Winter Cold (0–1)",
+          type: "line",
+          showSymbol: false,
+          data: winterCold,
+          lineStyle: { color: "#38bdf8", width: 2.0 },
+          itemStyle: { color: "#38bdf8" },
+          markLine: {
+            silent: true,
+            symbol: "none",
+            data: [{ yAxis: 25, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress 0.25", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+          },
+        },
+      ],
+    });
+  }
+
+  // Exact Go engine tick cost & aging helper for reference herbivore (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
+  function tickCostAndAging({ speedRatio, cover, ambientCold, sprintEffort = 0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
+    let brainCost = hidden * 0.0012 + conns * 0.0005;
+    let eyeCost = 0.06 * fovFrac;
+    const dietUpkeep = 0.006 * carrion + 0.04 * Math.pow(carnivory, 1.85);
+    let metab = metabBase + dietUpkeep;
+    let ageDrip = 0.08;
+
+    metab *= 1.0 - cover * (1.0 - 0.22);
+    let torpor = 0;
+    if (cover > 0 && speedRatio < 0.50) {
+      torpor = cover * clamp((0.50 - speedRatio) / (0.50 - 0.05), 0, 1);
+    }
+    if (torpor > 0) {
+      const costScale = 1.0 - torpor * (1.0 - 0.15);
+      const ageScale = 1.0 - torpor * (1.0 - 0.15);
+      metab *= costScale;
+      brainCost *= costScale;
+      eyeCost *= costScale;
+      ageDrip *= ageScale;
+    }
+    const coldStress = clamp((ambientCold - 0.25) / 0.75, 0, 1);
+    const coldSens = 0.20 + 0.36 * Math.pow(carnivory, 1.40);
+    const coldExposure = 0.50 * coldSens * coldStress * (1.0 - cover);
+    const moveCost = 0.22 * speedRatio * speedRatio;
+    const sprintEnergy = 0.32 * sprintEffort;
+    const cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost;
+    return { cost, bioAgePerTick: cost + ageDrip };
+  }
+
+  // 2A. Energy Burn & Expected Lifespan vs. Behaviour
+  function renderEnergyLifespanChart(rc) {
+    const ch = initOrGetChart("ref-chart-energy");
+    if (!ch) return;
+
+    const bioBudget = 8200.0;
+    const tank = rc.baseMaxEnergy;
+
+    const dayForage = tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 });
+    const nightTorpor = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.65 });
+
+    const regimes = [
+      { label: "Deep Torpor\n(Cover, 0% spd)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
+      { label: "Cover Rest\n(Cover, 50% spd)", res: tickCostAndAging({ speedRatio: 0.50, cover: 1, ambientCold: 0.65 }) },
+      {
+        label: "Day Forage +\nNight Torpor",
+        res: {
+          cost: (dayForage.cost + nightTorpor.cost) * 0.5,
+          bioAgePerTick: (dayForage.bioAgePerTick + nightTorpor.bioAgePerTick) * 0.5,
+        },
+      },
+      { label: "Constant Cruise\n(Open, 70% spd)", res: tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 }) },
+      { label: "Winter Night\n(Exposed, 50%)", res: tickCostAndAging({ speedRatio: 0.50, cover: 0, ambientCold: 1.0 }) },
+      { label: "Full Sprint\n(Open, 100%)", res: tickCostAndAging({ speedRatio: 1.0, cover: 0, ambientCold: 0.25, sprintEffort: 1.0 }) },
+    ];
+
+    const labels = regimes.map((r) => r.label);
+    const energyPerTick = regimes.map((r) => Number(r.res.cost.toFixed(3)));
+    const lifespanK = regimes.map((r) => Number((bioBudget / r.res.bioAgePerTick / 1000).toFixed(1)));
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 52, right: 56, top: 34, bottom: 42 },
+      legend: { top: 4, left: 48, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const idx = params[0].dataIndex;
+        const r = regimes[idx];
+        const lifeTicks = Math.round(bioBudget / r.res.bioAgePerTick);
+        const lifeYears = (lifeTicks / rc.seasonCycleTicks).toFixed(2);
+        const fastTicks = Math.round(tank / r.res.cost);
+        return (
+          `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>${r.label.replace("\n", " ")}</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Energy Burn</span><strong class="mono">${r.res.cost.toFixed(3)} / tick</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>BioAge Wear</span><strong class="mono">${r.res.bioAgePerTick.toFixed(3)} / tick</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Expected Lifespan</span><strong class="mono">${fmtInt(lifeTicks)}t (${lifeYears}y)</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Survives Unfed (full tank)</span><strong class="mono">${fmtInt(fastTicks)} ticks</strong></div>`
+        );
+      }),
+      xAxis: {
+        type: "category",
+        data: labels,
+        axisLine: { lineStyle: { color: "#273244" } },
+        axisTick: { show: false },
+        axisLabel: { color: "#9fb0c7", fontSize: 10, interval: 0 },
+      },
+      yAxis: [
+        baseAxisStyle({ min: 0, formatter: (v) => `${v.toFixed(2)}` }),
+        baseAxisStyle({ type: "log", min: 5, max: 500, color: "#34d399", splitLine: false, formatter: (v) => `${v}k t` }),
+      ],
+      series: [
+        {
+          name: "Energy / Tick",
+          type: "bar",
+          data: energyPerTick,
+          barMaxWidth: 26,
+          itemStyle: { color: "#f59e0b", borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: "Expected Lifespan (k ticks)",
+          type: "line",
+          yAxisIndex: 1,
+          data: lifespanK,
+          symbolSize: 7,
+          lineStyle: { color: "#34d399", width: 2.2 },
+          itemStyle: { color: "#34d399" },
+        },
+      ],
+    });
+  }
+
+  // 2B. Lifecycle Curve: Juvenile Growth -> Adult Prime -> Elder Senescence
+  function renderLifecycleChart() {
+    const ch = initOrGetChart("ref-chart-lifecycle");
+    if (!ch) return;
+
+    // Plot across 0..100% of BioAge. A typical organism matures in the first ~10% of life (e.g. ~200 ticks / meals).
+    const sizeSpeed = [];
+    const vitality = [];
+    const vulnerability = [];
+    const metabPenalty = [];
+
+    for (let pct = 0; pct <= 100; pct += 2) {
+      const frac = pct / 100;
+      // Illustrative maturation ramp over first 10% of biological life (0.45 -> 1.00)
+      const maturity = clamp(0.45 + (frac / 0.10) * 0.55, 0.45, 1.0);
+      const growthScale = 0.55 + 0.45 * maturity;
+      const vit = frac <= 0.70 ? 1.0 : 1.0 - 0.60 * clamp((frac - 0.70) / 0.30, 0, 1);
+      const vitScale = 0.40 + 0.60 * vit;
+      const perf = growthScale * vitScale * 100;
+      const vuln = (1.0 + 0.35 * (1.0 - maturity) + 0.35 * (1.0 - vit)) * 100;
+      const metab = (1.0 + 0.35 * (1.0 - vit)) * 100;
+
+      sizeSpeed.push([pct, Number(perf.toFixed(1))]);
+      vitality.push([pct, Number((vit * 100).toFixed(1))]);
+      vulnerability.push([pct, Number(vuln.toFixed(1))]);
+      metabPenalty.push([pct, Number(metab.toFixed(1))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 18, top: 34, bottom: 28 },
+      legend: { top: 4, left: 44, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const pct = params[0].value[0];
+        const stage = pct < 10 ? "Juvenile" : pct < 70 ? "Prime Adult" : "Elder Senescence";
+        const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(1)}%</strong></div>`);
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>${pct}% BioAge</strong> · ${stage}</div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({ min: 0, max: 100, splitLine: false, formatter: (v) => `${v}%` }),
+      yAxis: baseAxisStyle({ min: 30, max: 145, formatter: (v) => `${v}%` }),
+      series: [
+        {
+          name: "Speed & Bite Power",
+          type: "line",
+          showSymbol: false,
+          data: sizeSpeed,
+          lineStyle: { color: "#34d399", width: 2.2 },
+          itemStyle: { color: "#34d399" },
+          markArea: {
+            silent: true,
+            label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
+            data: [
+              [{ xAxis: 0, itemStyle: { color: "rgba(56, 189, 248, 0.08)" }, name: "Juvenile" }, { xAxis: 10 }],
+              [{ xAxis: 70, itemStyle: { color: "rgba(167, 139, 250, 0.10)" }, name: "Senescence (70–100%)" }, { xAxis: 100 }],
+            ],
+          },
+        },
+        {
+          name: "Vitality",
+          type: "line",
+          showSymbol: false,
+          data: vitality,
+          lineStyle: { color: "#38bdf8", width: 1.7, type: "dashed" },
+          itemStyle: { color: "#38bdf8" },
+        },
+        {
+          name: "Damage Vulnerability",
+          type: "line",
+          showSymbol: false,
+          data: vulnerability,
+          lineStyle: { color: "#f87171", width: 1.8 },
+          itemStyle: { color: "#f87171" },
+        },
+        {
+          name: "Metabolic Upkeep",
+          type: "line",
+          showSymbol: false,
+          data: metabPenalty,
+          lineStyle: { color: "#f59e0b", width: 1.7 },
+          itemStyle: { color: "#f59e0b" },
+        },
+      ],
+    });
+  }
+
+  // 2C. Body Size Allometry (0.75x to 1.45x)
+  function renderBodySizeChart() {
+    const ch = initOrGetChart("ref-chart-size");
+    if (!ch) return;
+
+    const energy = [];
+    const metab = [];
+    const bioAge = [];
+    const turn = [];
+
+    for (let s = 0.75; s <= 1.451; s += 0.025) {
+      const sv = Number(s.toFixed(3));
+      energy.push([sv, Number(Math.pow(sv, 1.30).toFixed(2))]);
+      metab.push([sv, Number(Math.pow(sv, 1.35).toFixed(2))]);
+      bioAge.push([sv, Number(Math.pow(sv, 0.55).toFixed(2))]);
+      turn.push([sv, Number(Math.pow(sv, -0.35).toFixed(2))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 18, top: 34, bottom: 28 },
+      legend: { top: 4, left: 44, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const s = Number(params[0].value[0]).toFixed(2);
+        const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(2)}×</strong></div>`);
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>BodySize = ${s}×</strong></div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({ min: 0.75, max: 1.45, splitLine: false, formatter: (v) => `${v.toFixed(2)}×` }),
+      yAxis: baseAxisStyle({ min: 0.6, max: 1.75, formatter: (v) => `${v.toFixed(1)}×` }),
+      series: [
+        { name: "Metabolic Cost (s^1.35)", type: "line", showSymbol: false, data: metab, lineStyle: { color: "#f87171", width: 2.0 }, itemStyle: { color: "#f87171" } },
+        { name: "Energy Capacity (s^1.30)", type: "line", showSymbol: false, data: energy, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
+        { name: "BioAge Budget (s^0.55)", type: "line", showSymbol: false, data: bioAge, lineStyle: { color: "#38bdf8", width: 1.8 }, itemStyle: { color: "#38bdf8" } },
+        { name: "Turn Rate (s^-0.35)", type: "line", showSymbol: false, data: turn, lineStyle: { color: "#a78bfa", width: 1.8, type: "dashed" }, itemStyle: { color: "#a78bfa" } },
+      ],
+    });
+  }
+
+  // 2D. Diet Specialization & Bite Damage
+  function renderDietChart() {
+    const ch = initOrGetChart("ref-chart-diet");
+    if (!ch) return;
+
+    const plant = [];
+    const corpse = [];
+    const meat = [];
+    const bite = [];
+    const coldSens = [];
+
+    for (let pct = 0; pct <= 100; pct += 2) {
+      const w = pct / 100;
+      const above = clamp((w - 0.05) / 0.95, 0, 1);
+      plant.push([pct, Number((Math.pow(above, 1.20) * 1.06).toFixed(2))]);
+      corpse.push([pct, Number((Math.pow(above, 1.20) * 1.45).toFixed(2))]);
+      meat.push([pct, Number((Math.pow(above, 1.20) * 1.35).toFixed(2))]);
+      bite.push([pct, Number((116.0 * Math.pow(above, 1.35)).toFixed(1))]);
+      coldSens.push([pct, Number((0.20 + 0.36 * Math.pow(w, 1.40)).toFixed(2))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 52, top: 34, bottom: 28 },
+      legend: { top: 4, left: 44, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const pct = params[0].value[0];
+        const w = pct / 100;
+        const carnUpkeep = (0.04 * Math.pow(w, 1.85)).toFixed(4);
+        const rows = params.map((p) => {
+          let val = `${Number(p.value[1]).toFixed(2)}×`;
+          if (p.seriesName === "Peak Bite Damage") val = `${Number(p.value[1]).toFixed(1)} dmg`;
+          if (p.seriesName === "Cold Sensitivity") val = `${Number(p.value[1]).toFixed(2)} (+${carnUpkeep}/t upkeep)`;
+          return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
+        });
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Diet Affinity = ${pct}%</strong> (floor 5%)</div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({ min: 0, max: 100, splitLine: false, formatter: (v) => `${v}%` }),
+      yAxis: [
+        baseAxisStyle({ min: 0, max: 1.6, formatter: (v) => `${v.toFixed(1)}×` }),
+        baseAxisStyle({ min: 0, max: 125, color: "#ec4899", splitLine: false, formatter: (v) => `${v} dmg` }),
+      ],
+      series: [
+        { name: "Plant Digestion", type: "line", showSymbol: false, data: plant, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
+        { name: "Corpse Digestion", type: "line", showSymbol: false, data: corpse, lineStyle: { color: "#f59e0b", width: 2.0 }, itemStyle: { color: "#f59e0b" } },
+        { name: "Fresh Meat Digestion", type: "line", showSymbol: false, data: meat, lineStyle: { color: "#f472b6", width: 1.8, type: "dashed" }, itemStyle: { color: "#f472b6" } },
+        { name: "Cold Sensitivity", type: "line", showSymbol: false, data: coldSens, lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" }, itemStyle: { color: "#38bdf8" } },
+        { name: "Peak Bite Damage", type: "line", yAxisIndex: 1, showSymbol: false, data: bite, lineStyle: { color: "#ec4899", width: 2.2 }, itemStyle: { color: "#ec4899" } },
+      ],
+    });
+  }
+
+  // 2E. Eye FOV vs. Vision Range & Energy Cost
+  function renderVisionChart(rc) {
+    const ch = initOrGetChart("ref-chart-vision");
+    if (!ch) return;
+
+    const rangeUnits = [];
+    const eyeCost = [];
+
+    for (let deg = 20; deg <= 360; deg += 5) {
+      const rad = (deg * Math.PI) / 180;
+      const fovScale = clamp(Math.pow(Math.PI / rad, 0.58), 0.60, 2.20);
+      const dist = rc.visionRange * fovScale;
+      const fovFrac = clamp(rad / (2 * Math.PI), 0.05, 1.0);
+      const cost = 0.06 * fovFrac;
+      rangeUnits.push([deg, Number(dist.toFixed(1))]);
+      eyeCost.push([deg, Number(cost.toFixed(4))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 48, right: 56, top: 34, bottom: 28 },
+      legend: { top: 4, left: 44, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const deg = params[0].value[0];
+        const dist = Number(params[0].value[1]);
+        const mult = (dist / rc.visionRange).toFixed(2);
+        const cost = params[1] ? Number(params[1].value[1]).toFixed(4) : "—";
+        const archetype = deg < 95 ? "Narrow Predator Optics" : deg > 230 ? "Wide Herbivore Awareness" : "Balanced Cone";
+        return (
+          `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>FOV ${deg}°</strong> · ${archetype}</div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Daylight Vision Range</span><strong class="mono">${dist.toFixed(1)}u (${mult}×)</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Eye Upkeep Cost</span><strong class="mono">${cost} / tick</strong></div>`
+        );
+      }),
+      xAxis: baseAxisStyle({ min: 20, max: 360, splitLine: false, formatter: (v) => `${v}°` }),
+      yAxis: [
+        baseAxisStyle({ min: 0, formatter: (v) => `${v}u` }),
+        baseAxisStyle({ min: 0, max: 0.065, color: "#f59e0b", splitLine: false, formatter: (v) => v.toFixed(3) }),
+      ],
+      series: [
+        { name: "Daylight Vision Range", type: "line", showSymbol: false, data: rangeUnits, lineStyle: { color: "#38bdf8", width: 2.2 }, itemStyle: { color: "#38bdf8" } },
+        { name: "Eye Energy Cost / Tick", type: "line", yAxisIndex: 1, showSymbol: false, data: eyeCost, lineStyle: { color: "#f59e0b", width: 1.9, type: "dashed" }, itemStyle: { color: "#f59e0b" } },
+      ],
+    });
+  }
+
+  // 2F. Genome Traits Table
+  function renderTraitsTable() {
+    const tbody = document.getElementById("ref-traits-tbody");
+    if (!tbody || tbody.dataset.populated === "1") return;
+    tbody.dataset.populated = "1";
+
+    const traits = [
+      ["Metabolism", "0.24", "0.15 – 0.80", "σ = 0.02", "Baseline idle energy burn per tick (scales with BodySize^1.35 and cover/torpor discounts)."],
+      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling: larger = bigger energy tank & BioAge & bite, higher burn & slower turn."],
+      ["VisionAngle", "99° – 261°", "20° – 360°", "2.0× rate, σ = 16°", "Fixed-budget optics: narrow cones see up to 2.2× farther for less eye cost; wide cones watch 360°."],
+      ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves, bite power, carrion night-scent, and upkeep."],
+      ["ReproductionThreshold", "130", "90 – 260", "σ = 5.0", "Energy level needed to trigger reproduction (scaled by diet capacity; sexual mates share cost)."],
+      ["MutationRate", "config (0.04)", "0.002 – 0.20", "0.5× rate, σ = 0.005", "Self-evolving evolvability gene controlling how strongly offspring mutate weights and traits."],
+      ["LearningRate", "0.01", "0.00 – 0.10", "σ = 0.005", "Hebbian plasticity gain: how strongly rewards/penalties adjust live synaptic weights."],
+      ["ForgetRate", "0.001", "0.00 – 0.05", "σ = 0.001", "Decay rate pulling live learned weights back toward inherited BaseWeights."],
+      ["Neuron Biases", "±0.35", "-2.50 – +2.50", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons (enables default cruising/resting habits)."],
+      ["Brain Topology", "39n (~12–20 edges)", "35+ neurons, w ∈ [-4, 4]", "Add/prune hidden & edges", "Evolves hidden neurons (+0.0012/t) and directed/recurrent synapses (+0.0005/t)."],
+    ];
+
+    tbody.innerHTML = traits
+      .map(
+        ([name, init, bounds, mut, desc]) =>
+          `<tr>` +
+          `<td><strong>${name}</strong></td>` +
+          `<td class="mono">${init}</td>` +
+          `<td class="mono">${bounds}</td>` +
+          `<td class="mono muted">${mut}</td>` +
+          `<td class="muted">${desc}</td>` +
+          `</tr>`
+      )
+      .join("");
+  }
+
+  // 3B-1. Working Memory: 1-Tick Recurrent Trace vs. Pure Feedforward
+  function renderRecurrentChart() {
+    const ch = initOrGetChart("ref-chart-recurrent");
+    if (!ch) return;
+
+    const pulse = [];
+    const feedforward = [];
+    const recurrent = [];
+    let hRec = 0;
+
+    for (let t = 0; t <= 35; t++) {
+      const inp = t >= 4 && t <= 6 ? 1.0 : 0.0;
+      const hFF = Math.tanh(1.1 * inp);
+      hRec = Math.tanh(0.95 * inp + 0.88 * hRec);
+      pulse.push([t, inp]);
+      feedforward.push([t, Number(hFF.toFixed(3))]);
+      recurrent.push([t, Number(hRec.toFixed(3))]);
+    }
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 46, right: 16, top: 34, bottom: 28 },
+      legend: { top: 4, left: 42, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const t = params[0].value[0];
+        const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(3)}</strong></div>`);
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Tick +${t}</strong></div>${rows.join("")}`;
+      }),
+      xAxis: baseAxisStyle({ min: 0, max: 35, splitLine: false, formatter: (v) => `+${v}t` }),
+      yAxis: baseAxisStyle({ min: 0, max: 1.08, formatter: (v) => v.toFixed(1) }),
+      series: [
+        { name: "Brief Sighting Pulse", type: "line", step: "middle", showSymbol: false, data: pulse, lineStyle: { color: "#64748b", width: 1.4, type: "dashed" }, itemStyle: { color: "#64748b" }, areaStyle: { color: "rgba(100, 116, 139, 0.14)" } },
+        { name: "Feedforward Neuron (no memory)", type: "line", showSymbol: false, data: feedforward, lineStyle: { color: "#94a3b8", width: 1.6 }, itemStyle: { color: "#94a3b8" } },
+        { name: "Recurrent Neuron (w_self = 0.88)", type: "line", showSymbol: false, data: recurrent, lineStyle: { color: "#22d3ee", width: 2.3 }, itemStyle: { color: "#22d3ee" }, areaStyle: { color: "rgba(34, 211, 238, 0.12)" } },
+      ],
+    });
+  }
+
+  // 3B-2. Lifetime Hebbian Plasticity vs. Inherited BaseWeight
+  function renderPlasticityChart() {
+    const ch = initOrGetChart("ref-chart-plasticity");
+    if (!ch) return;
+
+    const baseW = 0.60;
+    const lr = 0.04;
+    const fr = 0.012;
+    let w = baseW;
+    const liveW = [];
+    const baseLine = [];
+    const events = [];
+
+    for (let t = 0; t <= 200; t++) {
+      let reward = 0;
+      let pre = 0.2;
+      let post = 0.2;
+      if (t >= 20 && t <= 35) {
+        reward = 0.85; pre = 0.85; post = 0.80; // Eating food
+      } else if (t >= 110 && t <= 122) {
+        reward = -0.90; pre = 0.85; post = 0.75; // Hazard / bite pain
+      }
+      w = clamp(w + lr * reward * pre * post - fr * (w - baseW), -4, 4);
+      liveW.push([t, Number(w.toFixed(3))]);
+      baseLine.push([t, baseW]);
+    }
+    events.push([{ xAxis: 20, itemStyle: { color: "rgba(52, 211, 153, 0.12)" }, name: "Food Reward (+)" }, { xAxis: 35 }]);
+    events.push([{ xAxis: 110, itemStyle: { color: "rgba(248, 113, 113, 0.14)" }, name: "Hazard Penalty (−)" }, { xAxis: 122 }]);
+
+    ch.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 46, right: 16, top: 34, bottom: 28 },
+      legend: { top: 4, left: 42, textStyle: { color: "#9fb0c7", fontSize: 11 }, itemWidth: 12, itemHeight: 8 },
+      tooltip: baseTooltip((params) => {
+        if (!params.length) return "";
+        const t = params[0].value[0];
+        const live = Number(params[0].value[1]);
+        const delta = (live - baseW).toFixed(3);
+        return (
+          `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Tick +${t}</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Live Synapse Weight</span><strong class="mono">${live.toFixed(3)}</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Inherited BaseWeight</span><strong class="mono">${baseW.toFixed(3)}</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Learned Δ (not inherited)</span><strong class="mono">${Number(delta) >= 0 ? "+" : ""}${delta}</strong></div>`
+        );
+      }),
+      xAxis: baseAxisStyle({ min: 0, max: 200, splitLine: false, formatter: (v) => `+${v}t` }),
+      yAxis: baseAxisStyle({ min: 0.25, max: 1.05, formatter: (v) => v.toFixed(2) }),
+      series: [
+        {
+          name: "Live Synapse Weight w(t)",
+          type: "line",
+          showSymbol: false,
+          data: liveW,
+          lineStyle: { color: "#facc15", width: 2.3 },
+          itemStyle: { color: "#facc15" },
+          markArea: {
+            silent: true,
+            label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
+            data: events,
+          },
+        },
+        {
+          name: "Inherited BaseWeight (Genome)",
+          type: "line",
+          showSymbol: false,
+          data: baseLine,
+          lineStyle: { color: "#94a3b8", width: 1.5, type: "dashed" },
+          itemStyle: { color: "#94a3b8" },
+        },
+      ],
+    });
+  }
+
+  function render(cfg) {
+    const rc = resolveConfig(cfg);
+    const key = JSON.stringify(rc);
+    renderBanner(rc);
+    renderTraitsTable();
+
+    if (typeof window.echarts === "undefined") return;
+    if (lastRenderedCfgKey === key && Object.keys(refCharts).length > 0) {
+      resize();
+      return;
+    }
+    lastRenderedCfgKey = key;
+
+    renderAnnualClimateChart(rc);
+    renderDayNightChart(rc);
+    renderEnergyLifespanChart(rc);
+    renderLifecycleChart();
+    renderBodySizeChart();
+    renderDietChart();
+    renderVisionChart(rc);
+    renderRecurrentChart();
+    renderPlasticityChart();
+    resize();
+  }
+
+  function resize() {
+    for (const ch of Object.values(refCharts)) {
+      if (ch) ch.resize();
+    }
+  }
+
+  window.addEventListener("resize", resize);
+  window.PrimordialReference = { render, resize };
+})();

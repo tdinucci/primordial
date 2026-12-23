@@ -19,7 +19,6 @@ const (
 	defaultDayCycleTicks             = 400
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
 	defaultInitialPopSize            = 800
-	defaultMaximumPopSize            = 2500
 	defaultInitialEnergy             = 120.0
 	defaultMaxEnergy                 = 280.0
 	defaultReproThreshold            = 130.0
@@ -56,7 +55,7 @@ type WorldConfig struct {
 // PopulationConfig defines organism counts and lifecycle bounds.
 type PopulationConfig struct {
 	InitialSize    int     `json:"initial_size"`
-	MaximumSize    int     `json:"maximum_size"`
+	MaximumSize    int     `json:"maximum_size,omitempty"` // 0 = unlimited (nature enforces carrying capacity)
 	InitialEnergy  float64 `json:"initial_energy,omitempty"`
 	MaxEnergy      float64 `json:"max_energy,omitempty"`
 	ReproThreshold float64 `json:"repro_threshold,omitempty"`
@@ -95,7 +94,6 @@ func DefaultConfig() Config {
 		},
 		Population: PopulationConfig{
 			InitialSize: defaultInitialPopSize,
-			MaximumSize: defaultMaximumPopSize,
 		},
 		Evolution: EvolutionConfig{
 			MutationRate: defaultMutationRate,
@@ -165,10 +163,10 @@ func (c Config) Validate() error {
 	if c.Population.InitialSize < 0 {
 		return errors.New("population initial_size must be non-negative")
 	}
-	if c.Population.MaximumSize <= 0 {
-		return errors.New("population maximum_size must be positive")
+	if c.Population.MaximumSize < 0 {
+		return errors.New("population maximum_size must be non-negative (0 for unlimited)")
 	}
-	if c.Population.InitialSize > c.Population.MaximumSize {
+	if c.Population.MaximumSize > 0 && c.Population.InitialSize > c.Population.MaximumSize {
 		return errors.New("population initial_size must not exceed maximum_size")
 	}
 	if c.Evolution.MutationRate < 0 || c.Evolution.MutationRate > 1 {

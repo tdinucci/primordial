@@ -1,6 +1,8 @@
 package simulation
 
 import (
+	"math"
+
 	"github.com/tdinucci/primordial/internal/evolution"
 	"github.com/tdinucci/primordial/internal/genetics"
 	"github.com/tdinucci/primordial/internal/organism"
@@ -10,12 +12,15 @@ import (
 const (
 	primordialModeName   = "primordial"
 	torporCountThreshold = 0.50 // TorporDepth >= 0.50 counts as resting in torpor for telemetry
+	clusterSenseRadius   = 12.0 // Neighbor radius used to measure herding/swarming density
+	radToDeg             = 180.0 / math.Pi
 )
 
 // TelemetrySample is a compact per-window summary used for long-run logging and analysis.
 type TelemetrySample struct {
 	Tick              uint64  `json:"tick"`
 	Day               uint64  `json:"day"`
+	IsNight           bool    `json:"is_night"`
 	Season            string  `json:"season"`
 	Weather           string  `json:"weather"`
 	SeasonGrowth      float64 `json:"season_growth"`
@@ -38,9 +43,16 @@ type TelemetrySample struct {
 	AvgSpeed          float64 `json:"avg_speed"`
 	AvgMetabolism     float64 `json:"avg_metabolism"`
 	AvgBodySize       float64 `json:"avg_body_size"`
+	AvgVisionDeg      float64 `json:"avg_vision_deg"`
 	AvgHidden         float64 `json:"avg_hidden"`
+	MaxHidden         int     `json:"max_hidden"`
 	AvgConnections    float64 `json:"avg_conns"`
+	AvgRecurrent      float64 `json:"avg_recurrent"`
+	RecurrentShare    float64 `json:"recurrent_share"`
 	AvgPlasticDelta   float64 `json:"avg_plastic_delta"`
+	AvgLearningRate   float64 `json:"avg_learning_rate"`
+	AvgForgetRate     float64 `json:"avg_forget_rate"`
+	ClusterIndex      float64 `json:"cluster_index"`
 	AvgHerbivory      float64 `json:"diet_h"`
 	AvgCarrion        float64 `json:"diet_c"`
 	AvgCarnivory      float64 `json:"diet_p"`
@@ -59,7 +71,7 @@ func (e *Engine) Population() int {
 
 // TelemetrySample computes a lightweight telemetry summary without cloning world grids or food lists.
 func (e *Engine) TelemetrySample() TelemetrySample {
-	dayNum, _, _, _, seasonName, seasonGrowth, _ := e.dayAndSeason()
+	dayNum, _, _, isNight, seasonName, seasonGrowth, _ := e.dayAndSeason()
 
 	foodCount := 0
 	corpseCount := 0
@@ -83,6 +95,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample := TelemetrySample{
 		Tick:              e.tick,
 		Day:               dayNum,
+		IsNight:           isNight,
 		Season:            seasonName,
 		Weather:           e.world.Weather.String(),
 		SeasonGrowth:      seasonGrowth,
@@ -108,10 +121,14 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 
 	maxSpeed := e.cfg.Population.MaxSpeed
 	lineages := make(map[uint64]struct{}, initialNewbornCap)
-	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumHidden, sumConns, sumPlastic float64
+	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumVision float64
+	var sumHidden, sumConns, sumRecurrent, sumPlastic, sumLR, sumFR float64
 	var sumH, sumC, sumP float64
+	recurrentOrgs := 0
 
-	for _, o := range e.organisms {
+	e.orgGrid.Clear()
+	for i, o := range e.organisms {
+		e.orgGrid.Insert(i, o.X, o.Y)
 		lineages[o.LineageID] = struct{}{}
 		if !o.IsAdult() {
 			sample.Juveniles++
@@ -154,9 +171,21 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			size = 1.0
 		}
 		sumSize += size
-		sumHidden += float64(o.Brain.NumHidden())
+		sumVision += o.Genome.VisionAngle * radToDeg
+		hidden := o.Brain.NumHidden()
+		if hidden > sample.MaxHidden {
+			sample.MaxHidden = hidden
+		}
+		sumHidden += float64(hidden)
 		sumConns += float64(len(o.Brain.Connections))
+		recConns := o.Brain.NumRecurrent()
+		if recConns > 0 {
+			recurrentOrgs++
+		}
+		sumRecurrent += float64(recConns)
 		sumPlastic += o.Brain.MeanWeightDelta()
+		sumLR += o.Genome.LearningRate
+		sumFR += o.Genome.ForgetRate
 		sumH += o.Genome.Herbivory
 		sumC += o.Genome.Carrion
 		sumP += o.Genome.Carnivory
@@ -169,13 +198,52 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgSpeed = sumSpeed / popF
 	sample.AvgMetabolism = sumMetab / popF
 	sample.AvgBodySize = sumSize / popF
+	sample.AvgVisionDeg = sumVision / popF
 	sample.AvgHidden = sumHidden / popF
 	sample.AvgConnections = sumConns / popF
+	sample.AvgRecurrent = sumRecurrent / popF
+	sample.RecurrentShare = float64(recurrentOrgs) / popF
 	sample.AvgPlasticDelta = sumPlastic / popF
+	sample.AvgLearningRate = sumLR / popF
+	sample.AvgForgetRate = sumFR / popF
 	sample.AvgHerbivory = sumH / popF
 	sample.AvgCarrion = sumC / popF
 	sample.AvgCarnivory = sumP / popF
+	sample.ClusterIndex = e.computeClusterIndex()
 	return sample
+}
+
+// computeClusterIndex measures spatial aggregation: ~1.0 means uniform spread,
+// >2.5 indicates herding/oasis grouping, and >6.0 indicates tight swarming.
+func (e *Engine) computeClusterIndex() float64 {
+	n := len(e.organisms)
+	if n < 2 {
+		return 1.0
+	}
+	area := e.world.Width * e.world.Height
+	if area <= 0 {
+		return 1.0
+	}
+	expectedNeighbors := float64(n-1) * (math.Pi * clusterSenseRadius * clusterSenseRadius) / area
+	if expectedNeighbors <= 0 {
+		return 1.0
+	}
+	rSq := clusterSenseRadius * clusterSenseRadius
+	totalNeighbors := 0
+	for i, o := range e.organisms {
+		e.orgGrid.VisitRange(o.X, o.Y, clusterSenseRadius, func(j int) {
+			if j == i {
+				return
+			}
+			other := e.organisms[j]
+			dx, dy := e.world.Delta(o.X, o.Y, other.X, other.Y)
+			if dx*dx+dy*dy <= rSq {
+				totalNeighbors++
+			}
+		})
+	}
+	avgNeighbors := float64(totalNeighbors) / float64(n)
+	return avgNeighbors / expectedNeighbors
 }
 
 // OrganismSnapshot captures an immutable view of one organism for observers and tests.

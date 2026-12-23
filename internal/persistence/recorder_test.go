@@ -21,7 +21,7 @@ func smallTestConfig() experiment.Config {
 	return cfg
 }
 
-// Verifies telemetry JSONL, rolling gzipped checkpoint pruning, and exact gzipped checkpoint resume.
+// Verifies config.json, telemetry JSONL, rolling gzipped checkpoint pruning, run listing/detail, and exact resume.
 func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 	cfg := smallTestConfig()
 	eng, err := simulation.New(cfg)
@@ -29,7 +29,8 @@ func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 		t.Fatalf("simulation.New failed: %v", err)
 	}
 
-	rec, err := NewRecorder(t.TempDir(), cfg, RecorderOptions{
+	baseDir := t.TempDir()
+	rec, err := NewRecorder(baseDir, cfg, RecorderOptions{
 		TelemetryInterval:  10,
 		CheckpointInterval: 20,
 		MaxCheckpoints:     2,
@@ -49,37 +50,38 @@ func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 		}
 	}
 
-	// Verify meta.json exists and telemetry has 7 rows (ticks 0, 10, 20, 30, 40, 50, 60).
-	if _, err := os.Stat(filepath.Join(rec.Dir(), metaFileName)); err != nil {
-		t.Fatalf("expected meta.json: %v", err)
-	}
-	rawLines, err := os.ReadFile(filepath.Join(rec.Dir(), telemetryFileName))
+	// Verify standalone config.json and meta.json exist.
+	cfgPath := filepath.Join(rec.Dir(), configFileName)
+	loadedCfg, err := experiment.LoadConfig(cfgPath)
 	if err != nil {
-		t.Fatalf("read telemetry.jsonl: %v", err)
+		t.Fatalf("expected valid standalone config.json: %v", err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(rawLines)), "\n")
-	if len(lines) != 7 {
-		t.Fatalf("expected 7 telemetry rows (ticks 0..60 every 10), got %d", len(lines))
-	}
-	var lastRow TelemetryRow
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &lastRow); err != nil {
-		t.Fatalf("unmarshal last telemetry row: %v", err)
-	}
-	if lastRow.Tick != 60 {
-		t.Fatalf("expected last telemetry tick 60, got %d", lastRow.Tick)
+	if loadedCfg.Seed != cfg.Seed {
+		t.Fatalf("config.json seed=%d, want %d", loadedCfg.Seed, cfg.Seed)
 	}
 
-	// Rolling checkpoints should be pruned to exactly MaxCheckpoints (ticks 40 and 60).
-	entries, err := os.ReadDir(filepath.Join(rec.Dir(), checkpointsDirName))
-	if err != nil {
-		t.Fatalf("read checkpoints dir: %v", err)
+	// Verify ListRuns and LoadRunDetail return coherent summaries, analysis, and checkpoints.
+	runs, err := ListRuns(baseDir, rec.Dir())
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("expected 1 run from ListRuns, got len=%d err=%v", len(runs), err)
 	}
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 pruned rolling checkpoints, got %d", len(entries))
+	if runs[0].Status != "running" || runs[0].CheckpointCount != 2 {
+		t.Fatalf("unexpected summary: %+v", runs[0])
 	}
 
-	// Verify gzipped checkpoint resumes deterministically.
-	latestCkpt := filepath.Join(rec.Dir(), checkpointsDirName, entries[len(entries)-1].Name())
+	detail, err := LoadRunDetail(baseDir, runs[0].ID, rec.Dir(), 100, 0, 0)
+	if err != nil {
+		t.Fatalf("LoadRunDetail failed: %v", err)
+	}
+	if detail.Analysis.TotalRows != 7 || len(detail.Telemetry) != 7 {
+		t.Fatalf("expected 7 telemetry rows (ticks 0..60 every 10), got total=%d len=%d", detail.Analysis.TotalRows, len(detail.Telemetry))
+	}
+	if len(detail.Analysis.Insights) == 0 {
+		t.Fatal("expected at least one behavior/outcome insight in RunAnalysis")
+	}
+
+	// Verify latest gzipped checkpoint resumes deterministically.
+	latestCkpt := detail.Checkpoints[0].Path
 	resumed, err := simulation.New(cfg)
 	if err != nil {
 		t.Fatalf("simulation.New(resumed) failed: %v", err)
@@ -95,6 +97,40 @@ func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 	snapB, _ := json.Marshal(resumed.Snapshot())
 	if !bytes.Equal(snapA, snapB) {
 		t.Fatal("resumed simulation diverged after loading gzipped checkpoint")
+	}
+}
+
+// Verifies default 200-tick sampling on a 400-tick day aligns to exact Noon (100) and Midnight (300).
+func TestRecorderNoonMidnightSamplingAlignment(t *testing.T) {
+	cfg := smallTestConfig()
+	eng, err := simulation.New(cfg)
+	if err != nil {
+		t.Fatalf("simulation.New failed: %v", err)
+	}
+	rec, err := NewRecorder(t.TempDir(), cfg, RecorderOptions{DisableCheckpoints: true})
+	if err != nil {
+		t.Fatalf("NewRecorder failed: %v", err)
+	}
+	defer rec.Close()
+
+	_ = rec.Observe(eng)
+	for i := 0; i < 310; i++ {
+		eng.Step()
+		_ = rec.Observe(eng)
+	}
+
+	rows, err := readTelemetryRows(filepath.Join(rec.Dir(), telemetryFileName))
+	if err != nil {
+		t.Fatalf("readTelemetryRows failed: %v", err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("expected 3 rows (ticks 0, 100, 300), got %d", len(rows))
+	}
+	if rows[1].Tick != 100 || rows[1].IsNight {
+		t.Fatalf("expected row 1 at Noon (tick=100, is_night=false), got tick=%d is_night=%v", rows[1].Tick, rows[1].IsNight)
+	}
+	if rows[2].Tick != 300 || !rows[2].IsNight {
+		t.Fatalf("expected row 2 at Midnight (tick=300, is_night=true), got tick=%d is_night=%v", rows[2].Tick, rows[2].IsNight)
 	}
 }
 
@@ -120,10 +156,7 @@ func TestRecorderStopsOnTotalExtinction(t *testing.T) {
 	}
 	defer rec.Close()
 
-	if err := rec.Observe(eng); err != nil {
-		t.Fatalf("initial Observe failed: %v", err)
-	}
-
+	_ = rec.Observe(eng)
 	extinctTick := uint64(0)
 	for i := 0; i < 40; i++ {
 		eng.Step()
@@ -134,35 +167,67 @@ func TestRecorderStopsOnTotalExtinction(t *testing.T) {
 			extinctTick = eng.Tick()
 		}
 	}
-	if extinctTick == 0 {
-		t.Fatal("expected test population with zero food and tiny energy to go extinct")
-	}
-	if !rec.Stopped() {
-		t.Fatal("expected recorder to stop after total extinction")
+	if extinctTick == 0 || !rec.Stopped() {
+		t.Fatalf("expected extinction and stopped recorder, tick=%d stopped=%v", extinctTick, rec.Stopped())
 	}
 
 	rawTelemetry, _ := os.ReadFile(filepath.Join(rec.Dir(), telemetryFileName))
-	telemetryLines := strings.Split(strings.TrimSpace(string(rawTelemetry)), "\n")
-	if len(telemetryLines) != 2 {
-		t.Fatalf("expected exactly 2 telemetry rows (tick 0 + extinction tick %d), got %d", extinctTick, len(telemetryLines))
+	beforeCount := len(strings.Split(strings.TrimSpace(string(rawTelemetry)), "\n"))
+	if beforeCount != 2 {
+		t.Fatalf("expected 2 telemetry rows (tick 0 + extinction tick %d), got %d", extinctTick, beforeCount)
 	}
-
 	rawEvents, _ := os.ReadFile(filepath.Join(rec.Dir(), eventsFileName))
 	if !strings.Contains(string(rawEvents), `"type":"extinction"`) {
 		t.Fatalf("expected extinction event in events.jsonl, got: %s", string(rawEvents))
 	}
 
-	// Extra ticks after extinction must not append any new lines or overwrite checkpoints.
-	beforeCount := len(telemetryLines)
 	for i := 0; i < 100; i++ {
 		eng.Step()
-		if err := rec.Observe(eng); err != nil {
-			t.Fatalf("Observe after extinction failed: %v", err)
-		}
+		_ = rec.Observe(eng)
 	}
 	rawAfter, _ := os.ReadFile(filepath.Join(rec.Dir(), telemetryFileName))
 	afterCount := len(strings.Split(strings.TrimSpace(string(rawAfter)), "\n"))
 	if afterCount != beforeCount {
 		t.Fatalf("recorder continued writing after extinction: before=%d after=%d", beforeCount, afterCount)
+	}
+}
+
+// Verifies 4-year stagnation detection distinguishes flat single-niche runs from evolving runs.
+func TestStagnationWindowDetection(t *testing.T) {
+	flatYear := yearSummary{
+		singleNiche: true,
+		avgHidden:   1.0,
+		avgMetab:    0.22,
+		avgBodySize: 1.0,
+		dietH:       0.92,
+		dietC:       0.04,
+		dietP:       0.04,
+		torporShare: 0.02,
+		coverShare:  0.15,
+	}
+	flat4 := []yearSummary{flatYear, flatYear, flatYear, flatYear}
+	if !isWindowStagnant(flat4, 4) {
+		t.Fatal("expected 4 identical single-niche years to be flagged as stagnant")
+	}
+	if isWindowStagnant(flat4[:3], 4) {
+		t.Fatal("expected 3 years not to trigger 4-year stagnation")
+	}
+
+	evolvingBrain := []yearSummary{flatYear, flatYear, flatYear, flatYear}
+	evolvingBrain[3].avgHidden = 1.4
+	if isWindowStagnant(evolvingBrain, 4) {
+		t.Fatal("expected brain growth >= 0.25 to prevent stagnation flag")
+	}
+
+	evolvingTorpor := []yearSummary{flatYear, flatYear, flatYear, flatYear}
+	evolvingTorpor[3].torporShare = 0.12
+	if isWindowStagnant(evolvingTorpor, 4) {
+		t.Fatal("expected emergent torpor growth to prevent stagnation flag")
+	}
+
+	multiNiche := []yearSummary{flatYear, flatYear, flatYear, flatYear}
+	multiNiche[2].singleNiche = false
+	if isWindowStagnant(multiNiche, 4) {
+		t.Fatal("expected multi-niche year to prevent stagnation flag")
 	}
 }

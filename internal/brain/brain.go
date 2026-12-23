@@ -209,3 +209,14 @@ func (b *Brain) NumHidden() int {
 	}
 	return h
 }
+
+// NumRecurrent returns the number of recurrent synapses (reading PreviousState from a non-input neuron).
+func (b *Brain) NumRecurrent() int {
+	count := 0
+	for _, c := range b.Connections {
+		if c.From >= b.numInputs {
+			count++
+		}
+	}
+	return count
+}
