@@ -31,16 +31,16 @@ type Simulation interface {
 ## 4. How the Simulation Works Today
 
 ### World & Climate (`internal/world`, `internal/simulation`)
-- **400×400 toroidal map** with all zones represented as rotated ellipses (soft 25% edge ramp for shelter and hazards).
-- **8 pulsing oases** (`FoodZones`): fertility drains slightly under grazing (floor `0.20`), recovers with daylight/season/rain, and zone radius expands or contracts with fertility.
+- **520×320 toroidal map** (widescreen 13:8 aspect ratio) with all zones represented as rotated ellipses (soft 25% edge ramp for shelter and hazards).
+- **8 pulsing oases** (`FoodZones`): fertility drains slightly under grazing (floor `0.30`), recovers with daylight/season/rain, and zone radius expands or contracts with fertility.
 - **36 cover zones** (`SafeZones`): varied sizes; block line of sight across boundaries (organisms inside the same zone can still see each other); provide shelter from cold, resting metabolism discount (`0.22×`), and smooth torpor; combat still deals full damage inside; plants rarely sprout inside (`12%`).
 - **10 rock barriers** (`Obstacles`): block movement and line of sight.
 - **5 ephemeral hazards** (`DangerZones`): fade in over 80 ticks, drain energy, fade out, and respawn elsewhere.
-- **3-channel scent trails** (`scent.go`): `80×80` toroidal herbivore/carrion/carnivore odor grids that decay each tick and are sensed left, right, and ahead.
+- **3-channel scent trails** (`scent.go`): `104×64` toroidal herbivore/carrion/carnivore odor grids that decay each tick and are sensed left, right, and ahead.
 - **Logistic plant regrowth:** regrowth slows when plants are overgrazed and pauses at night. Dead organisms leave carcasses that scavengers can eat or that decompose into soil nutrients and new sprouts.
 - **Day/night, seasons & weather:**
   - `400` ticks per day; `32,000` ticks per year (`8,000` ticks / 20 days per season).
-  - Summer growth peaks at `1.50×`; deep Winter drops to `0.12×`.
+  - Summer growth peaks at `1.50×`; deep Winter drops to `0.30×` (with a `0.22×` combined Winter+Drought floor).
   - Ambient temperature (`temp` input in `[-1, +1]`) combines season (`65%`) and night (`35%`), so Winter days stay freezing (`-0.30` at Winter noon, `-1.00` at Winter midnight). Exposed organisms pay cold drain on both cold nights and freezing Winter days.
   - Weather shifts smoothly with season between `Mild` (`1.0×`), `Rain` (`1.65×`), and `Drought` (`0.42×`).
 
@@ -63,13 +63,15 @@ type Simulation interface {
 - **Evolvable topology & biases:** starts with `0` hidden neurons (`initial_neurons: 35`), recurrent connections enabled, residual hidden-neuron insertion, and evolvable per-neuron biases.
 - **Hebbian lifetime plasticity:** adjusts live weights around inherited `BaseWeights` based on energy change (calm resting inside cover does not penalize resting circuits).
 
-### Persistence & Observer (`internal/simulation/state.go`, `cmd/observer`, `web/`)
-- Exact deterministic `Save`/`Load` (`FormatVersion: 11`), covered by round-trip unit tests.
+### Persistence & Observer (`internal/simulation/state.go`, `internal/persistence`, `cmd/observer`, `web/`)
+- Exact deterministic `Save`/`Load` (`FormatVersion: 11`) supporting plain `.json` and gzipped `.json.gz`, covered by round-trip unit tests.
+- Automatic per-run recording in `data/runs/<exp>-<timestamp>/` (`meta.json`, `telemetry.jsonl` every 200 ticks with windowed death/birth deltas and torpor counts, `events.jsonl` for extinctions/bottlenecks/niches/torpor/new years, and a rolling ring of 10 gzipped checkpoints every 5,000 ticks). Recording halts automatically on total extinction so pre-extinction checkpoints stay frozen for replay.
+- `POST /api/dump` triggers an immediate on-demand telemetry row + gzipped checkpoint.
 - Live Canvas dashboard with zoom/pan, vision cones, clickable Species Overview cards, Diet Space ternary plot, population/death-cause charts, Top Lineages by `(LineageID, Niche)`, and a live Organism & Brain Inspector.
 - `./start.sh` compiles and launches the observer detached from the shell on `:8080`, stopping any pre-existing instance first.
 
 ## 5. Default Config (`configs/baseline.json`)
-- World: `400×400`, `food_density: 0.12`, `food_regrowth_rate: 0.012` (defaults: `food_energy: 10`, `day_cycle_ticks: 400`, `season_cycle_ticks: 32000`)
+- World: `520×320`, `food_density: 0.12`, `food_regrowth_rate: 0.012` (defaults: `food_energy: 12`, `day_cycle_ticks: 400`, `season_cycle_ticks: 32000`)
 - Population: `initial_size: 800`, `maximum_size: 2500` (defaults: `initial_energy: 120`, `max_energy: 280`, `repro_threshold: 130`, `vision_range: 28`, `max_speed: 2.0`)
 - Brain & Evolution: `mutation_rate: 0.02`, `initial_neurons: 35`, `max_neurons: 64`, recurrent + plasticity enabled
 
@@ -77,8 +79,8 @@ type Simulation interface {
 
 - **Phase 1 — Core Engine & Observer:** Complete.
 - **Phase 2 — Durability & Backups (In Progress):**
-  - Done: full deterministic `Save`/`Load` (`FormatVersion: 11`).
-  - Next: periodic checkpoint scheduler in `cmd/observer`, auto-resume on startup, SHA-256 manifest, and background Google Drive upload queue.
+  - Done: full deterministic `Save`/`Load` (`FormatVersion: 11`, `.json` and `.json.gz`), automatic run telemetry/events/rolling gzipped checkpoints in `cmd/observer` and `cmd/primordial`, automatic freeze on extinction, and `POST /api/dump`.
+  - Next: auto-resume on startup from newest valid checkpoint, SHA-256 manifest, and background Google Drive upload queue.
 - **Phase 3 — Memory, Plasticity & Ecology Experiments (In Progress):**
   - Done: recurrent state, Hebbian plasticity, evolvable biases, organism/brain inspector, Winter/torpor mechanics, smooth gradients.
   - Next: repeatable test harness comparing reactive vs. recurrent vs. plastic populations; long multi-year runs checking emergent hibernation and niche radiation.

@@ -38,7 +38,7 @@ const (
 	summerEndPhase           = 0.50
 	autumnEndPhase           = 0.75
 	summerGrowthBonus        = 0.50 // Peak Summer growth = 1.50x
-	winterGrowthDrop         = 0.88 // Deep Winter growth = 0.12x
+	winterGrowthDrop         = 0.70 // Deep Winter growth = 0.30x
 	seasonChillWeight        = 0.65 // Seasonal share of ambientCold (Winter noon ~0.65)
 	nightChillWeight         = 0.35 // Diurnal share of ambientCold (Summer midnight ~0.35)
 

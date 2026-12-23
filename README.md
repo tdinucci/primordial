@@ -23,7 +23,7 @@ primordial/
 │   ├── simulation/             # Tick loop, snapshots, and deterministic JSON Save/Load
 │   ├── evolution/              # Equal per-niche metrics, death causes, lineage rankings
 │   ├── experiment/             # Config loading, defaults, and validation
-│   ├── persistence/            # Planned Phase 2 checkpoint & backup queue
+│   ├── persistence/            # Run telemetry/event logs & rolling gzipped checkpoints
 │   └── migration/              # Planned Phase 5 cross-worker organism transfer
 ├── web/                        # Vanilla HTML/CSS/JS Canvas observer UI
 ├── configs/baseline.json       # Default experiment configuration
@@ -43,8 +43,8 @@ go test ./...
 # Or run the observer in the foreground
 go run ./cmd/observer -config configs/baseline.json -addr :8080
 
-# Run a headless simulation
-go run ./cmd/primordial -config configs/baseline.json -ticks 5000 -report 500
+# Run a headless simulation (optionally recording telemetry & checkpoints)
+go run ./cmd/primordial -config configs/baseline.json -ticks 5000 -report 500 -record data/runs
 ```
 
 See [docs/project_plan.md](docs/project_plan.md) for the full design and roadmap, and [docs/evolvable_species_design.md](docs/evolvable_species_design.md) for how species and niches work.

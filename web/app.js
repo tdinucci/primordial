@@ -1038,7 +1038,21 @@
     }
   }
 
+  function syncWorldCanvasSize(snap) {
+    if (!snap || !snap.width || !snap.height) return;
+    const aspect = snap.width / snap.height;
+    const targetW = 1600;
+    const targetH = Math.round(targetW / aspect);
+    if (worldCanvas.width !== targetW || worldCanvas.height !== targetH) {
+      worldCanvas.width = targetW;
+      worldCanvas.height = targetH;
+      worldCanvas.style.setProperty("--world-aspect", aspect.toFixed(6));
+      clampCamera();
+    }
+  }
+
   function renderWorld(snap) {
+    syncWorldCanvasSize(snap);
     const cw = worldCanvas.width;
     const ch = worldCanvas.height;
     const sx = cw / snap.width;

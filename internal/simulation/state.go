@@ -1,10 +1,14 @@
 package simulation
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
+	"strings"
 
 	"github.com/tdinucci/primordial/internal/evolution"
 	"github.com/tdinucci/primordial/internal/experiment"
@@ -141,6 +145,18 @@ func (e *Engine) Save(path string) error {
 	if err != nil {
 		return fmt.Errorf("marshal simulation state: %w", err)
 	}
+	if strings.HasSuffix(path, ".gz") {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		if _, err := gz.Write(data); err != nil {
+			_ = gz.Close()
+			return fmt.Errorf("compress simulation state: %w", err)
+		}
+		if err := gz.Close(); err != nil {
+			return fmt.Errorf("finalize compressed state: %w", err)
+		}
+		data = buf.Bytes()
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, stateFileMode); err != nil {
 		return fmt.Errorf("write temp state %q: %w", tmp, err)
@@ -151,11 +167,22 @@ func (e *Engine) Save(path string) error {
 	return nil
 }
 
-// Load restores the complete deterministic simulation state from path.
+// Load restores the complete deterministic simulation state from path (.json or .json.gz).
 func (e *Engine) Load(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read simulation state %q: %w", path, err)
+	}
+	if strings.HasSuffix(path, ".gz") {
+		gz, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return fmt.Errorf("open gzipped state %q: %w", path, err)
+		}
+		data, err = io.ReadAll(gz)
+		_ = gz.Close()
+		if err != nil {
+			return fmt.Errorf("decompress state %q: %w", path, err)
+		}
 	}
 	var st engineState
 	if err := json.Unmarshal(data, &st); err != nil {

@@ -59,7 +59,7 @@ const (
 	TorporFullSpeed          = 0.05 // At or below 5% speed inside cover reaches full deep hibernation
 	TorporCostFactor         = 0.15 // Full torpor cost multiplier (comfortably survives an 8,000-tick Winter unfed)
 	TorporAgingFactor        = 0.15 // Slows chronological BioAge drip during full torpor
-	ColdExposureCostMax      = 0.65
+	ColdExposureCostMax      = 0.50
 	ColdStressStart          = 0.25 // Ambient cold in [0, 1] below which exposed cold drain is 0
 
 	// Rate-of-living aging and senescence.
@@ -155,7 +155,7 @@ const (
 	carrionUpkeepRate         = 0.006
 	carnivoreUpkeepRate       = 0.04
 	carnivoreUpkeepExponent   = 1.85
-	coldSensBase              = 0.26
+	coldSensBase              = 0.20
 	coldSensCarnivoryScale    = 0.36
 	coldSensCarnivoryExponent = 1.40
 

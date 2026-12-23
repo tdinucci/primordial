@@ -3,9 +3,9 @@ package world
 import "math"
 
 const (
-	// Scent grid resolution (toroidal flat slice for movement/odor trails).
-	ScentCols = 80
-	ScentRows = 80
+	// Scent grid resolution (toroidal flat slice sized to match the 520x320 widescreen aspect).
+	ScentCols = 104
+	ScentRows = 64
 
 	scentDecayFloor        = 0.012
 	scentDecayFactor       = 0.968

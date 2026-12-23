@@ -31,7 +31,7 @@ const (
 	weatherMildGrowthFactor    = 1.00
 	weatherRainGrowthFactor    = 1.65
 	weatherDroughtGrowthFactor = 0.42
-	weatherSeasonGrowthMin     = 0.12
+	weatherSeasonGrowthMin     = 0.30
 	weatherSeasonGrowthMax     = 1.50
 	weatherRainChanceMin       = 0.14
 	weatherRainChanceSpan      = 0.22
@@ -59,7 +59,7 @@ const (
 	// Oasis fertility dynamics (uniform across all food zones).
 	oasisInitFertMin       = 0.55
 	oasisInitFertSpan      = 0.45
-	oasisFertFloor         = 0.20
+	oasisFertFloor         = 0.30
 	oasisRadiusBase        = 0.50
 	oasisRadiusSpan        = 0.50
 	oasisDroughtDrain      = 0.00012
@@ -104,6 +104,7 @@ const (
 	regrowthFertStockWeight    = 0.65
 	regrowthPlantStockWeight   = 1.05
 	regrowthDaylightScale      = 1.9
+	minCombinedClimateGrowth   = 0.22 // Prevents Winter + Drought compounding into a total food wipeout
 )
 
 // WeatherKind represents the stochastic global weather regime.
@@ -215,8 +216,8 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 }
 
 func (w *World) initTerrainAndZones(rng *rand.Rand) {
-	minDim := math.Min(w.Width, w.Height)
-	foodRadius := minDim * foodZoneRadiusFrac
+	worldScale := math.Sqrt(w.Width * w.Height)
+	foodRadius := worldScale * foodZoneRadiusFrac
 
 	// Varied-size cover zones (large caverns placed first, then medium dens & small alcoves).
 	w.SafeZones = make([]Zone, 0, DefaultSafeZoneCount)
@@ -224,11 +225,11 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 		var r float64
 		switch {
 		case i < largeSafeZoneCount:
-			r = minDim * (largeSafeRadiusMinFrac + rng.Float64()*largeSafeRadiusSpanFrac)
+			r = worldScale * (largeSafeRadiusMinFrac + rng.Float64()*largeSafeRadiusSpanFrac)
 		case i < mediumSafeZoneEnd:
-			r = minDim * (mediumSafeRadiusMinFrac + rng.Float64()*mediumSafeRadiusSpanFrac)
+			r = worldScale * (mediumSafeRadiusMinFrac + rng.Float64()*mediumSafeRadiusSpanFrac)
 		default:
-			r = minDim * (smallSafeRadiusMinFrac + rng.Float64()*smallSafeRadiusSpanFrac)
+			r = worldScale * (smallSafeRadiusMinFrac + rng.Float64()*smallSafeRadiusSpanFrac)
 		}
 		z := w.placeOneZone(r, w.SafeZones, nil, rng)
 		assignRandomEllipse(&z, rng)
@@ -238,7 +239,7 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 	// Solid rock barriers blocking movement and line of sight.
 	w.Obstacles = make([]Zone, 0, DefaultObstacleCount)
 	for i := 0; i < DefaultObstacleCount; i++ {
-		r := minDim * (obstacleRadiusMinFrac + rng.Float64()*obstacleRadiusSpanFrac)
+		r := worldScale * (obstacleRadiusMinFrac + rng.Float64()*obstacleRadiusSpanFrac)
 		z := w.placeOneZone(r, w.Obstacles, w.SafeZones, rng)
 		assignRandomEllipse(&z, rng)
 		w.Obstacles = append(w.Obstacles, z)
@@ -247,7 +248,7 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 	// Large cover zones and rock barriers act as keep-out anchors for oases and hazards.
 	keepOut := make([]Zone, 0, len(w.Obstacles)+largeSafeZoneCount)
 	for _, z := range w.SafeZones {
-		if z.Radius >= minDim*largeSafeZoneRadiusFrac {
+		if z.Radius >= worldScale*largeSafeZoneRadiusFrac {
 			keepOut = append(keepOut, z)
 		}
 	}
@@ -266,12 +267,12 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 	// Uniform ephemeral danger zones: fade in, persist, fade out, and respawn elsewhere.
 	w.DangerZones = make([]Zone, 0, DefaultDangerZoneCount)
 	for i := 0; i < DefaultDangerZoneCount; i++ {
-		w.DangerZones = append(w.DangerZones, w.newDangerZone(minDim, keepOut, rng))
+		w.DangerZones = append(w.DangerZones, w.newDangerZone(worldScale, keepOut, rng))
 	}
 }
 
-func (w *World) newDangerZone(minDim float64, extraAvoid []Zone, rng *rand.Rand) Zone {
-	radius := minDim * (dangerZoneRadiusMinFrac + rng.Float64()*dangerZoneRadiusSpanFrac)
+func (w *World) newDangerZone(worldScale float64, extraAvoid []Zone, rng *rand.Rand) Zone {
+	radius := worldScale * (dangerZoneRadiusMinFrac + rng.Float64()*dangerZoneRadiusSpanFrac)
 	avoid := make([]Zone, 0, len(extraAvoid)+len(w.FoodZones))
 	avoid = append(avoid, extraAvoid...)
 	avoid = append(avoid, w.FoodZones...)
@@ -306,8 +307,8 @@ func (w *World) updateDangerZones(rng *rand.Rand) {
 	if len(w.DangerZones) >= DefaultDangerZoneCount {
 		return
 	}
-	minDim := math.Min(w.Width, w.Height)
-	w.DangerZones = append(w.DangerZones, w.newDangerZone(minDim, w.SafeZones, rng))
+	worldScale := math.Sqrt(w.Width * w.Height)
+	w.DangerZones = append(w.DangerZones, w.newDangerZone(worldScale, w.SafeZones, rng))
 }
 
 func (w *World) updateWeather(rng *rand.Rand, seasonGrowth float64) {
@@ -668,7 +669,8 @@ func (w *World) regrowPlants(rng *rand.Rand, naturalCount int, daylight float64,
 		fertFrac = sumFert / float64(len(w.FoodZones))
 	}
 	effectiveStock := maxF * (regrowthWindStockFloor + regrowthFertStockWeight*fertFrac + regrowthPlantStockWeight*plantFrac)
-	dayFactor := daylight * regrowthDaylightScale * seasonGrowth * w.Weather.GrowthFactor()
+	climateGrowth := math.Max(minCombinedClimateGrowth, seasonGrowth*w.Weather.GrowthFactor())
+	dayFactor := daylight * regrowthDaylightScale * climateGrowth
 	w.RegrowthAccum += effectiveStock * room * w.RegrowthRate * dayFactor
 	toSpawn := min(int(w.RegrowthAccum), missing)
 	if toSpawn > 0 {

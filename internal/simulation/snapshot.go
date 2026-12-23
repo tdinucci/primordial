@@ -7,7 +7,176 @@ import (
 	"github.com/tdinucci/primordial/internal/world"
 )
 
-const primordialModeName = "primordial"
+const (
+	primordialModeName   = "primordial"
+	torporCountThreshold = 0.50 // TorporDepth >= 0.50 counts as resting in torpor for telemetry
+)
+
+// TelemetrySample is a compact per-window summary used for long-run logging and analysis.
+type TelemetrySample struct {
+	Tick              uint64  `json:"tick"`
+	Day               uint64  `json:"day"`
+	Season            string  `json:"season"`
+	Weather           string  `json:"weather"`
+	SeasonGrowth      float64 `json:"season_growth"`
+	Food              int     `json:"food"`
+	Corpses           int     `json:"corpses"`
+	AvgOasisFertility float64 `json:"avg_oasis_fertility"`
+	Pop               int     `json:"pop"`
+	Juveniles         int     `json:"juveniles"`
+	InCover           int     `json:"in_cover"`
+	InTorpor          int     `json:"in_torpor"`
+	Herbivores        int     `json:"herbivores"`
+	Scavengers        int     `json:"scavengers"`
+	Predators         int     `json:"predators"`
+	Omnivores         int     `json:"omnivores"`
+	Lineages          int     `json:"lineages"`
+	MaxGen            uint32  `json:"max_gen"`
+	OldestAge         uint64  `json:"oldest_age"`
+	AvgAge            float64 `json:"avg_age"`
+	AvgEnergy         float64 `json:"avg_energy"`
+	AvgSpeed          float64 `json:"avg_speed"`
+	AvgMetabolism     float64 `json:"avg_metabolism"`
+	AvgBodySize       float64 `json:"avg_body_size"`
+	AvgHidden         float64 `json:"avg_hidden"`
+	AvgConnections    float64 `json:"avg_conns"`
+	AvgPlasticDelta   float64 `json:"avg_plastic_delta"`
+	AvgHerbivory      float64 `json:"diet_h"`
+	AvgCarrion        float64 `json:"diet_c"`
+	AvgCarnivory      float64 `json:"diet_p"`
+	TotalBirths       uint64  `json:"-"`
+	SexualBirths      uint64  `json:"-"`
+	DeathsStarvation  uint64  `json:"-"`
+	DeathsOldAge      uint64  `json:"-"`
+	DeathsPredation   uint64  `json:"-"`
+	DeathsDanger      uint64  `json:"-"`
+}
+
+// Population returns the current count of living organisms in O(1) time.
+func (e *Engine) Population() int {
+	return len(e.organisms)
+}
+
+// TelemetrySample computes a lightweight telemetry summary without cloning world grids or food lists.
+func (e *Engine) TelemetrySample() TelemetrySample {
+	dayNum, _, _, _, seasonName, seasonGrowth, _ := e.dayAndSeason()
+
+	foodCount := 0
+	corpseCount := 0
+	for _, f := range e.world.Foods {
+		if f.Corpse {
+			corpseCount++
+		} else {
+			foodCount++
+		}
+	}
+
+	avgFert := 0.0
+	if len(e.world.FoodZones) > 0 {
+		sumFert := 0.0
+		for _, z := range e.world.FoodZones {
+			sumFert += z.Fertility
+		}
+		avgFert = sumFert / float64(len(e.world.FoodZones))
+	}
+
+	sample := TelemetrySample{
+		Tick:              e.tick,
+		Day:               dayNum,
+		Season:            seasonName,
+		Weather:           e.world.Weather.String(),
+		SeasonGrowth:      seasonGrowth,
+		Food:              foodCount,
+		Corpses:           corpseCount,
+		AvgOasisFertility: avgFert,
+		Pop:               len(e.organisms),
+	}
+
+	for i := 0; i < numNiches; i++ {
+		nc := e.nicheCounters[i]
+		sample.TotalBirths += nc.TotalBirths
+		sample.SexualBirths += nc.SexualBirths
+		sample.DeathsStarvation += nc.Deaths.Starvation
+		sample.DeathsOldAge += nc.Deaths.OldAge
+		sample.DeathsPredation += nc.Deaths.Predation
+		sample.DeathsDanger += nc.Deaths.Danger
+	}
+
+	if len(e.organisms) == 0 {
+		return sample
+	}
+
+	maxSpeed := e.cfg.Population.MaxSpeed
+	lineages := make(map[uint64]struct{}, initialNewbornCap)
+	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumHidden, sumConns, sumPlastic float64
+	var sumH, sumC, sumP float64
+
+	for _, o := range e.organisms {
+		lineages[o.LineageID] = struct{}{}
+		if !o.IsAdult() {
+			sample.Juveniles++
+		}
+		if o.Generation > sample.MaxGen {
+			sample.MaxGen = o.Generation
+		}
+		if o.Age > sample.OldestAge {
+			sample.OldestAge = o.Age
+		}
+		switch o.Niche() {
+		case organism.NicheHerbivore:
+			sample.Herbivores++
+		case organism.NicheScavenger:
+			sample.Scavengers++
+		case organism.NichePredator:
+			sample.Predators++
+		default:
+			sample.Omnivores++
+		}
+
+		cover := e.world.CoverFactor(o.X, o.Y)
+		if cover > 0 {
+			sample.InCover++
+			speedRatio := 0.0
+			if maxSpeed > 0 {
+				speedRatio = o.Speed / maxSpeed
+			}
+			if organism.TorporDepth(speedRatio, cover) >= torporCountThreshold {
+				sample.InTorpor++
+			}
+		}
+
+		sumAge += float64(o.Age)
+		sumEnergy += o.Energy
+		sumSpeed += o.Speed
+		sumMetab += o.Genome.Metabolism
+		size := o.Genome.BodySize
+		if size <= 0 {
+			size = 1.0
+		}
+		sumSize += size
+		sumHidden += float64(o.Brain.NumHidden())
+		sumConns += float64(len(o.Brain.Connections))
+		sumPlastic += o.Brain.MeanWeightDelta()
+		sumH += o.Genome.Herbivory
+		sumC += o.Genome.Carrion
+		sumP += o.Genome.Carnivory
+	}
+
+	popF := float64(len(e.organisms))
+	sample.Lineages = len(lineages)
+	sample.AvgAge = sumAge / popF
+	sample.AvgEnergy = sumEnergy / popF
+	sample.AvgSpeed = sumSpeed / popF
+	sample.AvgMetabolism = sumMetab / popF
+	sample.AvgBodySize = sumSize / popF
+	sample.AvgHidden = sumHidden / popF
+	sample.AvgConnections = sumConns / popF
+	sample.AvgPlasticDelta = sumPlastic / popF
+	sample.AvgHerbivory = sumH / popF
+	sample.AvgCarrion = sumC / popF
+	sample.AvgCarnivory = sumP / popF
+	return sample
+}
 
 // OrganismSnapshot captures an immutable view of one organism for observers and tests.
 type OrganismSnapshot struct {

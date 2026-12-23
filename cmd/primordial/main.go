@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tdinucci/primordial/internal/experiment"
+	"github.com/tdinucci/primordial/internal/persistence"
 	"github.com/tdinucci/primordial/internal/simulation"
 )
 
@@ -21,8 +22,9 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath, "Path to experiment JSON config")
 	ticks := flag.Uint64("ticks", defaultTicks, "Number of simulation ticks to execute")
 	reportEvery := flag.Uint64("report", defaultReportEvery, "Print progress stats every N ticks (0 to disable)")
-	savePath := flag.String("save", "", "Optional path to save final simulation state")
-	loadPath := flag.String("load", "", "Optional path to resume simulation state from")
+	savePath := flag.String("save", "", "Optional path to save final simulation state (.json or .json.gz)")
+	loadPath := flag.String("load", "", "Optional path to resume simulation state from (.json or .json.gz)")
+	recordDir := flag.String("record", "", "Optional directory to record telemetry, events, and rolling checkpoints")
 	flag.Parse()
 
 	cfg, err := experiment.LoadConfig(*configPath)
@@ -45,9 +47,28 @@ func main() {
 			cfg.ExperimentID, cfg.Seed, cfg.World.Width, cfg.World.Height, cfg.Population.InitialSize)
 	}
 
+	var recorder *persistence.Recorder
+	if *recordDir != "" {
+		rec, err := persistence.NewRecorder(*recordDir, engine.Config(), persistence.RecorderOptions{})
+		if err != nil {
+			log.Fatalf("failed to start recorder: %v", err)
+		}
+		defer rec.Close()
+		if err := rec.Observe(engine); err != nil {
+			log.Fatalf("initial telemetry record failed: %v", err)
+		}
+		recorder = rec
+		fmt.Printf("recording run data to %s\n", rec.Dir())
+	}
+
 	start := time.Now()
 	for i := uint64(1); i <= *ticks; i++ {
 		engine.Step()
+		if recorder != nil {
+			if err := recorder.Observe(engine); err != nil {
+				log.Fatalf("recorder error at tick %d: %v", engine.Tick(), err)
+			}
+		}
 		if *reportEvery > 0 && i%*reportEvery == 0 {
 			snap := engine.Snapshot()
 			s := snap.Stats

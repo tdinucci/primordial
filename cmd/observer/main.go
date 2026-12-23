@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tdinucci/primordial/internal/experiment"
+	"github.com/tdinucci/primordial/internal/persistence"
 	"github.com/tdinucci/primordial/internal/simulation"
 )
 
@@ -23,6 +24,7 @@ const (
 	defaultConfigPath      = "configs/baseline.json"
 	defaultListenAddr      = ":8080"
 	defaultWebDir          = "web"
+	defaultRunsDir         = "data/runs"
 	defaultTargetTPS       = 30
 	minTargetTPS           = 1
 	maxTargetTPS           = 240
@@ -38,10 +40,41 @@ const (
 type observerState struct {
 	mu        sync.Mutex
 	cfg       experiment.Config
+	runsDir   string
 	engine    *simulation.Engine
+	recorder  *persistence.Recorder
 	paused    bool
 	targetTPS int
 	actualTPS float64
+}
+
+func (s *observerState) startRecorderLocked() {
+	if s.recorder != nil {
+		_ = s.recorder.Close()
+		s.recorder = nil
+	}
+	if s.runsDir == "" {
+		return
+	}
+	rec, err := persistence.NewRecorder(s.runsDir, s.cfg, persistence.RecorderOptions{})
+	if err != nil {
+		log.Printf("warning: failed to start run recorder: %v", err)
+		return
+	}
+	if err := rec.Observe(s.engine); err != nil {
+		log.Printf("warning: initial telemetry write failed: %v", err)
+	}
+	s.recorder = rec
+	log.Printf("Recording run data to %s", rec.Dir())
+}
+
+func (s *observerState) stepEngineLocked() {
+	s.engine.Step()
+	if s.recorder != nil {
+		if err := s.recorder.Observe(s.engine); err != nil {
+			log.Printf("warning: recorder observe failed at tick %d: %v", s.engine.Tick(), err)
+		}
+	}
 }
 
 type snapshotResponse struct {
@@ -78,6 +111,7 @@ func main() {
 	configPath := flag.String("config", defaultConfigPath, "Path to experiment JSON config")
 	addr := flag.String("addr", defaultListenAddr, "HTTP listen address")
 	webDir := flag.String("web", defaultWebDir, "Directory containing static web UI files")
+	runsDir := flag.String("runs-dir", defaultRunsDir, "Directory for automatic run telemetry & checkpoints (empty to disable)")
 	tps := flag.Int("tps", defaultTargetTPS, "Initial target simulation ticks per second")
 	paused := flag.Bool("paused", false, "Start simulation paused")
 	flag.Parse()
@@ -96,10 +130,19 @@ func main() {
 
 	state := &observerState{
 		cfg:       cfg,
+		runsDir:   *runsDir,
 		engine:    engine,
 		paused:    *paused,
 		targetTPS: initialTPS,
 	}
+	state.startRecorderLocked()
+	defer func() {
+		state.mu.Lock()
+		if state.recorder != nil {
+			_ = state.recorder.Close()
+		}
+		state.mu.Unlock()
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -113,6 +156,7 @@ func main() {
 	mux.HandleFunc("/api/snapshot", state.handleSnapshot)
 	mux.HandleFunc("/api/control", state.handleControl)
 	mux.HandleFunc("/api/organism", state.handleOrganism)
+	mux.HandleFunc("/api/dump", state.handleDump)
 
 	fileServer := http.FileServer(http.Dir(*webDir))
 	mux.Handle("/", noCache(fileServer))
@@ -180,7 +224,7 @@ func runLoop(ctx context.Context, s *observerState) {
 			}
 
 			for i := 0; i < steps; i++ {
-				s.engine.Step()
+				s.stepEngineLocked()
 			}
 			ticksInWindow += steps
 
@@ -247,7 +291,7 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 			steps = maxManualSteps
 		}
 		for i := 0; i < steps; i++ {
-			s.engine.Step()
+			s.stepEngineLocked()
 		}
 	case "reset":
 		eng, err := simulation.New(s.cfg)
@@ -256,6 +300,7 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.engine = eng
+		s.startRecorderLocked()
 	case "speed", "":
 		// TPS already updated above.
 	default:
@@ -292,6 +337,30 @@ func (s *observerState) handleOrganism(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *observerState) handleDump(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.recorder == nil {
+		http.Error(w, "recording is disabled", http.StatusBadRequest)
+		return
+	}
+	ckptPath, err := s.recorder.DumpNow(s.engine)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("dump failed: %v", err), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tick":       s.engine.Tick(),
+		"run_dir":    s.recorder.Dir(),
+		"checkpoint": ckptPath,
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
