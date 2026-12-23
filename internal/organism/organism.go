@@ -57,13 +57,15 @@ const (
 	SafeRestMetabolismFactor = 0.22
 	TorporRampStartSpeed     = 0.50 // Slowing below 50% speed inside cover smoothly deepens torpor
 	TorporFullSpeed          = 0.05 // At or below 5% speed inside cover reaches full deep hibernation
-	TorporCostFactor         = 0.15 // Full torpor cost multiplier (comfortably survives an 8,000-tick Winter unfed)
+	TorporCostFactor         = 0.30 // Full torpor cost multiplier (well-fed adult survives an 8,000-tick Winter unfed; half-fed must forage)
 	TorporAgingFactor        = 0.15 // Slows chronological BioAge drip during full torpor
-	ColdExposureCostMax      = 0.50
-	ColdStressStart          = 0.25 // Ambient cold in [0, 1] below which exposed cold drain is 0
+	ColdExposureCostMax      = 0.65
+	ColdStressStart          = 0.18 // Ambient cold in [0, 1] below which exposed cold drain is 0
+	HuddleWarmthMax          = 0.45 // Max exposed cold reduction from close social huddling
+	HuddleWarmthHalfSat      = 3.0  // Distance-weighted neighbor mass for half-max huddle warmth
 
 	// Rate-of-living aging and senescence.
-	BaseBioAgeBudget    = 8200.0 // Wise day-forager / night-cover-rester reaches ~32,000 ticks (~1 full year)
+	BaseBioAgeBudget    = 8500.0 // Wise day-forager / night-cover-rester reaches ~32,000 ticks (~1 full year)
 	BioAgeTimeDrip      = 0.08
 	SenescenceStartFrac = 0.70
 
@@ -89,7 +91,7 @@ const (
 
 	// Hazard drain and metabolic cost coefficients.
 	DangerDrainPerTick = 3.0
-	hiddenNeuronCost   = 0.0012
+	hiddenNeuronCost   = 0.0006
 	connectionCost     = 0.0005
 	eyeCostFactor      = 0.06
 	movementCostFactor = 0.22
@@ -124,27 +126,29 @@ const (
 	carnivoreVisionWeight = 1.14
 
 	// Vision & olfaction curves.
-	minVisionAngleRad    = 0.35
-	visionFOVExponent    = 0.58
-	visionRangeScaleMin  = 0.60
-	visionRangeScaleMax  = 2.20
-	nightVisionFloor     = 0.08
-	baseScentFraction    = 0.12
-	carrionScentScale    = 1.55
-	carrionScentExponent = 1.15
-	minEyeFOVFraction    = 0.05
+	minVisionAngleRad        = 0.35
+	visionFOVExponent        = 0.58
+	visionRangeScaleMin      = 0.60
+	visionRangeScaleMax      = 2.20
+	nightVisionFloor         = 0.08
+	carrionNightVisionBonus  = 0.14
+	predatorNightVisionBonus = 0.22
+	baseScentFraction        = 0.12
+	carrionScentScale        = 1.55
+	carrionScentExponent     = 1.15
+	minEyeFOVFraction        = 0.05
 
 	// Digestion, bite damage, and carcass drop curves.
-	dietDigestionExponent = 1.20
+	dietDigestionExponent = 1.38
 	plantEfficiencyMax    = 1.06
 	corpseEfficiencyMax   = 1.45
 	meatEfficiencyMax     = 1.35
 	biteDamageMax         = 116.0
 	biteDamageExponent    = 1.35
-	predatedCorpseBase    = 18.0
-	predatedCorpsePerSize = 10.0
-	naturalCorpseBase     = 24.0
-	naturalCorpsePerSize  = 18.0
+	predatedCorpseBase    = 24.0
+	predatedCorpsePerSize = 14.0
+	naturalCorpseBase     = 30.0
+	naturalCorpsePerSize  = 24.0
 
 	// Locomotion, stamina, and metabolic upkeep details.
 	sprintingDisplayThreshold = 0.15
@@ -155,9 +159,10 @@ const (
 	carrionUpkeepRate         = 0.006
 	carnivoreUpkeepRate       = 0.04
 	carnivoreUpkeepExponent   = 1.85
-	coldSensBase              = 0.20
-	coldSensCarnivoryScale    = 0.36
+	coldSensBase              = 0.28
+	coldSensCarnivoryScale    = 0.32
 	coldSensCarnivoryExponent = 1.40
+	coldSizeHeatLossExponent  = 0.80 // Bergmann's rule: smaller bodies lose heat faster when exposed
 
 	// Reproduction energy shares and thresholds.
 	asexualChildEnergyFrac       = 0.45
@@ -373,12 +378,23 @@ func (o *Organism) Radius() float64 {
 	return BaseBodyRadius * dietScale * size * o.growthScale()
 }
 
+// NightVisionFloor returns this organism's minimum visual range fraction in full darkness.
+// Predators and scavengers retain significantly stronger night vision than herbivores.
+func (o *Organism) NightVisionFloor() float64 {
+	return clamp(
+		nightVisionFloor+carrionNightVisionBonus*o.Genome.Carrion+predatorNightVisionBonus*o.Genome.Carnivory,
+		nightVisionFloor,
+		1.0,
+	)
+}
+
 // VisionRange computes effective visual distance using a fixed-budget optics trade-off
 // scaled smoothly by ambient daylight and diet optics.
 func (o *Organism) VisionRange(baseRange, daylight float64) float64 {
 	angle := clamp(o.Genome.VisionAngle, minVisionAngleRad, 2*math.Pi)
 	fovScale := clamp(math.Pow(math.Pi/angle, visionFOVExponent), visionRangeScaleMin, visionRangeScaleMax)
-	lightScale := nightVisionFloor + (1.0-nightVisionFloor)*clamp(daylight, 0, 1)
+	nightFloor := o.NightVisionFloor()
+	lightScale := nightFloor + (1.0-nightFloor)*clamp(daylight, 0, 1)
 	dietVision := o.Genome.Herbivory + carrionVisionWeight*o.Genome.Carrion + carnivoreVisionWeight*o.Genome.Carnivory
 	return baseRange * fovScale * lightScale * dietVision
 }
@@ -448,10 +464,19 @@ func TorporDepth(speedRatio, coverFactor float64) float64 {
 	return cover * stillness
 }
 
+// HuddleWarmth maps distance-weighted nearby neighbor body mass to a smooth cold-reduction fraction in [0, HuddleWarmthMax).
+func HuddleWarmth(huddleMass float64) float64 {
+	if huddleMass <= 0 {
+		return 0
+	}
+	return HuddleWarmthMax * (huddleMass / (huddleMass + HuddleWarmthHalfSat))
+}
+
 // Step evaluates the brain, updates locomotion/stamina/maturity/bite effort, applies metabolic wear, and returns (dx, dy).
 // ambientCold is in [0, 1] (0 = hot summer noon, ~0.65 = freezing winter noon, 1 = freezing winter midnight).
 // coverFactor is in [0, 1] (0 = exposed outside cover, ramping smoothly to 1 deeper inside cover).
-func (o *Organism) Step(inputs [NumInputs]float64, maxSpeed float64, daylight, ambientCold, coverFactor float64) (dx, dy float64) {
+// huddleWarmth is in [0, HuddleWarmthMax] (thermal savings from close social huddling).
+func (o *Organism) Step(inputs [NumInputs]float64, maxSpeed float64, daylight, ambientCold, coverFactor, huddleWarmth float64) (dx, dy float64) {
 	if o.AttackCooldown > 0 {
 		o.AttackCooldown--
 	}
@@ -468,7 +493,7 @@ func (o *Organism) Step(inputs [NumInputs]float64, maxSpeed float64, daylight, a
 	perf := o.vitalityScale()
 
 	dx, dy, speedRatio, sprintEnergy := o.stepLocomotionAndStamina(thrust, turn, sprintOutput, maxSpeed, size, growth, perf)
-	cost, ageDrip := o.computeTickCostAndAging(size, growth, vitality, speedRatio, sprintEnergy, ambientCold, coverFactor)
+	cost, ageDrip := o.computeTickCostAndAging(size, growth, vitality, speedRatio, sprintEnergy, ambientCold, coverFactor, huddleWarmth)
 
 	o.Energy -= cost
 	o.EnergySpent += cost
@@ -522,7 +547,7 @@ func (o *Organism) stepLocomotionAndStamina(thrust, turn, sprintOutput, baseMaxS
 	return dx, dy, speedRatio, sprintEnergy
 }
 
-func (o *Organism) computeTickCostAndAging(size, growth, vitality, speedRatio, sprintEnergy, ambientCold, coverFactor float64) (cost, ageDrip float64) {
+func (o *Organism) computeTickCostAndAging(size, growth, vitality, speedRatio, sprintEnergy, ambientCold, coverFactor, huddleWarmth float64) (cost, ageDrip float64) {
 	fovFrac := clamp(o.Genome.VisionAngle/(2*math.Pi), minEyeFOVFraction, 1.0)
 	brainCost := float64(o.Brain.NumHidden())*hiddenNeuronCost + float64(len(o.Brain.Connections))*connectionCost
 	eyeCost := eyeCostFactor * fovFrac
@@ -547,10 +572,13 @@ func (o *Organism) computeTickCostAndAging(size, growth, vitality, speedRatio, s
 		ageDrip *= ageScale
 	}
 
-	// Ambient cold drain scales smoothly with exposure (1 - cover) on cold nights and Winter days.
+	// Ambient cold drain scales smoothly with exposure (1 - cover) on cold nights and Winter days,
+	// inversely with BodySize (Bergmann's rule), and is reduced by close social huddling warmth.
 	coldStress := clamp((ambientCold-ColdStressStart)/(1.0-ColdStressStart), 0, 1)
 	coldSens := coldSensBase + coldSensCarnivoryScale*math.Pow(o.Genome.Carnivory, coldSensCarnivoryExponent)
-	coldExposure := ColdExposureCostMax * coldSens * coldStress * (1.0 - cover)
+	sizeHeatLoss := math.Pow(size, -coldSizeHeatLossExponent)
+	huddleShield := 1.0 - clamp(huddleWarmth, 0, HuddleWarmthMax)
+	coldExposure := ColdExposureCostMax * coldSens * sizeHeatLoss * coldStress * (1.0 - cover) * huddleShield
 
 	moveCost := movementCostFactor * speedRatio * speedRatio
 	cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost

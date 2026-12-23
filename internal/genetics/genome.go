@@ -96,9 +96,9 @@ const (
 	dietSmallStepStdDev = 0.10
 	dietLargeStepStdDev = 0.24
 
-	// Structural brain mutation parameters.
-	addConnectionRateScale    = 1.5
-	removeConnectionRateScale = 0.75
+	// Structural brain mutation parameters (symmetric add/prune stops passive Input->Output edge bloat).
+	addConnectionRateScale    = 1.0
+	removeConnectionRateScale = 1.0
 	minConnectionsToPrune     = 2
 	addHiddenRateScale        = 1.0
 	removeHiddenRateScale     = 0.35

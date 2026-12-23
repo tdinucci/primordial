@@ -48,6 +48,8 @@ const (
 	envMinSenseRangeFrac     = 0.65
 	scentDepositBase         = 0.018
 	scentDepositSpeedScale   = 0.055
+	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
+	huddleRadius             = 6.0  // Close-proximity radius for social huddling warmth
 	biteReachPadding         = 0.50
 	killBonusPerBodySize     = 26.0
 	biteDrainYieldFrac       = 0.80
@@ -219,7 +221,7 @@ func (e *Engine) Tick() uint64 {
 // dayAndSeason returns deterministic day/night and seasonal climate values.
 // ambientCold is in [0, 1]: 0.0 at Summer noon, ~0.35 at Summer midnight,
 // ~0.65 at Winter noon (freezing all day), and 1.0 at Winter midnight.
-func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonGrowth, ambientCold float64) {
+func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
 	cycle := e.cfg.World.DayCycleTicks
 	if cycle == 0 {
 		cycle = fallbackDayCycleTicks
@@ -233,8 +235,8 @@ func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNi
 	if seasonCycle == 0 {
 		seasonCycle = fallbackSeasonCycleTicks
 	}
-	sp := float64(e.tick%seasonCycle) / float64(seasonCycle)
-	seasonWave := math.Sin(sp * 2 * math.Pi)
+	seasonPhase = float64(e.tick%seasonCycle) / float64(seasonCycle)
+	seasonWave := math.Sin(seasonPhase * 2 * math.Pi)
 	if seasonWave >= 0 {
 		seasonGrowth = 1.0 + summerGrowthBonus*seasonWave
 	} else {
@@ -245,11 +247,11 @@ func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNi
 	ambientCold = clamp01(seasonChillWeight*seasonChill + nightChillWeight*nightChill)
 
 	switch {
-	case sp < springEndPhase:
+	case seasonPhase < springEndPhase:
 		seasonName = "Spring"
-	case sp < summerEndPhase:
+	case seasonPhase < summerEndPhase:
 		seasonName = "Summer"
-	case sp < autumnEndPhase:
+	case seasonPhase < autumnEndPhase:
 		seasonName = "Autumn"
 	default:
 		seasonName = "Winter"
@@ -261,7 +263,7 @@ func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNi
 func (e *Engine) Step() {
 	visionRange := e.cfg.Population.VisionRange
 	maxSpeed := e.cfg.Population.MaxSpeed
-	_, _, daylight, isNight, _, seasonGrowth, ambientCold := e.dayAndSeason()
+	_, _, daylight, isNight, _, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
 
 	// 1. Rebuild organism spatial index and count living population per derived niche.
 	nichePop := e.rebuildOrganismGrid()
@@ -275,15 +277,18 @@ func (e *Engine) Step() {
 
 		coverFactor := e.world.CoverFactor(o.X, o.Y)
 		dangerIntensity := e.world.DangerIntensity(o.X, o.Y)
-		inputs := e.buildInputs(i, o, visionRange, daylight, ambientCold, coverFactor, dangerIntensity)
+		huddleWarmth := e.huddleWarmthAt(i, o.X, o.Y)
+		feltCold := ambientCold * (1.0 - huddleWarmth)
+		inputs := e.buildInputs(i, o, visionRange, daylight, feltCold, coverFactor, dangerIntensity)
 
 		o.PrevEnergy = o.Energy
-		dx, dy := o.Step(inputs, maxSpeed, daylight, ambientCold, coverFactor)
+		dx, dy := o.Step(inputs, maxSpeed, daylight, ambientCold, coverFactor, huddleWarmth)
 		o.X, o.Y = e.world.Wrap(o.X+dx, o.Y+dy)
 		o.X, o.Y = e.world.ResolveObstacles(o.X, o.Y, o.Radius())
 
 		if o.Alive {
-			e.depositOrganismScent(o, maxSpeed)
+			postCover := e.world.CoverFactor(o.X, o.Y)
+			e.depositOrganismScent(o, maxSpeed, postCover)
 			if intensity := e.world.DangerIntensity(o.X, o.Y); intensity > 0 {
 				o.DrainEnergy(organism.DangerDrainPerTick * intensity * o.Vulnerability())
 			}
@@ -305,7 +310,7 @@ func (e *Engine) Step() {
 	e.resolveCollisions()
 
 	// 5. Compact food, decompose aged corpses, update fertile zones, and grow daytime plants.
-	e.world.CompactAndRegrow(e.rng, daylight, isNight, seasonGrowth)
+	e.world.CompactAndRegrow(e.rng, daylight, isNight, seasonGrowth, ambientCold, seasonPhase)
 	e.world.RebuildFoodIndex()
 
 	e.tick++
@@ -321,6 +326,34 @@ func (e *Engine) rebuildOrganismGrid() [numNiches]int {
 		}
 	}
 	return nichePop
+}
+
+// huddleWarmthAt computes smooth social warmth [0, HuddleWarmthMax) from nearby living neighbors.
+// Requires e.orgGrid to be populated for the current tick.
+func (e *Engine) huddleWarmthAt(selfIdx int, x, y float64) float64 {
+	rSq := huddleRadius * huddleRadius
+	huddleMass := 0.0
+	e.orgGrid.VisitRange(x, y, huddleRadius, func(j int) {
+		if j == selfIdx {
+			return
+		}
+		other := e.organisms[j]
+		if !other.Alive {
+			return
+		}
+		dx, dy := e.world.Delta(x, y, other.X, other.Y)
+		d2 := dx*dx + dy*dy
+		if d2 >= rSq {
+			return
+		}
+		proximity := 1.0 - math.Sqrt(d2)/huddleRadius
+		size := other.Genome.BodySize
+		if size <= 0 {
+			size = 1.0
+		}
+		huddleMass += proximity * size
+	})
+	return organism.HuddleWarmth(huddleMass)
 }
 
 func (e *Engine) buildInputs(
@@ -370,7 +403,7 @@ func (e *Engine) buildInputs(
 	return inputs
 }
 
-func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed float64) {
+func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFactor float64) {
 	if maxSpeed <= 0 {
 		return
 	}
@@ -378,7 +411,8 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed float64) {
 	if size <= 0 {
 		size = 1.0
 	}
-	amount := (scentDepositBase + scentDepositSpeedScale*(o.Speed/maxSpeed)) * size
+	muffle := 1.0 - clamp01(coverFactor)*coverScentMuffleFrac
+	amount := (scentDepositBase + scentDepositSpeedScale*(o.Speed/maxSpeed)) * size * muffle
 	e.world.DepositScent(o.X, o.Y, amount, o.Genome.Herbivory, o.Genome.Carrion, o.Genome.Carnivory)
 }
 

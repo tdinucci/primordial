@@ -110,7 +110,7 @@ func TestLogisticRegrowthSlowsWhenOvergrazed(t *testing.T) {
 		w.RegrowthAccum = 0
 		before := len(w.Foods)
 		for tick := 0; tick < 5; tick++ {
-			w.CompactAndRegrow(rng, 1.0, false, 1.0)
+			w.CompactAndRegrow(rng, 1.0, false, 1.0, 0.0, 0.25)
 		}
 		return len(w.Foods) - before
 	}
@@ -151,5 +151,27 @@ func TestCoverLineOfSight(t *testing.T) {
 	// Clear line outside cover allowed.
 	if !w.HasLineOfSight(30, 20, 70, 20) {
 		t.Fatal("expected clear LOS outside cover to remain visible")
+	}
+}
+
+// Verifies carcasses decay much more slowly in freezing Winter cold than in hot Summer.
+func TestColdPreservesCarcasses(t *testing.T) {
+	runDecay := func(ambientCold float64) int {
+		rng := rand.New(rand.NewPCG(5, 9))
+		w := New(100, 100, 0.0, 10, 0.0, rng)
+		w.Foods = w.Foods[:0]
+		w.AddFood(50, 50, 30, true)
+		ticks := 0
+		for len(w.Foods) > 0 && ticks < 3000 {
+			w.CompactAndRegrow(rng, 0.0, true, 1.0, ambientCold, 0.75)
+			ticks++
+		}
+		return ticks
+	}
+
+	warmTicks := runDecay(0.0)
+	coldTicks := runDecay(1.0)
+	if coldTicks < warmTicks*3 {
+		t.Fatalf("expected freezing carcasses (%d ticks) to persist >= 3x longer than warm carcasses (%d ticks)", coldTicks, warmTicks)
 	}
 }

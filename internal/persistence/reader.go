@@ -23,6 +23,8 @@ const (
 	diurnalSpeedRatioDiff     = 0.15 // >= 15% Noon vs Midnight speed difference -> diurnal/nocturnal insight
 	herdingClusterMin         = 2.2
 	swarmingClusterMin        = 5.0
+	meaningfulHuddleWarmth    = 0.08 // >= 8% average thermal savings from social huddling
+	seasonalHuddleDiffMin     = 0.04 // >= 4 percentage points higher Winter huddle warmth
 	meaningfulHiddenGain      = 0.35
 	meaningfulMetabDrift      = 0.025
 	meaningfulVisionDriftDeg  = 18.0
@@ -105,9 +107,12 @@ type RunAnalysis struct {
 	OldestAge        uint64            `json:"oldest_age"`
 	PeakHidden       float64           `json:"peak_hidden"`
 	PeakTorporShare  float64           `json:"peak_torpor_share"`
+	PeakHuddleWarmth float64           `json:"peak_huddle_warmth"`
 	PeakClusterIndex float64           `json:"peak_cluster_index"`
 	WinterTorporAvg  float64           `json:"winter_torpor_avg"`
 	SummerTorporAvg  float64           `json:"summer_torpor_avg"`
+	WinterHuddleAvg  float64           `json:"winter_huddle_avg"`
+	SummerHuddleAvg  float64           `json:"summer_huddle_avg"`
 	NoonCoverAvg     float64           `json:"noon_cover_avg"`
 	NightCoverAvg    float64           `json:"night_cover_avg"`
 	NoonSpeedAvg     float64           `json:"noon_speed_avg"`
@@ -347,10 +352,11 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 
 	a.MinPop = math.MaxInt
 	var winterTorporSum, winterSpeedSum, summerTorporSum, summerSpeedSum float64
+	var winterHuddleSum, summerHuddleSum float64
 	var winterCount, summerCount int
 	var noonCoverSum, noonSpeedSum, nightCoverSum, nightSpeedSum float64
 	var noonCount, nightCount int
-	var clusterSum float64
+	var clusterSum, huddleSum float64
 	var livingRows int
 	var peakPlastic float64
 
@@ -385,6 +391,9 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		if r.ClusterIndex > a.PeakClusterIndex {
 			a.PeakClusterIndex = r.ClusterIndex
 		}
+		if r.AvgHuddleWarmth > a.PeakHuddleWarmth {
+			a.PeakHuddleWarmth = r.AvgHuddleWarmth
+		}
 
 		if r.Pop <= 0 {
 			continue
@@ -397,6 +406,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 			a.PeakTorporShare = torporShare
 		}
 		clusterSum += r.ClusterIndex
+		huddleSum += r.AvgHuddleWarmth
 
 		counts := [4]int{r.Herbivores, r.Scavengers, r.Predators, r.Omnivores}
 		for i, c := range counts {
@@ -413,10 +423,12 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 
 		if r.Season == "Winter" {
 			winterTorporSum += torporShare
+			winterHuddleSum += r.AvgHuddleWarmth
 			winterSpeedSum += r.AvgSpeed
 			winterCount++
 		} else if r.Season == "Summer" {
 			summerTorporSum += torporShare
+			summerHuddleSum += r.AvgHuddleWarmth
 			summerSpeedSum += r.AvgSpeed
 			summerCount++
 		}
@@ -453,9 +465,11 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 
 	if winterCount > 0 {
 		a.WinterTorporAvg = winterTorporSum / float64(winterCount)
+		a.WinterHuddleAvg = winterHuddleSum / float64(winterCount)
 	}
 	if summerCount > 0 {
 		a.SummerTorporAvg = summerTorporSum / float64(summerCount)
+		a.SummerHuddleAvg = summerHuddleSum / float64(summerCount)
 	}
 	if noonCount > 0 {
 		a.NoonCoverAvg = noonCoverSum / float64(noonCount)
@@ -467,8 +481,10 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	}
 
 	avgCluster := 1.0
+	avgHuddle := 0.0
 	if livingRows > 0 {
 		avgCluster = clusterSum / float64(livingRows)
+		avgHuddle = huddleSum / float64(livingRows)
 	}
 	winterSpeedAvg := 0.0
 	if winterCount > 0 {
@@ -479,7 +495,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		summerSpeedAvg = summerSpeedSum / float64(summerCount)
 	}
 
-	a.Insights = buildBehaviorInsights(rows, events, a, avgCluster, winterSpeedAvg, summerSpeedAvg, peakPlastic, winterCount, summerCount, noonCount, nightCount)
+	a.Insights = buildBehaviorInsights(rows, events, a, avgCluster, avgHuddle, winterSpeedAvg, summerSpeedAvg, peakPlastic, winterCount, summerCount, noonCount, nightCount)
 	return a
 }
 
@@ -487,7 +503,7 @@ func buildBehaviorInsights(
 	rows []TelemetryRow,
 	events []RunEvent,
 	a RunAnalysis,
-	avgCluster, winterSpeedAvg, summerSpeedAvg, peakPlastic float64,
+	avgCluster, avgHuddle, winterSpeedAvg, summerSpeedAvg, peakPlastic float64,
 	winterCount, summerCount, noonCount, nightCount int,
 ) []BehaviorInsight {
 	var insights []BehaviorInsight
@@ -639,6 +655,22 @@ func buildBehaviorInsights(
 				Category: "social",
 				Title:    fmt.Sprintf("Dispersed foraging (%.1fx density)", avgCluster),
 				Detail:   "Organisms stayed fairly spread out across the map rather than tightly swarming.",
+			})
+		}
+
+		if winterCount >= minInsightSamples && summerCount >= minInsightSamples && a.WinterHuddleAvg-a.SummerHuddleAvg >= seasonalHuddleDiffMin {
+			insights = append(insights, BehaviorInsight{
+				Category: "social",
+				Title:    "Seasonal social huddling",
+				Detail: fmt.Sprintf("Organisms huddled tighter in Winter, cutting exposed cold drain by %.1f%% on average vs. %.1f%% in Summer (peak %.1f%%).",
+					a.WinterHuddleAvg*100, a.SummerHuddleAvg*100, a.PeakHuddleWarmth*100),
+			})
+		} else if avgHuddle >= meaningfulHuddleWarmth {
+			insights = append(insights, BehaviorInsight{
+				Category: "social",
+				Title:    fmt.Sprintf("Social huddling warmth (%.1f%% avg)", avgHuddle*100),
+				Detail: fmt.Sprintf("Close-proximity huddling cut exposed cold loss by %.1f%% on average (peak %.1f%%).",
+					avgHuddle*100, a.PeakHuddleWarmth*100),
 			})
 		}
 	}

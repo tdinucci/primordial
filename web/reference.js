@@ -205,7 +205,7 @@
           markLine: {
             silent: true,
             symbol: "none",
-            data: [{ yAxis: 0.25, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≥0.25", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+            data: [{ yAxis: 0.18, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≥0.18", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
           },
         },
       ],
@@ -220,7 +220,8 @@
     const dayLen = rc.dayCycleTicks;
     const steps = 100;
     const daylight = [];
-    const visionPct = [];
+    const herbVis = [];
+    const predVis = [];
     const summerCold = [];
     const winterCold = [];
 
@@ -228,7 +229,8 @@
       const dp = i / steps;
       const tick = Math.round(dp * dayLen);
       const dl = clamp(0.50 + 0.72 * Math.sin(dp * 2 * Math.PI), 0, 1);
-      const vis = (0.08 + 0.92 * dl) * 100;
+      const hVis = (0.08 + 0.92 * dl) * 100;
+      const pVis = (0.30 + 0.70 * dl) * 100;
       const nightChill = 1.0 - dl;
       // Peak Summer: seasonWave = +1 -> seasonChill = 0
       // Deep Winter: seasonWave = -1 -> seasonChill = 1
@@ -236,7 +238,8 @@
       const cWin = clamp(0.65 + 0.35 * nightChill, 0, 1) * 100;
 
       daylight.push([tick, Number((dl * 100).toFixed(1))]);
-      visionPct.push([tick, Number(vis.toFixed(1))]);
+      herbVis.push([tick, Number(hVis.toFixed(1))]);
+      predVis.push([tick, Number(pVis.toFixed(1))]);
       summerCold.push([tick, Number(cSum.toFixed(1))]);
       winterCold.push([tick, Number(cWin.toFixed(1))]);
     }
@@ -251,9 +254,8 @@
         const tick = params[0].value[0];
         const isNight = tick >= dayLen / 2;
         const rows = params.map((p) => {
-          const suffix = p.seriesName.includes("Cold") ? "" : "%";
           const val = p.seriesName.includes("Cold") ? (p.value[1] / 100).toFixed(2) : `${Number(p.value[1]).toFixed(1)}%`;
-          return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}${suffix && !val.endsWith("%") ? suffix : ""}</strong></div>`;
+          return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
         });
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Tick ${fmtInt(tick)} / ${fmtInt(dayLen)}</strong> · ${isNight ? "Night" : "Day"}</div>${rows.join("")}`;
       }),
@@ -275,12 +277,20 @@
           },
         },
         {
-          name: "Vision Range (% of max)",
+          name: "Herbivore Vision (%)",
           type: "line",
           showSymbol: false,
-          data: visionPct,
-          lineStyle: { color: "#34d399", width: 1.8, type: "dashed" },
+          data: herbVis,
+          lineStyle: { color: "#34d399", width: 1.7, type: "dashed" },
           itemStyle: { color: "#34d399" },
+        },
+        {
+          name: "Predator Vision (%)",
+          type: "line",
+          showSymbol: false,
+          data: predVis,
+          lineStyle: { color: "#ec4899", width: 1.8, type: "dashed" },
+          itemStyle: { color: "#ec4899" },
         },
         {
           name: "Summer Cold (0–1)",
@@ -300,7 +310,7 @@
           markLine: {
             silent: true,
             symbol: "none",
-            data: [{ yAxis: 25, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress 0.25", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+            data: [{ yAxis: 18, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress 0.18", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
           },
         },
       ],
@@ -308,11 +318,11 @@
   }
 
   // Exact Go engine tick cost & aging helper for reference herbivore (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
-  function tickCostAndAging({ speedRatio, cover, ambientCold, sprintEffort = 0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
-    let brainCost = hidden * 0.0012 + conns * 0.0005;
+  function tickCostAndAging({ speedRatio, cover, ambientCold, huddleWarmth = 0, sprintEffort = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
+    let brainCost = hidden * 0.0006 + conns * 0.0005;
     let eyeCost = 0.06 * fovFrac;
     const dietUpkeep = 0.006 * carrion + 0.04 * Math.pow(carnivory, 1.85);
-    let metab = metabBase + dietUpkeep;
+    let metab = (metabBase + dietUpkeep) * Math.pow(size, 1.35);
     let ageDrip = 0.08;
 
     metab *= 1.0 - cover * (1.0 - 0.22);
@@ -321,16 +331,18 @@
       torpor = cover * clamp((0.50 - speedRatio) / (0.50 - 0.05), 0, 1);
     }
     if (torpor > 0) {
-      const costScale = 1.0 - torpor * (1.0 - 0.15);
+      const costScale = 1.0 - torpor * (1.0 - 0.30);
       const ageScale = 1.0 - torpor * (1.0 - 0.15);
       metab *= costScale;
       brainCost *= costScale;
       eyeCost *= costScale;
       ageDrip *= ageScale;
     }
-    const coldStress = clamp((ambientCold - 0.25) / 0.75, 0, 1);
-    const coldSens = 0.20 + 0.36 * Math.pow(carnivory, 1.40);
-    const coldExposure = 0.50 * coldSens * coldStress * (1.0 - cover);
+    const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
+    const coldSens = 0.28 + 0.32 * Math.pow(carnivory, 1.40);
+    const sizeHeatLoss = Math.pow(size, -0.80);
+    const huddleShield = 1.0 - clamp(huddleWarmth, 0, 0.45);
+    const coldExposure = 0.65 * coldSens * sizeHeatLoss * coldStress * (1.0 - cover) * huddleShield;
     const moveCost = 0.22 * speedRatio * speedRatio;
     const sprintEnergy = 0.32 * sprintEffort;
     const cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost;
@@ -342,15 +354,16 @@
     const ch = initOrGetChart("ref-chart-energy");
     if (!ch) return;
 
-    const bioBudget = 8200.0;
+    const bioBudget = 8500.0;
     const tank = rc.baseMaxEnergy;
 
     const dayForage = tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 });
     const nightTorpor = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.65 });
+    const huddle6Warmth = 0.45 * (4.8 / (4.8 + 3.0)); // ~6 close neighbors (~27.7% cold savings)
 
     const regimes = [
-      { label: "Deep Torpor\n(Cover, 0% spd)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
-      { label: "Cover Rest\n(Cover, 50% spd)", res: tickCostAndAging({ speedRatio: 0.50, cover: 1, ambientCold: 0.65 }) },
+      { label: "Deep Torpor\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
+      { label: "Cover Rest\n(Cover, 50%)", res: tickCostAndAging({ speedRatio: 0.50, cover: 1, ambientCold: 0.65 }) },
       {
         label: "Day Forage +\nNight Torpor",
         res: {
@@ -358,8 +371,9 @@
           bioAgePerTick: (dayForage.bioAgePerTick + nightTorpor.bioAgePerTick) * 0.5,
         },
       },
-      { label: "Constant Cruise\n(Open, 70% spd)", res: tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 }) },
-      { label: "Winter Night\n(Exposed, 50%)", res: tickCostAndAging({ speedRatio: 0.50, cover: 0, ambientCold: 1.0 }) },
+      { label: "Winter Huddle\n(Open, 6 peers)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0, huddleWarmth: huddle6Warmth }) },
+      { label: "Winter Solo\n(Exposed, 10%)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0 }) },
+      { label: "Constant Cruise\n(Open, 70%)", res: tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 }) },
       { label: "Full Sprint\n(Open, 100%)", res: tickCostAndAging({ speedRatio: 1.0, cover: 0, ambientCold: 0.25, sprintEffort: 1.0 }) },
     ];
 
@@ -515,6 +529,7 @@
     const metab = [];
     const bioAge = [];
     const turn = [];
+    const heatLoss = [];
 
     for (let s = 0.75; s <= 1.451; s += 0.025) {
       const sv = Number(s.toFixed(3));
@@ -522,6 +537,7 @@
       metab.push([sv, Number(Math.pow(sv, 1.35).toFixed(2))]);
       bioAge.push([sv, Number(Math.pow(sv, 0.55).toFixed(2))]);
       turn.push([sv, Number(Math.pow(sv, -0.35).toFixed(2))]);
+      heatLoss.push([sv, Number(Math.pow(sv, -0.80).toFixed(2))]);
     }
 
     ch.setOption({
@@ -540,8 +556,9 @@
       series: [
         { name: "Metabolic Cost (s^1.35)", type: "line", showSymbol: false, data: metab, lineStyle: { color: "#f87171", width: 2.0 }, itemStyle: { color: "#f87171" } },
         { name: "Energy Capacity (s^1.30)", type: "line", showSymbol: false, data: energy, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
-        { name: "BioAge Budget (s^0.55)", type: "line", showSymbol: false, data: bioAge, lineStyle: { color: "#38bdf8", width: 1.8 }, itemStyle: { color: "#38bdf8" } },
-        { name: "Turn Rate (s^-0.35)", type: "line", showSymbol: false, data: turn, lineStyle: { color: "#a78bfa", width: 1.8, type: "dashed" }, itemStyle: { color: "#a78bfa" } },
+        { name: "Exposed Cold Loss (s^-0.80)", type: "line", showSymbol: false, data: heatLoss, lineStyle: { color: "#22d3ee", width: 2.0 }, itemStyle: { color: "#22d3ee" } },
+        { name: "BioAge Budget (s^0.55)", type: "line", showSymbol: false, data: bioAge, lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" }, itemStyle: { color: "#38bdf8" } },
+        { name: "Turn Rate (s^-0.35)", type: "line", showSymbol: false, data: turn, lineStyle: { color: "#a78bfa", width: 1.6, type: "dashed" }, itemStyle: { color: "#a78bfa" } },
       ],
     });
   }
@@ -560,11 +577,11 @@
     for (let pct = 0; pct <= 100; pct += 2) {
       const w = pct / 100;
       const above = clamp((w - 0.05) / 0.95, 0, 1);
-      plant.push([pct, Number((Math.pow(above, 1.20) * 1.06).toFixed(2))]);
-      corpse.push([pct, Number((Math.pow(above, 1.20) * 1.45).toFixed(2))]);
-      meat.push([pct, Number((Math.pow(above, 1.20) * 1.35).toFixed(2))]);
+      plant.push([pct, Number((Math.pow(above, 1.38) * 1.06).toFixed(2))]);
+      corpse.push([pct, Number((Math.pow(above, 1.38) * 1.45).toFixed(2))]);
+      meat.push([pct, Number((Math.pow(above, 1.38) * 1.35).toFixed(2))]);
       bite.push([pct, Number((116.0 * Math.pow(above, 1.35)).toFixed(1))]);
-      coldSens.push([pct, Number((0.20 + 0.36 * Math.pow(w, 1.40)).toFixed(2))]);
+      coldSens.push([pct, Number((0.28 + 0.32 * Math.pow(w, 1.40)).toFixed(2))]);
     }
 
     ch.setOption({
@@ -656,7 +673,7 @@
 
     const traits = [
       ["Metabolism", "0.24", "0.15 – 0.80", "σ = 0.02", "Baseline idle energy burn per tick (scales with BodySize^1.35 and cover/torpor discounts)."],
-      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling: larger = bigger energy tank & BioAge & bite, higher burn & slower turn."],
+      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling + Bergmann's rule: larger = bigger tank, BioAge, bite & better cold retention; smaller = cheaper upkeep & faster turns."],
       ["VisionAngle", "99° – 261°", "20° – 360°", "2.0× rate, σ = 16°", "Fixed-budget optics: narrow cones see up to 2.2× farther for less eye cost; wide cones watch 360°."],
       ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves, bite power, carrion night-scent, and upkeep."],
       ["ReproductionThreshold", "130", "90 – 260", "σ = 5.0", "Energy level needed to trigger reproduction (scaled by diet capacity; sexual mates share cost)."],
@@ -664,7 +681,7 @@
       ["LearningRate", "0.01", "0.00 – 0.10", "σ = 0.005", "Hebbian plasticity gain: how strongly rewards/penalties adjust live synaptic weights."],
       ["ForgetRate", "0.001", "0.00 – 0.05", "σ = 0.001", "Decay rate pulling live learned weights back toward inherited BaseWeights."],
       ["Neuron Biases", "±0.35", "-2.50 – +2.50", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons (enables default cruising/resting habits)."],
-      ["Brain Topology", "39n (~12–20 edges)", "35+ neurons, w ∈ [-4, 4]", "Add/prune hidden & edges", "Evolves hidden neurons (+0.0012/t) and directed/recurrent synapses (+0.0005/t)."],
+      ["Brain Topology", "35n (~12–20 edges)", "35+ neurons, w ∈ [-4, 4]", "1:1 add/prune edges & hidden", "Evolves hidden neurons (+0.0006/t) and directed/recurrent synapses (+0.0005/t)."],
     ];
 
     tbody.innerHTML = traits

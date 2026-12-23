@@ -17,8 +17,11 @@ const (
 	// NumVisionSectors is the number of angular visual slices across an organism's FOV cone.
 	NumVisionSectors = 5
 
-	// CorpseDecayTicks is how long an uneaten carcass persists before decomposing into soil nutrients.
-	CorpseDecayTicks = 450
+	// CorpseDecayBudget is the accumulated decay age at which an uneaten carcass decomposes.
+	// Warm corpses advance +4/tick (450t in Summer), slowing smoothly down to +1/tick (1,800t frozen in Winter).
+	CorpseDecayTicks       = 1800
+	corpseDecayStepWarm    = 4.0
+	corpseDecayStepColdSub = 3.0
 
 	// PlantMaxAgeTicks is how long a natural plant lasts before wilting (ages 2x faster in Drought).
 	PlantMaxAgeTicks = 1800
@@ -56,15 +59,18 @@ const (
 	obstacleRadiusMinFrac    = 0.024
 	obstacleRadiusSpanFrac   = 0.028
 
-	// Oasis fertility dynamics (uniform across all food zones).
+	// Oasis fertility dynamics: seasonal bloom waves rotate across oases so herds must scout and migrate.
 	oasisInitFertMin       = 0.55
 	oasisInitFertSpan      = 0.45
-	oasisFertFloor         = 0.30
+	oasisFertFloor         = 0.25
 	oasisRadiusBase        = 0.50
 	oasisRadiusSpan        = 0.50
-	oasisDroughtDrain      = 0.00012
-	oasisFertRecoveryRate  = 0.00048
-	oasisSpawnDepletion    = 0.0028
+	oasisDroughtDrain      = 0.00025
+	oasisDormantDrain      = 0.00045
+	oasisFertRecoveryRate  = 0.00180
+	oasisBloomMinFactor    = 0.15
+	oasisBloomSpanFactor   = 2.60
+	oasisSpawnDepletion    = 0.0015
 	rainMoistureMultiplier = 2.4
 
 	// Ephemeral danger zone lifecycle (uniform across all hazards).
@@ -564,14 +570,15 @@ type sproutPoint struct {
 	x, y float64
 }
 
-// CompactAndRegrow removes consumed food, wilts aged plants, decomposes corpses into soil nutrients,
-// updates weather and hazards, updates oasis fertility, and grows new plants in daylight.
-func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth float64) {
+// CompactAndRegrow removes consumed food, wilts aged plants, decomposes corpses into soil nutrients
+// (slowing decay in cold/Winter), updates weather and hazards, rotates seasonal oasis bloom waves,
+// and grows new plants in daylight.
+func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth, ambientCold, seasonPhase float64) {
 	w.updateWeather(rng, seasonGrowth)
 	w.updateDangerZones(rng)
 	w.DecayScent()
 
-	naturalCount, sprouts := w.ageAndDecomposeFood(rng)
+	naturalCount, sprouts := w.ageAndDecomposeFood(rng, ambientCold)
 	for _, sp := range sprouts {
 		if naturalCount < w.MaxFood {
 			energy := w.FoodEnergy * (corpseSproutEnergyMinFrac + rng.Float64()*corpseSproutEnergySpanFrac)
@@ -580,15 +587,16 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool,
 		}
 	}
 
-	w.updateFoodZones(daylight, isNight, seasonGrowth)
+	w.updateFoodZones(daylight, isNight, seasonGrowth, seasonPhase)
 	w.regrowPlants(rng, naturalCount, daylight, isNight, seasonGrowth)
 }
 
-func (w *World) ageAndDecomposeFood(rng *rand.Rand) (naturalCount int, sprouts []sproutPoint) {
+func (w *World) ageAndDecomposeFood(rng *rand.Rand, ambientCold float64) (naturalCount int, sprouts []sproutPoint) {
 	plantAgeStep := uint16(plantAgeStepNormal)
 	if w.Weather == WeatherDrought {
 		plantAgeStep = plantAgeStepDrought
 	}
+	corpseAgeStep := uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*clamp(ambientCold, 0, 1))), 1, int(corpseDecayStepWarm)))
 
 	kept := w.Foods[:0]
 	for _, f := range w.Foods {
@@ -596,7 +604,7 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand) (naturalCount int, sprouts [
 			continue
 		}
 		if f.Corpse {
-			f.Age++
+			f.Age += corpseAgeStep
 			if f.Age >= CorpseDecayTicks {
 				w.enrichNearbyFoodZones(f.X, f.Y, corpseFertilityRadiusScale, corpseFertilityBonus)
 				if rng.Float64() < corpseSproutChance && !w.InObstacle(f.X, f.Y) && (!w.InSafeZone(f.X, f.Y) || rng.Float64() < CoverPlantSpawnChance) {
@@ -628,20 +636,35 @@ func (w *World) enrichNearbyFoodZones(x, y, radiusScale, bonus float64) {
 	}
 }
 
-func (w *World) updateFoodZones(daylight float64, isNight bool, seasonGrowth float64) {
+func (w *World) updateFoodZones(daylight float64, isNight bool, seasonGrowth, seasonPhase float64) {
 	moisture := 1.0
 	if w.Weather == WeatherRain {
 		moisture = rainMoistureMultiplier
 	}
+	n := len(w.FoodZones)
 	for i := range w.FoodZones {
 		z := &w.FoodZones[i]
 		if z.BaseRadius <= 0 {
 			z.BaseRadius = z.Radius
 		}
+		// Smooth rotating bloom wave across oases so peak fertility migrates around the map each year.
+		phaseOffset := 0.0
+		if n > 0 {
+			phaseOffset = 2 * math.Pi * float64(i) / float64(n)
+		}
+		bloom := 0.5 + 0.5*math.Sin(seasonPhase*2*math.Pi+phaseOffset)
+		bloomRecovery := oasisBloomMinFactor + oasisBloomSpanFactor*bloom
+
 		if w.Weather == WeatherDrought {
-			z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDroughtDrain)
+			if z.Fertility > oasisFertFloor {
+				z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDroughtDrain)
+			}
 		} else if !isNight && daylight > 0 {
-			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*daylight*seasonGrowth*moisture)
+			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*bloomRecovery*daylight*seasonGrowth*moisture)
+		}
+		// Dormant oases gently subside toward the floor so peak grazing shifts cleanly to blooming patches.
+		if dormant := 1.0 - bloom; dormant > 0 && z.Fertility > oasisFertFloor {
+			z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDormantDrain*dormant)
 		}
 		z.Radius = z.BaseRadius * (oasisRadiusBase + oasisRadiusSpan*math.Sqrt(z.Fertility))
 	}

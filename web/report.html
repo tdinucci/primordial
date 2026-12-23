@@ -113,7 +113,7 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Behaviour, Hibernation &amp; Swarming</span></div>
+          <div class="track-head"><span class="track-title">Behaviour, Hibernation, Huddling &amp; Swarming</span></div>
           <div id="track-evo" class="echart-track h-195"></div>
         </div>
 
@@ -191,16 +191,16 @@
               <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
               <span class="muted mono">0.30× Winter – 1.50× Summer</span>
             </div>
-            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress kicks in once ambient cold exceeds 0.25.</p>
+            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress starts at ambient cold ≥ 0.18, making open nights costly from Summer through Winter.</p>
             <div id="ref-chart-year" class="ref-chart h-250"></div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
               <h3>Day / Night Cycle (1 Day)</h3>
-              <span class="muted mono">Vision night floor: 8%</span>
+              <span class="muted mono">Night vision: 8% Herb · 22% Scav · 30% Pred</span>
             </div>
-            <p class="ref-desc">Vision dims smoothly to 8% at night, making carrion scent and thermal cover feel crucial in the dark. Midnight adds +0.35 cold, pushing Winter nights to full 1.0 freezing exposure.</p>
+            <p class="ref-desc">Herbivores go nearly blind at night (8% vision) while predators retain 30% night vision and scavengers 22% (plus long carrion scent). Midnight adds +0.35 cold, pushing exposed sleepers into heavy cold drain and nocturnal ambush risk.</p>
             <div id="ref-chart-day" class="ref-chart h-250"></div>
           </div>
         </div>
@@ -212,12 +212,12 @@
           </div>
           <div class="ref-zone-grid">
             <div class="ref-zone-card oasis">
-              <div class="ref-zone-title">8 Fertile Oases</div>
-              <p>Hold fertility in <span class="mono">0.30–1.00</span>. Spawning plants depletes fertility; Rain restores it <span class="mono">2.4×</span> faster while Drought slowly dries it out.</p>
+              <div class="ref-zone-title">8 Rotating Fertile Oases</div>
+              <p>Fertility rotates on a seasonal bloom wave (<span class="mono">0.25–1.00</span>): blooming oases recover <span class="mono">2.5×</span> faster while dormant patches subside, rewarding scouting &amp; migration.</p>
             </div>
             <div class="ref-zone-card cover">
               <div class="ref-zone-title">36 Cover Patches</div>
-              <p>5 large, 11 medium, 20 small shelters. Block sightlines, shield from cold, unlock <span class="mono">0.22×</span> rest and <span class="mono">0.15×</span> deep torpor, and sprout only <span class="mono">12%</span> as many plants.</p>
+              <p>5 large, 11 medium, 20 small shelters. Block sightlines, muffle emitted scent by <span class="mono">85%</span>, shield from cold, unlock <span class="mono">0.22×</span> rest and <span class="mono">0.30×</span> deep torpor, and sprout <span class="mono">12%</span> plants.</p>
             </div>
             <div class="ref-zone-card danger">
               <div class="ref-zone-title">5 Ephemeral Hazards</div>
@@ -235,7 +235,7 @@
             <span class="flow-arrow">→</span>
             <div class="flow-node"><strong>Organisms</strong><span>Graze, hunt, or scavenge energy</span></div>
             <span class="flow-arrow">→</span>
-            <div class="flow-node"><strong>Carcasses</strong><span>Persist 450t; night-scent beacon</span></div>
+            <div class="flow-node"><strong>Carcasses</strong><span>450t in Summer → frozen 1,800t in Winter</span></div>
             <span class="flow-arrow">→</span>
             <div class="flow-node"><strong>Soil Recycling</strong><span>35% chance to sprout fresh plant + fertility</span></div>
           </div>
@@ -253,9 +253,9 @@
           <div class="panel">
             <div class="panel-header">
               <h3>Energy Burn &amp; Expected Lifespan vs. Behaviour</h3>
-              <span class="muted mono">BioAge budget = 8,200</span>
+              <span class="muted mono">BioAge budget = 8,500 · Huddling cuts cold up to 45%</span>
             </div>
-            <p class="ref-desc">Aging follows a rate-of-living wear budget (<span class="mono">BioAge += energyCost + 0.08/t</span>). A day-forager that enters deep cover torpor at night lives ~1 full year; continuous sprinting burns out in ~9k ticks; deep torpor lets an unfed organism survive an entire 8,000-tick Winter.</p>
+            <p class="ref-desc">Aging follows a rate-of-living wear budget (<span class="mono">BioAge += energyCost + 0.08/t</span>). A day-forager that enters deep cover torpor at night lives ~1 full year; huddling within 6u of neighbors smoothly cuts exposed cold loss up to 45% (<span class="mono">45% × mass/(mass+3)</span>) and warms the brain's temperature sensor.</p>
             <div id="ref-chart-energy" class="ref-chart h-260"></div>
           </div>
 
@@ -272,10 +272,10 @@
         <div class="ref-grid-3">
           <div class="panel">
             <div class="panel-header">
-              <h3>Body Size Allometry</h3>
+              <h3>Body Size Allometry &amp; Bergmann's Rule</h3>
               <span class="muted mono">0.75× – 1.45×</span>
             </div>
-            <p class="ref-desc">Larger bodies store more energy (<span class="mono">s^1.30</span>) and live longer (<span class="mono">s^0.55</span>), but burn more upkeep (<span class="mono">s^1.35</span>) and turn slower (<span class="mono">s^-0.35</span>).</p>
+            <p class="ref-desc">Larger bodies store more energy (<span class="mono">s^1.30</span>), live longer (<span class="mono">s^0.55</span>), and retain heat better (<span class="mono">s^-0.80</span> cold loss), trading against higher upkeep (<span class="mono">s^1.35</span>) and slower turning (<span class="mono">s^-0.35</span>).</p>
             <div id="ref-chart-size" class="ref-chart h-230"></div>
           </div>
 
@@ -341,7 +341,7 @@
               <div class="channel-card"><span class="ch-idx mono">15–19</span><div><strong>Cover &amp; Hazard Vision</strong><span>5 sectors; + cover / − danger (thermal feel at night)</span></div></div>
               <div class="channel-card"><span class="ch-idx mono">20–23</span><div><strong>Internal State</strong><span>Energy, Stamina, Daylight, Zone Feel (cover − danger)</span></div></div>
               <div class="channel-card"><span class="ch-idx mono">24–29</span><div><strong>Scent Gradients</strong><span>Herbivore, Scavenger &amp; Predator trails (L/R &amp; Fwd)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">30</span><div><strong>Ambient Temperature</strong><span>+1.0 hot Summer noon → −1.0 freezing Winter night</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">30</span><div><strong>Ambient Temperature</strong><span>+1.0 hot Summer noon → −1.0 freezing Winter night (warmed by close huddling)</span></div></div>
             </div>
 
             <div class="brain-arrow">→</div>
@@ -353,8 +353,8 @@
                 <p><strong>Synchronous 1-tick recurrence:</strong> Inputs read current tick <span class="mono">State[t]</span>; synapses from hidden or output neurons read <span class="mono">PreviousState[t-1]</span>.</p>
                 <p><strong>Evolvable biases &amp; topology:</strong> Evolution adds/prunes hidden neurons, biases, and directed or self-recurrent synapses.</p>
                 <div class="core-costs mono">
-                  <span>+0.0012 energy/t per hidden neuron</span>
-                  <span>+0.0005 energy/t per synapse</span>
+                  <span>+0.0006 energy/t per hidden neuron</span>
+                  <span>+0.0005 energy/t per synapse (1:1 add/prune)</span>
                   <span>Weights clamped to [−4, +4]</span>
                 </div>
                 <div class="recurrent-loop-pill mono">↺ Feedback Loop: State[t-1] → State[t]</div>

@@ -53,6 +53,7 @@ type TelemetrySample struct {
 	AvgLearningRate   float64 `json:"avg_learning_rate"`
 	AvgForgetRate     float64 `json:"avg_forget_rate"`
 	ClusterIndex      float64 `json:"cluster_index"`
+	AvgHuddleWarmth   float64 `json:"avg_huddle_warmth"`
 	AvgHerbivory      float64 `json:"diet_h"`
 	AvgCarrion        float64 `json:"diet_c"`
 	AvgCarnivory      float64 `json:"diet_p"`
@@ -71,7 +72,7 @@ func (e *Engine) Population() int {
 
 // TelemetrySample computes a lightweight telemetry summary without cloning world grids or food lists.
 func (e *Engine) TelemetrySample() TelemetrySample {
-	dayNum, _, _, isNight, seasonName, seasonGrowth, _ := e.dayAndSeason()
+	dayNum, _, _, isNight, seasonName, _, seasonGrowth, _ := e.dayAndSeason()
 
 	foodCount := 0
 	corpseCount := 0
@@ -210,7 +211,19 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgCarrion = sumC / popF
 	sample.AvgCarnivory = sumP / popF
 	sample.ClusterIndex = e.computeClusterIndex()
+	sample.AvgHuddleWarmth = e.computeAvgHuddleWarmth()
 	return sample
+}
+
+func (e *Engine) computeAvgHuddleWarmth() float64 {
+	if len(e.organisms) < 2 {
+		return 0
+	}
+	sum := 0.0
+	for i, o := range e.organisms {
+		sum += e.huddleWarmthAt(i, o.X, o.Y)
+	}
+	return sum / float64(len(e.organisms))
 }
 
 // computeClusterIndex measures spatial aggregation: ~1.0 means uniform spread,
@@ -302,9 +315,12 @@ type WorldSnapshot struct {
 	DayPhase      float64            `json:"day_phase"`
 	Daylight      float64            `json:"daylight"`
 	IsNight       bool               `json:"is_night"`
-	Season        string             `json:"season"`
-	SeasonGrowth  float64            `json:"season_growth"`
-	Weather       string             `json:"weather"`
+	Season            string             `json:"season"`
+	SeasonGrowth      float64            `json:"season_growth"`
+	AmbientCold       float64            `json:"ambient_cold"`
+	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
+	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
+	Weather           string             `json:"weather"`
 	WeatherFactor float64            `json:"weather_factor"`
 	Width         float64            `json:"width"`
 	Height        float64            `json:"height"`
@@ -325,18 +341,21 @@ type WorldSnapshot struct {
 // OrganismDetail provides full inspectable genome and live activation state for one organism.
 type OrganismDetail struct {
 	OrganismSnapshot
-	NumInputs      int             `json:"num_inputs"`
-	NumOutputs     int             `json:"num_outputs"`
-	InputNames     []string        `json:"input_names"`
-	OutputNames    []string        `json:"output_names"`
-	Genome         genetics.Genome `json:"genome"`
-	BrainState     []float64       `json:"brain_state"`
-	LearnedWeights []float64       `json:"learned_weights,omitempty"`
+	NumInputs        int             `json:"num_inputs"`
+	NumOutputs       int             `json:"num_outputs"`
+	NightVisionFloor float64         `json:"night_vision_floor"`
+	CoverFactor      float64         `json:"cover_factor"`
+	HuddleWarmth     float64         `json:"huddle_warmth"`
+	InputNames       []string        `json:"input_names"`
+	OutputNames      []string        `json:"output_names"`
+	Genome           genetics.Genome `json:"genome"`
+	BrainState       []float64       `json:"brain_state"`
+	LearnedWeights   []float64       `json:"learned_weights,omitempty"`
 }
 
 // Snapshot builds an immutable view of the current world state.
 func (e *Engine) Snapshot() WorldSnapshot {
-	dayNum, dayPhase, daylight, isNight, seasonName, seasonGrowth, _ := e.dayAndSeason()
+	dayNum, dayPhase, daylight, isNight, seasonName, _, seasonGrowth, ambientCold := e.dayAndSeason()
 	orgs := make([]OrganismSnapshot, len(e.organisms))
 	inSafe := make([]bool, len(e.organisms))
 	for i, o := range e.organisms {
@@ -361,19 +380,40 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		}
 	}
 
+	avgFert := 0.0
+	if len(e.world.FoodZones) > 0 {
+		sumFert := 0.0
+		for _, z := range e.world.FoodZones {
+			sumFert += z.Fertility
+		}
+		avgFert = sumFert / float64(len(e.world.FoodZones))
+	}
+
+	avgHuddle := 0.0
+	if len(e.organisms) >= 2 {
+		e.orgGrid.Clear()
+		for i := range e.organisms {
+			e.orgGrid.Insert(i, e.organisms[i].X, e.organisms[i].Y)
+		}
+		avgHuddle = e.computeAvgHuddleWarmth()
+	}
+
 	return WorldSnapshot{
-		ExperimentID:  e.cfg.ExperimentID,
-		Seed:          e.cfg.Seed,
-		StartMode:     primordialModeName,
-		Tick:          e.tick,
-		DayNumber:     dayNum,
-		DayPhase:      dayPhase,
-		Daylight:      daylight,
-		IsNight:       isNight,
-		Season:        seasonName,
-		SeasonGrowth:  seasonGrowth,
-		Weather:       e.world.Weather.String(),
-		WeatherFactor: e.world.Weather.GrowthFactor(),
+		ExperimentID:      e.cfg.ExperimentID,
+		Seed:              e.cfg.Seed,
+		StartMode:         primordialModeName,
+		Tick:              e.tick,
+		DayNumber:         dayNum,
+		DayPhase:          dayPhase,
+		Daylight:          daylight,
+		IsNight:           isNight,
+		Season:            seasonName,
+		SeasonGrowth:      seasonGrowth,
+		AmbientCold:       ambientCold,
+		AvgOasisFertility: avgFert,
+		AvgHuddleWarmth:   avgHuddle,
+		Weather:           e.world.Weather.String(),
+		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		Width:         e.world.Width,
 		Height:        e.world.Height,
 		Stats:         evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
@@ -393,17 +433,24 @@ func (e *Engine) Snapshot() WorldSnapshot {
 
 // InspectOrganism returns detailed genome and live neural state for a single organism ID.
 func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
-	_, _, daylight, _, _, _, _ := e.dayAndSeason()
-	for _, o := range e.organisms {
+	_, _, daylight, _, _, _, _, _ := e.dayAndSeason()
+	for idx, o := range e.organisms {
 		if o.ID == id {
 			weightsCopy := make([]float64, len(o.Brain.Connections))
 			for i, c := range o.Brain.Connections {
 				weightsCopy[i] = c.Weight
 			}
+			e.orgGrid.Clear()
+			for j := range e.organisms {
+				e.orgGrid.Insert(j, e.organisms[j].X, e.organisms[j].Y)
+			}
 			return OrganismDetail{
 				OrganismSnapshot: e.organismToSnapshot(o, daylight),
 				NumInputs:        organism.NumInputs,
 				NumOutputs:       organism.NumOutputs,
+				NightVisionFloor: o.NightVisionFloor(),
+				CoverFactor:      e.world.CoverFactor(o.X, o.Y),
+				HuddleWarmth:     e.huddleWarmthAt(idx, o.X, o.Y),
 				InputNames:       organism.InputNames[:],
 				OutputNames:      organism.OutputNames[:],
 				Genome:           o.Genome.Clone(o.Genome.ID),

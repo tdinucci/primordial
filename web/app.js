@@ -79,6 +79,7 @@
     modeBadge: document.getElementById("mode-badge"),
     dayPill: document.getElementById("day-pill"),
     weatherPill: document.getElementById("weather-pill"),
+    coldPill: document.getElementById("cold-pill"),
     statusPill: document.getElementById("status-pill"),
     btnToggle: document.getElementById("btn-toggle"),
     btnStep1: document.getElementById("btn-step-1"),
@@ -99,6 +100,10 @@
     genAge: document.getElementById("m-gen-age"),
     brain: document.getElementById("m-brain"),
     sexBirths: document.getElementById("m-sex-births"),
+    climate: document.getElementById("m-climate"),
+    coverSize: document.getElementById("m-cover-size"),
+    avgSize: document.getElementById("m-avg-size"),
+    avgFov: document.getElementById("m-avg-fov"),
     speciesCards: document.getElementById("species-cards"),
     dietMeanLabel: document.getElementById("diet-mean-label"),
     deathWindowLabel: document.getElementById("death-window-label"),
@@ -124,6 +129,7 @@
     insStage: document.getElementById("ins-stage"),
     insFk: document.getElementById("ins-fk"),
     insVision: document.getElementById("ins-vision"),
+    insShelter: document.getElementById("ins-shelter"),
     insCombat: document.getElementById("ins-combat"),
     insMetab: document.getElementById("ins-metab"),
     insTopo: document.getElementById("ins-topo"),
@@ -418,6 +424,13 @@
     const wIcon = weather === "Rain" ? "🌧" : weather === "Drought" ? "♨" : "◌";
     el.weatherPill.textContent = `${wIcon} ${weather}`;
     el.weatherPill.className = `pill weather-${weather.toLowerCase()}`;
+
+    const cold = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
+    const coldLabel = cold >= 0.60 ? `❄ Freeze ${cold.toFixed(2)}` : cold >= 0.20 ? `〰 Chill ${cold.toFixed(2)}` : `☀ Mild ${cold.toFixed(2)}`;
+    const coldCls = cold >= 0.60 ? "cold-freezing" : cold >= 0.20 ? "cold-cool" : "cold-mild";
+    el.coldPill.textContent = coldLabel;
+    el.coldPill.className = `pill ${coldCls}`;
+
     el.statusPill.textContent = snap.paused ? "Paused" : "Running";
     el.statusPill.className = `pill ${snap.paused ? "paused" : "running"}`;
     el.btnToggle.textContent = snap.paused ? "Play" : "Pause";
@@ -445,6 +458,21 @@
     el.brain.textContent = `${s.avg_neurons.toFixed(1)} / ${s.avg_connections.toFixed(1)}`;
     const sexPct = s.total_births > 0 ? Math.round(((s.sexual_births || 0) / s.total_births) * 100) : 0;
     el.sexBirths.textContent = `${sexPct}% (${s.juvenile_count || 0} juv)`;
+    const avgFertPct = Math.round((snap.avg_oasis_fertility || 0) * 100);
+    el.climate.textContent = `${cold.toFixed(2)} / ${avgFertPct}%`;
+    let totalInSafe = 0;
+    let weightedSize = 0;
+    let weightedFov = 0;
+    for (const sp of s.species || []) {
+      totalInSafe += sp.in_safe || 0;
+      weightedSize += (sp.avg_body_size || 1.0) * (sp.count || 0);
+      weightedFov += (sp.avg_vision_deg || 180) * (sp.count || 0);
+    }
+    const covPct = s.population > 0 ? Math.round((totalInSafe / s.population) * 100) : 0;
+    const huddlePct = Math.round((snap.avg_huddle_warmth || 0) * 100);
+    el.coverSize.textContent = `${covPct}% / +${huddlePct}%`;
+    el.avgSize.textContent = `${(s.population > 0 ? weightedSize / s.population : 1.0).toFixed(2)}×`;
+    el.avgFov.textContent = `${s.population > 0 ? Math.round(weightedFov / s.population) : 180}°`;
     el.dietMeanLabel.textContent = `H ${Math.round((s.avg_herbivory || 0) * 100)}% · C ${Math.round((s.avg_carrion || 0) * 100)}% · P ${Math.round((s.avg_carnivory || 0) * 100)}%`;
 
     const spMap = speciesMap(s);
@@ -1130,11 +1158,13 @@
 
       if (fert > 0.35) {
         traceZonePath(z, cx, cy, 0.58);
-        wctx.strokeStyle = `rgba(134, 239, 172, ${(fert * 0.24).toFixed(3)})`;
-        wctx.lineWidth = 1.0 / cam.zoom;
+        wctx.strokeStyle = `rgba(134, 239, 172, ${(fert * 0.28).toFixed(3)})`;
+        wctx.lineWidth = (fert > 0.65 ? 1.6 : 1.0) / cam.zoom;
         wctx.stroke();
       }
-      drawZoneLabel("OASIS", cx, cy, Math.min(rx, ry) * cam.zoom, `rgba(134, 239, 172, ${(0.30 + fert * 0.32).toFixed(3)})`);
+      const fertPct = Math.round(fert * 100);
+      const oasisLbl = fert >= 0.65 ? `BLOOM ${fertPct}%` : `OASIS ${fertPct}%`;
+      drawZoneLabel(oasisLbl, cx, cy, Math.min(rx, ry) * cam.zoom, `rgba(134, 239, 172, ${(0.30 + fert * 0.42).toFixed(3)})`);
     });
     wctx.setLineDash([]);
 
@@ -1409,7 +1439,7 @@
       wctx.fillRect(0, 0, cw, ch);
     }
 
-    const hudW = 248;
+    const hudW = 286;
     const hudH = 48;
     const hudX = cw - hudW - 18;
     const hudY = 18;
@@ -1421,13 +1451,14 @@
     wctx.fill();
     wctx.stroke();
 
-    wctx.font = "bold 14px ui-monospace, monospace";
+    wctx.font = "bold 13.5px ui-monospace, monospace";
     wctx.fillStyle = accent;
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
     const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
     const wShort = weather === "Rain" ? "RAIN" : weather === "Drought" ? "DRY" : "MILD";
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort}`, hudX + 12, hudY + 18);
+    const coldVal = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
 
     const barX = hudX + 12;
     const barY = hudY + 33;
@@ -1520,10 +1551,17 @@
     el.insStamina.textContent = `${Math.round(detail.stamina || 0)}%${detail.sprinting ? " ⚡" : ""}`;
     const mat = detail.maturity !== undefined ? detail.maturity : 1.0;
     const stageStr = mat >= 1.0 ? "Adult" : `Juv ${Math.round(mat * 100)}%`;
-    el.insStage.textContent = `${stageStr} · ${(detail.body_size || 1).toFixed(2)}×`;
+    const bSize = detail.body_size || 1;
+    const heatMult = Math.pow(bSize, -0.80).toFixed(2);
+    el.insStage.textContent = `${stageStr} · ${bSize.toFixed(2)}× (${heatMult}× cold)`;
     el.insFk.textContent = `${detail.food_eaten} / ${detail.offspring}`;
     const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
     el.insVision.textContent = `${deg}° r${(detail.vision_range || 0).toFixed(0)} / s${(detail.scent_range || 0).toFixed(0)}`;
+    const nightPct = Math.round((detail.night_vision_floor || 0.08) * 100);
+    const covPctIns = Math.round((detail.cover_factor || 0) * 100);
+    const hudPctIns = Math.round((detail.huddle_warmth || 0) * 100);
+    const hudText = hudPctIns > 0 ? ` · +${hudPctIns}% huddle` : "";
+    el.insShelter.textContent = `${nightPct}% night · ${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${hudText}`;
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
     const pDelta = detail.plastic_delta || 0;
     el.insMetab.textContent = `${detail.genome.metabolism.toFixed(2)} / Δ${pDelta.toFixed(2)}`;

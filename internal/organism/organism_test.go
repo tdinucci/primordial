@@ -50,9 +50,9 @@ func TestInfancyAndOldAgeWeakness(t *testing.T) {
 
 	var inputs [NumInputs]float64
 	inputs[InputPlantStart] = 1.0
-	ix, iy := infant.Step(inputs, 2.0, 1.0, 0.25, 0.0)
-	ax, ay := adult.Step(inputs, 2.0, 1.0, 0.25, 0.0)
-	ex, ey := elder.Step(inputs, 2.0, 1.0, 0.25, 0.0)
+	ix, iy := infant.Step(inputs, 2.0, 1.0, 0.25, 0.0, 0.0)
+	ax, ay := adult.Step(inputs, 2.0, 1.0, 0.25, 0.0, 0.0)
+	ex, ey := elder.Step(inputs, 2.0, 1.0, 0.25, 0.0, 0.0)
 
 	iSpd, aSpd, eSpd := math.Hypot(ix, iy), math.Hypot(ax, ay), math.Hypot(ex, ey)
 	if iSpd >= aSpd || eSpd >= aSpd {
@@ -60,7 +60,8 @@ func TestInfancyAndOldAgeWeakness(t *testing.T) {
 	}
 }
 
-// Verifies an adult entering an 8,000-tick Winter at moderate energy (150/280) can survive unfed by resting still in cover (torpor).
+// Verifies a well-fed adult entering an 8,000-tick Winter (250/280 energy) survives unfed in deep torpor,
+// while a poorly-fed adult (110/280) runs out mid-Winter (creating pressure to fatten up in Autumn).
 func TestHibernationSurvivesFullWinter(t *testing.T) {
 	g := genetics.Genome{
 		ID:                    2,
@@ -76,19 +77,28 @@ func TestHibernationSurvivesFullWinter(t *testing.T) {
 			{From: InputEnergy, To: NumInputs + OutputThrust, Weight: -5.0}, // Brake hard to rest when energy is positive
 		},
 	}
-	o := New(1, 0, 1, 0, 50, 50, 0, 150, 280, 1.0, g)
 	var inputs [NumInputs]float64
 	inputs[InputEnergy] = 1.0
+
+	wellFed := New(1, 0, 1, 0, 50, 50, 0, 250, 280, 1.0, g)
 	for tick := 0; tick < 8000; tick++ {
-		o.Step(inputs, 2.0, 0.0, 1.0, 1.0)
-		if !o.Alive {
-			t.Fatalf("hibernating organism died at tick %d (cause=%v, energy=%v, bioAge=%v/%v)",
-				tick, o.DeathCause, o.Energy, o.BioAge, o.MaxBioAge)
+		wellFed.Step(inputs, 2.0, 0.0, 1.0, 1.0, 0.0)
+		if !wellFed.Alive {
+			t.Fatalf("well-fed hibernating organism died at tick %d (cause=%v, energy=%v, bioAge=%v/%v)",
+				tick, wellFed.DeathCause, wellFed.Energy, wellFed.BioAge, wellFed.MaxBioAge)
 		}
 	}
-	if o.Energy <= 0 || o.BioAge >= o.MaxBioAge {
+	if wellFed.Energy <= 0 || wellFed.BioAge >= wellFed.MaxBioAge {
 		t.Fatalf("expected positive energy and remaining lifespan after Winter, got energy=%v bioAge=%v/%v",
-			o.Energy, o.BioAge, o.MaxBioAge)
+			wellFed.Energy, wellFed.BioAge, wellFed.MaxBioAge)
+	}
+
+	underFed := New(2, 0, 1, 0, 50, 50, 0, 110, 280, 1.0, g)
+	for tick := 0; tick < 8000 && underFed.Alive; tick++ {
+		underFed.Step(inputs, 2.0, 0.0, 1.0, 1.0, 0.0)
+	}
+	if underFed.Alive {
+		t.Fatalf("expected under-fed organism (110/280) to require mid-Winter foraging, but it survived all 8000t with %v energy left", underFed.Energy)
 	}
 }
 
@@ -116,7 +126,7 @@ func TestSmoothGradientsAndWinterDayCold(t *testing.T) {
 		for i := 0; i < 15; i++ {
 			o.Energy = 200
 			o.BioAge = 0
-			o.Step(inputs, 2.0, 1.0, ambientCold, coverFactor)
+			o.Step(inputs, 2.0, 1.0, ambientCold, coverFactor, 0.0)
 		}
 		return 200 - o.Energy, o.BioAge
 	}
@@ -163,7 +173,7 @@ func TestSmoothGradientsAndWinterDayCold(t *testing.T) {
 		var dx, dy float64
 		for i := 0; i < 10; i++ {
 			o.Stamina = MaxStamina
-			dx, dy = o.Step(inputs, 2.0, 1.0, 0.0, 0.0)
+			dx, dy = o.Step(inputs, 2.0, 1.0, 0.0, 0.0, 0.0)
 		}
 		return math.Hypot(dx, dy)
 	}
@@ -238,7 +248,7 @@ func TestEnergyWiseLifespanReachesOneYear(t *testing.T) {
 			inputs[InputZoneFeel] = cover
 			// Keep well-fed so we measure natural BioAge lifespan.
 			o.Energy = o.MaxEnergy
-			o.Step(inputs, 2.0, daylight, ambientCold, cover)
+			o.Step(inputs, 2.0, daylight, ambientCold, cover, 0.0)
 			if !o.Alive {
 				return o.Age
 			}
@@ -257,5 +267,56 @@ func TestEnergyWiseLifespanReachesOneYear(t *testing.T) {
 	}
 	if activeAge >= wiseAge || recklessAge >= activeAge {
 		t.Fatalf("expected wise (%d) > active (%d) > reckless (%d)", wiseAge, activeAge, recklessAge)
+	}
+}
+
+// Verifies Bergmann's rule (smaller bodies lose heat faster when exposed) and nocturnal predator vision.
+func TestBergmannColdLossAndNocturnalPredatorVision(t *testing.T) {
+	makeHerb := func(size float64) *Organism {
+		g := genetics.Genome{
+			ID: 20, NeuronCount: NumInputs + NumOutputs,
+			Metabolism: DefaultMetabolism, ReproductionThreshold: 130,
+			VisionAngle: math.Pi, BodySize: size,
+			Herbivory: 0.90, Carrion: 0.05, Carnivory: 0.05,
+			Connections: []genetics.GeneConnection{{From: InputEnergy, To: NumInputs + OutputThrust, Weight: -5.0}},
+		}
+		return New(1, 0, 1, 0, 50, 50, 0, 200, 280, 1.0, g)
+	}
+
+	coldPenalty := func(size float64) float64 {
+		oWarm := makeHerb(size)
+		oCold := makeHerb(size)
+		var inp [NumInputs]float64
+		inp[InputEnergy] = 1.0
+		oWarm.Step(inp, 2.0, 1.0, 0.0, 0.0, 0.0)
+		oCold.Step(inp, 2.0, 0.0, 1.0, 0.0, 0.0)
+		return (200 - oCold.Energy) - (200 - oWarm.Energy)
+	}
+
+	smallLoss := coldPenalty(0.75)
+	largeLoss := coldPenalty(1.40)
+	if smallLoss <= largeLoss*1.3 {
+		t.Fatalf("expected small body cold loss (%v) to significantly exceed large body cold loss (%v)", smallLoss, largeLoss)
+	}
+
+	// Verify close social huddling smoothly reduces exposed cold burn.
+	alone := makeHerb(1.0)
+	huddled := makeHerb(1.0)
+	var inp [NumInputs]float64
+	inp[InputEnergy] = 1.0
+	alone.Step(inp, 2.0, 0.0, 1.0, 0.0, 0.0)
+	huddled.Step(inp, 2.0, 0.0, 1.0, 0.0, HuddleWarmth(4.0))
+	if huddled.Energy <= alone.Energy+0.03 {
+		t.Fatalf("expected huddled organism energy (%v) to significantly exceed lone exposed organism (%v)",
+			huddled.Energy, alone.Energy)
+	}
+
+	herb := makeHerb(1.0)
+	predG := herb.Genome.Clone(21)
+	predG.Herbivory, predG.Carrion, predG.Carnivory = 0.05, 0.05, 0.90
+	pred := New(2, 0, 2, 0, 50, 50, 0, 200, 280, 1.0, predG)
+	if pred.VisionRange(30.0, 0.0) <= herb.VisionRange(30.0, 0.0)*2.5 {
+		t.Fatalf("expected nocturnal predator vision (%v) >> herbivore night vision (%v)",
+			pred.VisionRange(30.0, 0.0), herb.VisionRange(30.0, 0.0))
 	}
 }
