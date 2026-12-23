@@ -44,3 +44,46 @@ func TestRecurrentSemantics(t *testing.T) {
 		t.Fatalf("after ResetState = %.12f, want 0", got)
 	}
 }
+
+// Verifies reward-modulated Hebbian plasticity changes live weights without altering BaseWeights,
+// and ForgetRate pulls weights back toward the inherited baseline.
+func TestHebbianPlasticity(t *testing.T) {
+	g := genetics.Genome{
+		ID:           1,
+		NeuronCount:  2,
+		LearningRate: 0.1,
+		ForgetRate:   0.2,
+		Connections:  []genetics.GeneConnection{{From: 0, To: 1, Weight: 0.5}},
+	}
+	b := NewFromGenome(g, 1, 1)
+	b.PlasticityEnabled = true
+
+	b.Step([]float64{1.0})
+	b.ApplyPlasticity(1.0)
+	if b.Connections[0].Weight <= b.BaseWeights[0] {
+		t.Fatalf("expected positive reward to strengthen synapse: got %.6f <= %.6f", b.Connections[0].Weight, b.BaseWeights[0])
+	}
+	if b.BaseWeights[0] != 0.5 {
+		t.Fatalf("BaseWeights mutated: got %.6f, want 0.5", b.BaseWeights[0])
+	}
+	afterLearn := b.Connections[0].Weight
+	b.ApplyPlasticity(0.0)
+	if b.Connections[0].Weight >= afterLearn {
+		t.Fatalf("expected ForgetRate decay toward baseline: got %.6f >= %.6f", b.Connections[0].Weight, afterLearn)
+	}
+}
+
+// Verifies evolvable neuron biases from Genome drive neuron activation even with zero sensory input.
+func TestNeuronBiases(t *testing.T) {
+	g := genetics.Genome{
+		ID:          1,
+		NeuronCount: 2,
+		Biases:      []float64{0.0, -1.2}, // Output neuron has negative resting bias
+	}
+	b := NewFromGenome(g, 1, 1)
+	out := b.Step([]float64{0.0})[0]
+	want := math.Tanh(-1.2)
+	if math.Abs(out-want) > 1e-12 {
+		t.Fatalf("expected biased output %.12f, got %.12f", want, out)
+	}
+}

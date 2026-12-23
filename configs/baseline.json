@@ -4,21 +4,20 @@
   "world": {
     "width": 400,
     "height": 400,
-    "food_density": 0.10,
-    "food_regrowth_rate": 0.008
+    "food_density": 0.12,
+    "food_regrowth_rate": 0.012
   },
   "population": {
     "initial_size": 800,
-    "maximum_size": 2500,
-    "start_mode": "primordial"
+    "maximum_size": 2500
   },
   "evolution": {
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 28,
+    "initial_neurons": 35,
     "recurrent_connections": true,
-    "plasticity_enabled": false
+    "plasticity_enabled": true
   },
   "persistence": {
     "checkpoint_interval_seconds": 300,

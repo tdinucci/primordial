@@ -10,12 +10,29 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/tdinucci/primordial/internal/experiment"
 	"github.com/tdinucci/primordial/internal/simulation"
+)
+
+const (
+	defaultConfigPath      = "configs/baseline.json"
+	defaultListenAddr      = ":8080"
+	defaultWebDir          = "web"
+	defaultTargetTPS       = 30
+	minTargetTPS           = 1
+	maxTargetTPS           = 240
+	httpReadHeaderTimeout  = 5 * time.Second
+	httpShutdownTimeout    = 3 * time.Second
+	schedulerFrameInterval = 20 * time.Millisecond // 50 Hz scheduler wakeups
+	maxFrameDeltaSec       = 0.25
+	maxStepsPerFrame       = 12
+	tpsSampleWindowSec     = 0.5
+	maxManualSteps         = 500
 )
 
 type observerState struct {
@@ -47,20 +64,25 @@ type controlResponse struct {
 	ActualTPS float64 `json:"actual_tps"`
 }
 
+func clampTPS(tps int) int {
+	if tps < minTargetTPS {
+		return minTargetTPS
+	}
+	if tps > maxTargetTPS {
+		return maxTargetTPS
+	}
+	return tps
+}
+
 func main() {
-	configPath := flag.String("config", "configs/baseline.json", "Path to experiment JSON config")
-	addr := flag.String("addr", ":8080", "HTTP listen address")
-	webDir := flag.String("web", "web", "Directory containing static web UI files")
-	tps := flag.Int("tps", 30, "Initial target simulation ticks per second")
+	configPath := flag.String("config", defaultConfigPath, "Path to experiment JSON config")
+	addr := flag.String("addr", defaultListenAddr, "HTTP listen address")
+	webDir := flag.String("web", defaultWebDir, "Directory containing static web UI files")
+	tps := flag.Int("tps", defaultTargetTPS, "Initial target simulation ticks per second")
 	paused := flag.Bool("paused", false, "Start simulation paused")
 	flag.Parse()
 
-	if *tps < 1 {
-		*tps = 1
-	}
-	if *tps > 240 {
-		*tps = 240
-	}
+	initialTPS := clampTPS(*tps)
 
 	cfg, err := experiment.LoadConfig(*configPath)
 	if err != nil {
@@ -76,7 +98,7 @@ func main() {
 		cfg:       cfg,
 		engine:    engine,
 		paused:    *paused,
-		targetTPS: *tps,
+		targetTPS: initialTPS,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -98,25 +120,28 @@ func main() {
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("Primordial observer listening on http://localhost%s (experiment=%s seed=%d)", *addr, cfg.ExperimentID, cfg.Seed)
+	displayAddr := *addr
+	if strings.HasPrefix(displayAddr, ":") {
+		displayAddr = "localhost" + displayAddr
+	}
+	log.Printf("Primordial observer listening on http://%s (experiment=%s seed=%d)", displayAddr, cfg.ExperimentID, cfg.Seed)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server error: %v", err)
 	}
 }
 
 func runLoop(ctx context.Context, s *observerState) {
-	const frameInterval = 20 * time.Millisecond // 50 Hz scheduler wakeups
-	ticker := time.NewTicker(frameInterval)
+	ticker := time.NewTicker(schedulerFrameInterval)
 	defer ticker.Stop()
 
 	var accum float64
@@ -131,8 +156,8 @@ func runLoop(ctx context.Context, s *observerState) {
 		case now := <-ticker.C:
 			dt := now.Sub(lastTick).Seconds()
 			lastTick = now
-			if dt > 0.25 {
-				dt = 0.25
+			if dt > maxFrameDeltaSec {
+				dt = maxFrameDeltaSec
 			}
 
 			s.mu.Lock()
@@ -147,8 +172,8 @@ func runLoop(ctx context.Context, s *observerState) {
 
 			accum += dt * float64(s.targetTPS)
 			steps := int(accum)
-			if steps > 12 {
-				steps = 12
+			if steps > maxStepsPerFrame {
+				steps = maxStepsPerFrame
 				accum = 0
 			} else {
 				accum -= float64(steps)
@@ -159,7 +184,7 @@ func runLoop(ctx context.Context, s *observerState) {
 			}
 			ticksInWindow += steps
 
-			if elapsed := now.Sub(rateWindowStart).Seconds(); elapsed >= 0.5 {
+			if elapsed := now.Sub(rateWindowStart).Seconds(); elapsed >= tpsSampleWindowSec {
 				s.actualTPS = float64(ticksInWindow) / elapsed
 				rateWindowStart = now
 				ticksInWindow = 0
@@ -202,14 +227,7 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 
 	if req.TPS > 0 {
-		tps := req.TPS
-		if tps < 1 {
-			tps = 1
-		}
-		if tps > 240 {
-			tps = 240
-		}
-		s.targetTPS = tps
+		s.targetTPS = clampTPS(req.TPS)
 	}
 
 	switch req.Action {
@@ -225,8 +243,8 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 		if steps <= 0 {
 			steps = 1
 		}
-		if steps > 500 {
-			steps = 500
+		if steps > maxManualSteps {
+			steps = maxManualSteps
 		}
 		for i := 0; i < steps; i++ {
 			s.engine.Step()

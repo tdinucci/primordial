@@ -13,6 +13,7 @@
       <span id="exp-badge" class="badge">exp —</span>
       <span id="mode-badge" class="badge">primordial</span>
       <span id="day-pill" class="pill day">☀ Day 1</span>
+      <span id="weather-pill" class="pill weather-mild">Mild</span>
       <span id="status-pill" class="pill running">Running</span>
     </div>
 
@@ -21,6 +22,7 @@
       <button id="btn-step-1" class="btn">Step +1</button>
       <button id="btn-step-10" class="btn">+10</button>
       <button id="btn-cones" class="btn">Cones: Off</button>
+      <button id="btn-auto-pause" class="btn" title="Automatically pause when a new species niche appears">Watch Niches: Off</button>
       <button id="btn-reset" class="btn danger">Reset</button>
       <label class="speed-control" for="tps-slider">
         <span>Speed</span>
@@ -41,10 +43,14 @@
           <span class="legend-item"><i class="dot omni"></i>Omnivore</span>
           <span class="legend-item"><i class="dot food"></i>Plant</span>
           <span class="legend-item"><i class="dot corpse"></i>Corpse</span>
-          <span class="legend-item"><i class="dot fertile"></i>Abundant</span>
-          <span class="legend-item"><i class="dot refuge"></i>Hiding</span>
-          <span class="legend-item"><i class="dot cave"></i>Cave</span>
-          <span class="legend-item"><i class="dot danger"></i>Danger</span>
+          <span class="legend-item"><i class="dot meadow"></i>Meadow</span>
+          <span class="legend-item"><i class="dot fertile"></i>Oasis</span>
+          <span class="legend-item"><i class="dot safe"></i>Cover</span>
+          <span class="legend-item"><i class="dot rock"></i>Barrier</span>
+          <span class="legend-item"><i class="dot danger-static"></i>Hazard</span>
+          <span class="legend-item"><i class="dot danger-pulse"></i>Badland</span>
+          <span class="legend-item"><i class="dot danger-storm"></i>Storm</span>
+          <span class="legend-item"><i class="dot scent"></i>Trails</span>
         </div>
         <div class="zoom-controls">
           <button id="btn-zoom-out" class="btn small" title="Zoom out">−</button>
@@ -73,7 +79,7 @@
       <section class="panel">
         <div class="panel-header">
           <h2>Species Overview</h2>
-          <span class="muted">Color blends H · C · P</span>
+          <span class="muted">Click card to inspect</span>
         </div>
         <div id="species-cards" class="species-grid"></div>
       </section>
@@ -132,7 +138,7 @@
             <button class="tab-btn" data-niche="predator">Pred</button>
             <button class="tab-btn" data-niche="omnivore">Omni</button>
           </div>
-          <span class="lineage-hint muted">Click row to highlight</span>
+          <span class="lineage-hint muted">Click row to highlight &amp; inspect</span>
         </div>
         <table class="lineage-table">
           <thead>
@@ -171,22 +177,23 @@
           <div class="inspector-meta">
             <div><span class="label">Lineage</span><span id="ins-lineage" class="mono">—</span></div>
             <div><span class="label">Gen / Age</span><span id="ins-gen-age" class="mono">—</span></div>
+            <div><span class="label">Wear / Vit</span><span id="ins-life" class="mono">—</span></div>
             <div><span class="label">Energy</span><span id="ins-energy" class="mono">—</span></div>
             <div><span class="label">Stamina</span><span id="ins-stamina" class="mono">—</span></div>
             <div><span class="label">Stage / Size</span><span id="ins-stage" class="mono">—</span></div>
             <div><span class="label">Food / Kids</span><span id="ins-fk" class="mono">—</span></div>
             <div><span class="label">Vision / Scent</span><span id="ins-vision" class="mono">—</span></div>
-            <div><span class="label">Bite / Hide</span><span id="ins-combat" class="mono">—</span></div>
-            <div><span class="label">Metab</span><span id="ins-metab" class="mono">—</span></div>
+            <div><span class="label">Bite Dmg</span><span id="ins-combat" class="mono">—</span></div>
+            <div><span class="label">Metab / Learn</span><span id="ins-metab" class="mono">—</span></div>
             <div><span class="label">Topology</span><span id="ins-topo" class="mono">—</span></div>
           </div>
           <div class="brain-header">
             <span class="label">Live Neural Topology</span>
-            <span class="muted">24 in · 4 out</span>
+            <span class="muted">31 in · 4 out</span>
           </div>
-          <canvas id="brain-canvas" width="380" height="295"></canvas>
+          <canvas id="brain-canvas" width="380" height="365"></canvas>
           <div class="brain-legend muted">
-            Solid: feed-forward · Dashed: recurrent · Cyan: +w · Coral: -w
+            Solid: feed-forward · Dashed: recurrent · Cyan: +w · Coral: -w · Gold: learned Δ
           </div>
         </div>
       </section>

@@ -10,10 +10,17 @@ import (
 	"github.com/tdinucci/primordial/internal/simulation"
 )
 
+const (
+	defaultConfigPath  = "configs/baseline.json"
+	defaultTicks       = 1000
+	defaultReportEvery = 100
+	seasonAbbrevLen    = 3
+)
+
 func main() {
-	configPath := flag.String("config", "configs/baseline.json", "Path to experiment JSON config")
-	ticks := flag.Uint64("ticks", 1000, "Number of simulation ticks to execute")
-	reportEvery := flag.Uint64("report", 100, "Print progress stats every N ticks (0 to disable)")
+	configPath := flag.String("config", defaultConfigPath, "Path to experiment JSON config")
+	ticks := flag.Uint64("ticks", defaultTicks, "Number of simulation ticks to execute")
+	reportEvery := flag.Uint64("report", defaultReportEvery, "Print progress stats every N ticks (0 to disable)")
 	savePath := flag.String("save", "", "Optional path to save final simulation state")
 	loadPath := flag.String("load", "", "Optional path to resume simulation state from")
 	flag.Parse()
@@ -34,8 +41,8 @@ func main() {
 		}
 		fmt.Printf("resumed experiment=%s at tick=%d\n", engine.Config().ExperimentID, engine.Tick())
 	} else {
-		fmt.Printf("started experiment=%s mode=%s seed=%d world=%.0fx%.0f pop=%d\n",
-			cfg.ExperimentID, cfg.Population.StartMode, cfg.Seed, cfg.World.Width, cfg.World.Height, cfg.Population.InitialSize)
+		fmt.Printf("started experiment=%s seed=%d world=%.0fx%.0f pop=%d\n",
+			cfg.ExperimentID, cfg.Seed, cfg.World.Width, cfg.World.Height, cfg.Population.InitialSize)
 	}
 
 	start := time.Now()
@@ -65,8 +72,14 @@ func main() {
 			if s.TotalBirths > 0 {
 				sexPct = float64(s.SexualBirths) / float64(s.TotalBirths) * 100
 			}
-			fmt.Printf("tick=%-6d %s%-2d(%s) H=%-4d S=%-3d P=%-3d O=%-3d diet=%.0f/%.0f/%.0f food=%d/%d gen=%-3d hid=%.2f sex=%.0f%% lin=%-3d\n",
-				snap.Tick, phaseTag, snap.DayNumber, snap.Season[:3], hc, sc, pc, oc,
+			wTag := "Mld"
+			if snap.Weather == "Rain" {
+				wTag = "Ran"
+			} else if snap.Weather == "Drought" {
+				wTag = "Dry"
+			}
+			fmt.Printf("tick=%-6d %s%-2d(%s/%s) H=%-4d S=%-3d P=%-3d O=%-3d diet=%.0f/%.0f/%.0f food=%d/%d gen=%-3d hid=%.2f sex=%.0f%% lin=%-3d\n",
+				snap.Tick, phaseTag, snap.DayNumber, snap.Season[:seasonAbbrevLen], wTag, hc, sc, pc, oc,
 				s.AvgHerbivory*100, s.AvgCarrion*100, s.AvgCarnivory*100,
 				s.FoodCount, s.CorpseCount, s.MaxGeneration, s.AvgHiddenNeurons, sexPct, s.DistinctLineages)
 		}

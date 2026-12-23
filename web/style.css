@@ -99,6 +99,24 @@ body {
   border: 1px solid rgba(129, 140, 248, 0.48);
 }
 
+.pill.weather-mild {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.pill.weather-rain {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+.pill.weather-drought {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.48);
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -325,10 +343,27 @@ body {
 .dot.omni { background: var(--omni); }
 .dot.food { background: #4ade80; }
 .dot.corpse { background: #facc15; }
-.dot.fertile { background: rgba(63, 185, 80, 0.35); border: 1px solid #3fb950; }
-.dot.refuge { background: rgba(56, 189, 248, 0.35); border: 1px solid #38bdf8; }
-.dot.cave { background: rgba(148, 163, 184, 0.38); border: 1px solid #cbd5e1; }
+.dot.meadow { background: rgba(63, 185, 80, 0.42); border: 1.5px solid #4ade80; }
+.dot.fertile { background: rgba(63, 185, 80, 0.22); border: 1px dashed #4ade80; }
+.dot.safe { background: rgba(56, 189, 248, 0.30); border: 1px solid #7dd3fc; }
+.dot.rock { background: #334155; border: 1px solid #64748b; }
+.dot.scent {
+  background: linear-gradient(135deg, #34d399 0%, #f59e0b 50%, #ec4899 100%);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
 .dot.danger { background: rgba(248, 81, 73, 0.45); border: 1px solid #f85149; }
+.dot.danger-static {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(239, 68, 68, 0.72),
+    rgba(239, 68, 68, 0.72) 2px,
+    rgba(127, 29, 29, 0.72) 2px,
+    rgba(127, 29, 29, 0.72) 4px
+  );
+  border: 1.5px solid #ef4444;
+}
+.dot.danger-pulse { background: rgba(248, 113, 113, 0.35); border: 1px solid #fb7185; }
+.dot.danger-storm { background: rgba(249, 115, 22, 0.25); border: 1px dashed #fb923c; }
 .dot.starvation { background: #f59e0b; }
 .dot.predation { background: #ec4899; }
 .dot.danger-solid { background: #f85149; }
@@ -349,6 +384,21 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.28rem;
+  cursor: pointer;
+  transition: background 0.12s, box-shadow 0.12s, border-color 0.12s;
+}
+
+.species-card:hover {
+  background: #202b3d;
+}
+
+.species-card.active {
+  background: rgba(56, 189, 248, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+}
+
+#ternary-canvas {
+  cursor: crosshair;
 }
 
 .species-card.herbivore { border-top-color: var(--herb); }
@@ -533,6 +583,10 @@ body {
 
 .lineage-table tbody tr.active {
   background: rgba(56, 189, 248, 0.16);
+}
+
+.lineage-table tbody tr.stale {
+  opacity: 0.45;
 }
 
 .lin-id-cell {

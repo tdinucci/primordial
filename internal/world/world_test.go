@@ -39,3 +39,117 @@ func TestSpatialGridMatchesBruteForce(t *testing.T) {
 		}
 	}
 }
+
+// Verifies line-of-sight blocking by terrain obstacles and scent trail deposit/sensing/decay.
+func TestLineOfSightAndScent(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 13))
+	w := New(100, 100, 0.05, 10, 0.01, rng)
+	w.Obstacles = []Zone{{X: 50, Y: 50, Radius: 10}}
+	w.SafeZones = nil
+
+	if w.HasLineOfSight(30, 50, 70, 50) {
+		t.Fatal("expected obstacle at (50,50) to block LOS from (30,50) to (70,50)")
+	}
+	if !w.HasLineOfSight(30, 20, 70, 20) {
+		t.Fatal("expected clear LOS from (30,20) to (70,20)")
+	}
+
+	clear(w.ScentHerb)
+	clear(w.ScentCarr)
+	clear(w.ScentCarn)
+	w.DepositScent(60, 50, 0.8, 0.8, 0.0, 0.2)
+	_, hFwd, _, cFwd, _, pFwd := w.SenseScent(49, 50, 0)
+	if hFwd <= 0 || pFwd <= 0 || cFwd != 0 {
+		t.Fatalf("expected herb (%v) > 0, carn (%v) > 0, carr (%v) == 0", hFwd, pFwd, cFwd)
+	}
+	if pFwd >= hFwd {
+		t.Fatalf("expected carn scent (%v) < herb scent (%v)", pFwd, hFwd)
+	}
+	w.DecayScent()
+	_, hFwdAfter, _, _, _, _ := w.SenseScent(49, 50, 0)
+	if hFwdAfter >= hFwd {
+		t.Fatalf("expected scent to decay: before=%v after=%v", hFwd, hFwdAfter)
+	}
+}
+
+// Verifies rotated ellipse geometry hit-testing and smooth interior depth ramping.
+func TestZoneShapes(t *testing.T) {
+	// Horizontal ellipse: Radius=20, Aspect=0.5 => rx=20, ry=10.
+	ell := Zone{X: 50, Y: 50, Radius: 20, Angle: 0, Aspect: 0.5}
+	if !ell.Contains(18, 0) || ell.Contains(0, 14) {
+		t.Fatal("ellipse Contains failed for oval geometry")
+	}
+
+	// Rotated 90 degrees: major axis now vertical => (0, 18) inside, (14, 0) outside.
+	rot := Zone{X: 50, Y: 50, Radius: 20, Angle: math.Pi / 2, Aspect: 0.5}
+	if !rot.Contains(0, 18) || rot.Contains(14, 0) {
+		t.Fatal("rotated ellipse Contains failed")
+	}
+
+	// Depth should ramp smoothly from 0 at rim to 1 in the interior.
+	if dRim, dMid, dDeep := ell.Depth(19, 0), ell.Depth(17.5, 0), ell.Depth(10, 0); !(dRim > 0 && dRim < dMid && dMid < dDeep && dDeep == 1.0) {
+		t.Fatalf("expected smooth interior depth ramp: rim=%v mid=%v deep=%v", dRim, dMid, dDeep)
+	}
+}
+
+// Verifies overgrazed worlds (few living plants, depleted soil) regrow more slowly than healthy mid-density worlds.
+func TestLogisticRegrowthSlowsWhenOvergrazed(t *testing.T) {
+	runTrial := func(seed uint64, initPlants int, fert float64) int {
+		rng := rand.New(rand.NewPCG(seed, seed+1))
+		w := New(200, 200, 0.12, 10, 0.012, rng)
+		w.Foods = w.Foods[:0]
+		w.SafeZones = nil
+		for i := range w.FoodZones {
+			w.FoodZones[i].Fertility = fert
+		}
+		for i := 0; i < initPlants; i++ {
+			w.AddFood(rng.Float64()*w.Width, rng.Float64()*w.Height, 10, false)
+		}
+		w.Weather = WeatherMild
+		w.WeatherTicks = 100
+		w.RegrowthAccum = 0
+		before := len(w.Foods)
+		for tick := 0; tick < 5; tick++ {
+			w.CompactAndRegrow(rng, 1.0, false, 1.0)
+		}
+		return len(w.Foods) - before
+	}
+
+	barren := runTrial(42, 0, 0.0)
+	healthy := runTrial(42, 260, 0.65)
+	if barren <= 0 {
+		t.Fatalf("expected faint wind-seed recovery even when barren, got %d", barren)
+	}
+	if healthy*2 <= barren*3 {
+		t.Fatalf("expected healthy mid-density regrowth (%d) to significantly exceed overgrazed regrowth (%d)", healthy, barren)
+	}
+}
+
+// Verifies cover zones block outside-in, inside-out, and through LOS while allowing same-zone sight.
+func TestCoverLineOfSight(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 23))
+	w := New(100, 100, 0.05, 10, 0.01, rng)
+	w.Obstacles = nil
+	w.SafeZones = []Zone{{X: 50, Y: 50, Radius: 12}}
+
+	// Outside -> inside blocked.
+	if w.HasLineOfSight(30, 50, 50, 50) {
+		t.Fatal("expected LOS from outside into cover to be blocked")
+	}
+	// Inside -> outside blocked.
+	if w.HasLineOfSight(50, 50, 70, 50) {
+		t.Fatal("expected LOS from inside cover to outside to be blocked")
+	}
+	// Straight through blocked.
+	if w.HasLineOfSight(30, 50, 70, 50) {
+		t.Fatal("expected LOS straight through cover to be blocked")
+	}
+	// Inside same cover zone allowed.
+	if !w.HasLineOfSight(45, 50, 55, 50) {
+		t.Fatal("expected LOS between two points in the same cover zone to be clear")
+	}
+	// Clear line outside cover allowed.
+	if !w.HasLineOfSight(30, 20, 70, 20) {
+		t.Fatal("expected clear LOS outside cover to remain visible")
+	}
+}

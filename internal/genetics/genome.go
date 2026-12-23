@@ -6,6 +6,110 @@ import (
 	"math/rand/v2"
 )
 
+const (
+	// Initial starter genome trait defaults.
+	defaultLearningRate = 0.01
+	defaultForgetRate   = 0.001
+	defaultHerbivory    = 0.78
+	defaultCarrion      = 0.12
+	defaultCarnivory    = 0.10
+
+	initVisionAngleMin = math.Pi * 0.55
+	initVisionAngleMax = math.Pi * 1.45
+	initBodySizeMin    = 0.90
+	initBodySizeMax    = 1.12
+	initBiasRange      = 0.35
+
+	// Starter brain wiring probabilities and weight bounds.
+	initInputToHiddenProb  = 0.35
+	initRecurrentSelfProb  = 0.35
+	initHiddenToOutputProb = 0.70
+	initInputToOutputProb  = 0.28
+	initWeightRange        = 1.0
+	initRecurrentRange     = 0.5
+
+	// Diet normalization and validation tolerances.
+	minValidDietSum   = 1e-9
+	dietUnitTolerance = 1e-12
+	dietValidateTol   = 1e-4
+
+	// Combined genome distance weights (diet L1 has weight 1.0).
+	bodySizeDistanceWeight  = 0.5
+	visionFOVDistanceWeight = 0.6
+
+	// Sexual crossover parameters.
+	crossoverBlendMin      = 0.25
+	crossoverBlendSpan     = 0.50
+	crossoverKeepEdgeProbA = 0.70
+	crossoverKeepEdgeProbB = 0.50
+
+	// Synapse weight and neuron bias mutation parameters.
+	weightMutateRateScale = 4.0
+	weightResetChance     = 0.10
+	weightResetRange      = 2.0
+	weightMutateStdDev    = 0.30
+	minWeight             = -4.0
+	maxWeight             = 4.0
+
+	biasMutateRateScale = 3.0
+	biasResetChance     = 0.10
+	biasResetRange      = 1.5
+	biasMutateStdDev    = 0.20
+	minBias             = -2.5
+	maxBias             = 2.5
+
+	// Life, morphology, and plasticity trait mutation bounds and step sizes.
+	metabolismStdDev = 0.02
+	minMetabolism    = 0.15
+	maxMetabolism    = 0.80
+
+	reproThresholdStdDev = 5.0
+	minReproThreshold    = 90.0
+	maxReproThreshold    = 260.0
+
+	mutationRateScale  = 0.5
+	mutationRateStdDev = 0.005
+	minMutationRate    = 0.002
+	maxMutationRate    = 0.20
+
+	learningRateStdDev = 0.005
+	minLearningRate    = 0.0
+	maxLearningRate    = 0.10
+
+	forgetRateStdDev = 0.001
+	minForgetRate    = 0.0
+	maxForgetRate    = 0.05
+
+	visionAngleRateScale = 2.0
+	visionAngleStdDev    = 0.28
+	minVisionAngle       = 0.35
+	maxVisionAngle       = 2.0 * math.Pi
+
+	bodySizeRateScale = 1.5
+	bodySizeStdDev    = 0.06
+	minBodySize       = 0.75
+	maxBodySize       = 1.45
+
+	// Diet simplex mutation parameters.
+	dietMutateRateScale = 8.0
+	dietLargeJumpChance = 0.15
+	dietSmallStepStdDev = 0.10
+	dietLargeStepStdDev = 0.24
+
+	// Structural brain mutation parameters.
+	addConnectionRateScale    = 1.5
+	removeConnectionRateScale = 0.75
+	minConnectionsToPrune     = 2
+	addHiddenRateScale        = 1.0
+	removeHiddenRateScale     = 0.35
+	addConnectionMaxAttempts  = 16
+	newConnectionWeightRange  = 1.5
+	newHiddenBiasRange        = 0.25
+	newHiddenWeightRange      = 0.35
+	matureNeuronDegreeLimit   = 3
+	matureNeuronPruneChance   = 0.25
+)
+
 // GeneConnection defines a directed weighted synapse between two neuron indices.
 type GeneConnection struct {
 	From   int     `json:"from"`
@@ -21,6 +125,7 @@ type GeneConnection struct {
 type Genome struct {
 	ID                    uint64           `json:"id"`
 	NeuronCount           int              `json:"neuron_count"`
+	Biases                []float64        `json:"biases,omitempty"`
 	Connections           []GeneConnection `json:"connections"`
 	LearningRate          float64          `json:"learning_rate"`
 	ForgetRate            float64          `json:"forget_rate"`
@@ -34,7 +139,7 @@ type Genome struct {
 	Carnivory             float64          `json:"carnivory"`    // Live predation & bite affinity (H+C+P = 1)
 }
 
-// NewInitial creates a starter genome with random weights and sparse initial connectivity.
+// NewInitial creates a starter genome with random weights, biases, and sparse initial connectivity.
 func NewInitial(
 	id uint64,
 	numInputs, numOutputs, neuronCount int,
@@ -47,59 +152,89 @@ func NewInitial(
 		neuronCount = minNeurons
 	}
 
+	biases := make([]float64, neuronCount)
+	for i := numInputs; i < neuronCount; i++ {
+		biases[i] = randRange(rng, -initBiasRange, initBiasRange)
+	}
+
 	g := Genome{
 		ID:                    id,
 		NeuronCount:           neuronCount,
+		Biases:                biases,
 		Connections:           make([]GeneConnection, 0, numInputs*2+numOutputs*2),
-		LearningRate:          0.01,
-		ForgetRate:            0.001,
+		LearningRate:          defaultLearningRate,
+		ForgetRate:            defaultForgetRate,
 		Metabolism:            metabolism,
 		MutationRate:          mutationRate,
 		ReproductionThreshold: reproThreshold,
-		VisionAngle:           randRange(rng, math.Pi*0.55, math.Pi*1.45),
-		BodySize:              randRange(rng, 0.90, 1.12),
-		Herbivory:             0.78,
-		Carrion:               0.12,
-		Carnivory:             0.10,
+		VisionAngle:           randRange(rng, initVisionAngleMin, initVisionAngleMax),
+		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
+		Herbivory:             defaultHerbivory,
+		Carrion:               defaultCarrion,
+		Carnivory:             defaultCarnivory,
 	}
 	g.NormalizeDiet()
 
 	outStart := numInputs
 	hiddenStart := numInputs + numOutputs
 
-	// Connect inputs -> hidden and hidden -> outputs.
+	// Wire inputs -> hidden and hidden -> outputs.
 	for h := hiddenStart; h < neuronCount; h++ {
 		connected := false
 		for in := 0; in < numInputs; in++ {
-			if rng.Float64() < 0.35 {
-				g.Connections = append(g.Connections, GeneConnection{From: in, To: h, Weight: randRange(rng, -1, 1)})
+			if rng.Float64() < initInputToHiddenProb {
+				g.Connections = append(g.Connections, GeneConnection{
+					From:   in,
+					To:     h,
+					Weight: randRange(rng, -initWeightRange, initWeightRange),
+				})
 				connected = true
 			}
 		}
 		if !connected && numInputs > 0 {
-			g.Connections = append(g.Connections, GeneConnection{From: rng.IntN(numInputs), To: h, Weight: randRange(rng, -1, 1)})
+			g.Connections = append(g.Connections, GeneConnection{
+				From:   rng.IntN(numInputs),
+				To:     h,
+				Weight: randRange(rng, -initWeightRange, initWeightRange),
+			})
 		}
-		if allowRecurrent && rng.Float64() < 0.35 {
-			g.Connections = append(g.Connections, GeneConnection{From: h, To: h, Weight: randRange(rng, -0.5, 0.5)})
+		if allowRecurrent && rng.Float64() < initRecurrentSelfProb {
+			g.Connections = append(g.Connections, GeneConnection{
+				From:   h,
+				To:     h,
+				Weight: randRange(rng, -initRecurrentRange, initRecurrentRange),
+			})
 		}
 		for out := outStart; out < hiddenStart; out++ {
-			if rng.Float64() < 0.70 {
-				g.Connections = append(g.Connections, GeneConnection{From: h, To: out, Weight: randRange(rng, -1, 1)})
+			if rng.Float64() < initHiddenToOutputProb {
+				g.Connections = append(g.Connections, GeneConnection{
+					From:   h,
+					To:     out,
+					Weight: randRange(rng, -initWeightRange, initWeightRange),
+				})
 			}
 		}
 	}
 
-	// Ensure every output has some direct sensory drive so starter populations move and forage.
+	// Ensure every motor output has direct sensory drive so starter populations move and forage.
 	for out := outStart; out < hiddenStart; out++ {
 		connected := false
 		for in := 0; in < numInputs; in++ {
-			if rng.Float64() < 0.28 {
-				g.Connections = append(g.Connections, GeneConnection{From: in, To: out, Weight: randRange(rng, -1, 1)})
+			if rng.Float64() < initInputToOutputProb {
+				g.Connections = append(g.Connections, GeneConnection{
+					From:   in,
+					To:     out,
+					Weight: randRange(rng, -initWeightRange, initWeightRange),
+				})
 				connected = true
 			}
 		}
 		if !connected && numInputs > 0 {
-			g.Connections = append(g.Connections, GeneConnection{From: rng.IntN(numInputs), To: out, Weight: randRange(rng, -1, 1)})
+			g.Connections = append(g.Connections, GeneConnection{
+				From:   rng.IntN(numInputs),
+				To:     out,
+				Weight: randRange(rng, -initWeightRange, initWeightRange),
+			})
 		}
 	}
 
@@ -108,29 +243,33 @@ func NewInitial(
 
 // NormalizeDiet ensures Herbivory, Carrion, and Carnivory are non-negative, finite, and sum to 1.
 func (g *Genome) NormalizeDiet() {
-	if math.IsNaN(g.Herbivory) || math.IsInf(g.Herbivory, 0) || g.Herbivory < 0 {
+	if isInvalidNonNeg(g.Herbivory) {
 		g.Herbivory = 0
 	}
-	if math.IsNaN(g.Carrion) || math.IsInf(g.Carrion, 0) || g.Carrion < 0 {
+	if isInvalidNonNeg(g.Carrion) {
 		g.Carrion = 0
 	}
-	if math.IsNaN(g.Carnivory) || math.IsInf(g.Carnivory, 0) || g.Carnivory < 0 {
+	if isInvalidNonNeg(g.Carnivory) {
 		g.Carnivory = 0
 	}
 	sum := g.Herbivory + g.Carrion + g.Carnivory
-	if sum <= 1e-9 {
-		g.Herbivory = 0.78
-		g.Carrion = 0.12
-		g.Carnivory = 0.10
+	if sum <= minValidDietSum {
+		g.Herbivory = defaultHerbivory
+		g.Carrion = defaultCarrion
+		g.Carnivory = defaultCarnivory
 		return
 	}
-	if math.Abs(sum-1.0) <= 1e-12 {
+	if math.Abs(sum-1.0) <= dietUnitTolerance {
 		return
 	}
 	inv := 1.0 / sum
 	g.Herbivory *= inv
 	g.Carrion *= inv
 	g.Carnivory *= inv
+}
+
+func isInvalidNonNeg(v float64) bool {
+	return math.IsNaN(v) || math.IsInf(v, 0) || v < 0
 }
 
 // DietDistance returns the L1 distance in [0, 2] between two genomes' diet simplex vectors.
@@ -140,11 +279,26 @@ func (g Genome) DietDistance(other Genome) float64 {
 		math.Abs(g.Carnivory-other.Carnivory)
 }
 
+// GenomeDistance returns a combined ecological and morphological divergence score
+// weighting diet, body size, and vision optics.
+func (g Genome) GenomeDistance(other Genome) float64 {
+	dietDist := g.DietDistance(other)
+	sizeDist := math.Abs(g.BodySize - other.BodySize)
+	fovDist := math.Abs(g.VisionAngle-other.VisionAngle) / maxVisionAngle
+	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight
+}
+
 // Clone returns an independent deep copy of the genome with a new ID.
 func (g Genome) Clone(newID uint64) Genome {
 	conns := make([]GeneConnection, len(g.Connections))
 	copy(conns, g.Connections)
+	var biases []float64
+	if len(g.Biases) > 0 {
+		biases = make([]float64, len(g.Biases))
+		copy(biases, g.Biases)
+	}
 	g.ID = newID
+	g.Biases = biases
 	g.Connections = conns
 	return g
 }
@@ -171,11 +325,26 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 		}
 		return vb
 	}
-	blend := rng.Float64()*0.5 + 0.25 // [0.25, 0.75]
+	blend := crossoverBlendMin + rng.Float64()*crossoverBlendSpan
+
+	biases := make([]float64, neuronCount)
+	for i := numInputs; i < neuronCount; i++ {
+		hasA := i < len(a.Biases)
+		hasB := i < len(b.Biases)
+		switch {
+		case hasA && hasB:
+			biases[i] = pick(a.Biases[i], b.Biases[i])
+		case hasA:
+			biases[i] = a.Biases[i]
+		case hasB:
+			biases[i] = b.Biases[i]
+		}
+	}
 
 	child := Genome{
 		ID:                    newID,
 		NeuronCount:           neuronCount,
+		Biases:                biases,
 		Connections:           make([]GeneConnection, 0, max(len(a.Connections), len(b.Connections))),
 		LearningRate:          pick(a.LearningRate, b.LearningRate),
 		ForgetRate:            pick(a.ForgetRate, b.ForgetRate),
@@ -190,7 +359,7 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 	}
 	child.NormalizeDiet()
 
-	// Map parent B's connections for deterministic lookup (never iterated).
+	// Map parent B's connections for deterministic lookup (never iterated directly).
 	bMap := make(map[edgePair]float64, len(b.Connections))
 	for _, c := range b.Connections {
 		bMap[edgePair{c.From, c.To}] = c.Weight
@@ -222,7 +391,7 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 			}
 			child.Connections = append(child.Connections, GeneConnection{From: c.From, To: c.To, Weight: w})
 			seen[ep] = struct{}{}
-		} else if rng.Float64() < 0.70 {
+		} else if rng.Float64() < crossoverKeepEdgeProbA {
 			child.Connections = append(child.Connections, c)
 			seen[ep] = struct{}{}
 		}
@@ -236,7 +405,7 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 		if _, dup := seen[ep]; dup {
 			continue
 		}
-		if rng.Float64() < 0.50 {
+		if rng.Float64() < crossoverKeepEdgeProbB {
 			child.Connections = append(child.Connections, c)
 			seen[ep] = struct{}{}
 		}
@@ -254,11 +423,14 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 	return child
 }
 
-// Validate checks that all neuron counts and connection indices are valid and obey recurrence rules.
+// Validate checks that all neuron counts, biases, connections, and diet weights are valid.
 func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 	minNeurons := numInputs + numOutputs
 	if g.NeuronCount < minNeurons {
 		return fmt.Errorf("neuron count %d is less than inputs+outputs (%d)", g.NeuronCount, minNeurons)
+	}
+	if len(g.Biases) > 0 && len(g.Biases) != g.NeuronCount {
+		return fmt.Errorf("biases length %d does not match neuron count %d", len(g.Biases), g.NeuronCount)
 	}
 	for i, c := range g.Connections {
 		if c.From < 0 || c.From >= g.NeuronCount {
@@ -271,17 +443,17 @@ func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 			return fmt.Errorf("connection %d (%d -> %d) is recurrent while recurrence is disabled", i, c.From, c.To)
 		}
 	}
-	if g.Herbivory < 0 || g.Carrion < 0 || g.Carnivory < 0 || math.IsNaN(g.Herbivory) || math.IsNaN(g.Carrion) || math.IsNaN(g.Carnivory) {
+	if isInvalidNonNeg(g.Herbivory) || isInvalidNonNeg(g.Carrion) || isInvalidNonNeg(g.Carnivory) {
 		return fmt.Errorf("invalid diet values (H=%v C=%v P=%v)", g.Herbivory, g.Carrion, g.Carnivory)
 	}
 	dietSum := g.Herbivory + g.Carrion + g.Carnivory
-	if math.Abs(dietSum-1.0) > 1e-4 {
+	if math.Abs(dietSum-1.0) > dietValidateTol {
 		return fmt.Errorf("diet simplex sum %v != 1.0 (H=%v C=%v P=%v)", dietSum, g.Herbivory, g.Carrion, g.Carnivory)
 	}
 	return nil
 }
 
-// Mutate applies stochastic weight, trait, and structural mutations in place.
+// Mutate applies stochastic weight, bias, trait, diet, and structural mutations in place.
 func (g *Genome) Mutate(rng *rand.Rand, numInputs, numOutputs, maxNeurons int, allowRecurrent bool) {
 	rate := g.MutationRate
 	if rate <= 0 {
@@ -292,84 +464,110 @@ func (g *Genome) Mutate(rng *rand.Rand, numInputs, numOutputs, maxNeurons int, a
 		maxNeurons = minNeurons
 	}
 
-	// 1. Mutate connection weights.
+	g.ensureBiasLength()
+	g.mutateWeightsAndBiases(rng, numInputs, rate)
+	g.mutateTraits(rng, rate)
+	g.mutateDiet(rng, rate)
+	g.mutateStructure(rng, numInputs, numOutputs, minNeurons, maxNeurons, allowRecurrent, rate)
+}
+
+func (g *Genome) ensureBiasLength() {
+	if len(g.Biases) < g.NeuronCount {
+		grown := make([]float64, g.NeuronCount)
+		copy(grown, g.Biases)
+		g.Biases = grown
+	} else if len(g.Biases) > g.NeuronCount {
+		g.Biases = g.Biases[:g.NeuronCount]
+	}
+}
+
+func (g *Genome) mutateWeightsAndBiases(rng *rand.Rand, numInputs int, rate float64) {
 	for i := range g.Connections {
-		if rng.Float64() < rate*4.0 {
-			if rng.Float64() < 0.1 {
-				g.Connections[i].Weight = randRange(rng, -2, 2)
+		if rng.Float64() < rate*weightMutateRateScale {
+			if rng.Float64() < weightResetChance {
+				g.Connections[i].Weight = randRange(rng, -weightResetRange, weightResetRange)
 			} else {
-				g.Connections[i].Weight = clamp(g.Connections[i].Weight+rng.NormFloat64()*0.3, -4, 4)
+				g.Connections[i].Weight = clamp(g.Connections[i].Weight+rng.NormFloat64()*weightMutateStdDev, minWeight, maxWeight)
 			}
 		}
 	}
+	for i := numInputs; i < g.NeuronCount; i++ {
+		if rng.Float64() < rate*biasMutateRateScale {
+			if rng.Float64() < biasResetChance {
+				g.Biases[i] = randRange(rng, -biasResetRange, biasResetRange)
+			} else {
+				g.Biases[i] = clamp(g.Biases[i]+rng.NormFloat64()*biasMutateStdDev, minBias, maxBias)
+			}
+		}
+	}
+}
 
-	// 2. Mutate life, sensory, morphology, and plasticity traits.
+func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 	if rng.Float64() < rate {
-		g.Metabolism = clamp(g.Metabolism+rng.NormFloat64()*0.02, 0.15, 0.8)
-	}
-	if rng.Float64() < rate {
-		g.ReproductionThreshold = clamp(g.ReproductionThreshold+rng.NormFloat64()*5.0, 90, 220)
-	}
-	if rng.Float64() < rate*0.5 {
-		g.MutationRate = clamp(g.MutationRate+rng.NormFloat64()*0.005, 0.002, 0.2)
+		g.Metabolism = clamp(g.Metabolism+rng.NormFloat64()*metabolismStdDev, minMetabolism, maxMetabolism)
 	}
 	if rng.Float64() < rate {
-		g.LearningRate = clamp(g.LearningRate+rng.NormFloat64()*0.005, 0.0, 0.1)
+		g.ReproductionThreshold = clamp(g.ReproductionThreshold+rng.NormFloat64()*reproThresholdStdDev, minReproThreshold, maxReproThreshold)
+	}
+	if rng.Float64() < rate*mutationRateScale {
+		g.MutationRate = clamp(g.MutationRate+rng.NormFloat64()*mutationRateStdDev, minMutationRate, maxMutationRate)
 	}
 	if rng.Float64() < rate {
-		g.ForgetRate = clamp(g.ForgetRate+rng.NormFloat64()*0.001, 0.0, 0.05)
+		g.LearningRate = clamp(g.LearningRate+rng.NormFloat64()*learningRateStdDev, minLearningRate, maxLearningRate)
 	}
-	if rng.Float64() < rate*2.0 {
-		g.VisionAngle = clamp(g.VisionAngle+rng.NormFloat64()*0.28, 0.35, 2*math.Pi)
+	if rng.Float64() < rate {
+		g.ForgetRate = clamp(g.ForgetRate+rng.NormFloat64()*forgetRateStdDev, minForgetRate, maxForgetRate)
 	}
-	if rng.Float64() < rate*1.5 {
-		g.BodySize = clamp(g.BodySize+rng.NormFloat64()*0.06, 0.75, 1.45)
+	if rng.Float64() < rate*visionAngleRateScale {
+		g.VisionAngle = clamp(g.VisionAngle+rng.NormFloat64()*visionAngleStdDev, minVisionAngle, maxVisionAngle)
 	}
-	// Mutate diet simplex along zero-sum pairs so evolution can drift smoothly between niches.
-	if rng.Float64() < rate*8.0 {
-		step := rng.NormFloat64() * 0.10
-		if rng.Float64() < 0.15 {
-			step = rng.NormFloat64() * 0.24 // rare larger regulatory / gut-enzyme jump
-		}
-		axes := [3]*float64{&g.Herbivory, &g.Carrion, &g.Carnivory}
-		from := rng.IntN(3)
-		to := (from + 1 + rng.IntN(2)) % 3
-		if step < 0 {
-			from, to = to, from
-			step = -step
-		}
-		if step > *axes[from] {
-			step = *axes[from]
-		}
-		*axes[from] -= step
-		*axes[to] += step
-		g.NormalizeDiet()
+	if rng.Float64() < rate*bodySizeRateScale {
+		g.BodySize = clamp(g.BodySize+rng.NormFloat64()*bodySizeStdDev, minBodySize, maxBodySize)
 	}
+}
 
-	// 3. Structural: add connection.
-	if rng.Float64() < rate*1.5 {
+// mutateDiet shifts two diet axes in opposite directions so H+C+P stays normalized on the simplex.
+func (g *Genome) mutateDiet(rng *rand.Rand, rate float64) {
+	if rng.Float64() >= rate*dietMutateRateScale {
+		return
+	}
+	step := rng.NormFloat64() * dietSmallStepStdDev
+	if rng.Float64() < dietLargeJumpChance {
+		step = rng.NormFloat64() * dietLargeStepStdDev // rare larger regulatory / gut-enzyme jump
+	}
+	axes := [3]*float64{&g.Herbivory, &g.Carrion, &g.Carnivory}
+	from := rng.IntN(len(axes))
+	to := (from + 1 + rng.IntN(len(axes)-1)) % len(axes)
+	if step < 0 {
+		from, to = to, from
+		step = -step
+	}
+	if step > *axes[from] {
+		step = *axes[from]
+	}
+	*axes[from] -= step
+	*axes[to] += step
+	g.NormalizeDiet()
+}
+
+func (g *Genome) mutateStructure(rng *rand.Rand, numInputs, numOutputs, minNeurons, maxNeurons int, allowRecurrent bool, rate float64) {
+	if rng.Float64() < rate*addConnectionRateScale {
 		g.addRandomConnection(rng, numInputs, numOutputs, allowRecurrent)
 	}
-
-	// 4. Structural: remove connection.
-	if len(g.Connections) > 2 && rng.Float64() < rate*0.75 {
+	if len(g.Connections) > minConnectionsToPrune && rng.Float64() < rate*removeConnectionRateScale {
 		idx := rng.IntN(len(g.Connections))
 		g.Connections = append(g.Connections[:idx], g.Connections[idx+1:]...)
 	}
-
-	// 5. Structural: add hidden neuron (split an existing connection).
-	if g.NeuronCount < maxNeurons && len(g.Connections) > 0 && rng.Float64() < rate*0.8 {
+	if g.NeuronCount < maxNeurons && len(g.Connections) > 0 && rng.Float64() < rate*addHiddenRateScale {
 		g.addHiddenNeuron(rng, numInputs, numOutputs, allowRecurrent)
 	}
-
-	// 6. Structural: remove last hidden neuron.
-	if g.NeuronCount > minNeurons && rng.Float64() < rate*0.35 {
-		g.removeHiddenNeuron()
+	if g.NeuronCount > minNeurons && rng.Float64() < rate*removeHiddenRateScale {
+		g.removeHiddenNeuron(rng)
 	}
 }
 
 func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, allowRecurrent bool) {
-	for attempt := 0; attempt < 16; attempt++ {
+	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 		from := rng.IntN(g.NeuronCount)
 		to := numInputs + rng.IntN(g.NeuronCount-numInputs)
 		if !allowRecurrent && !isFeedForward(from, to, numInputs, numOutputs) {
@@ -381,7 +579,7 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 		g.Connections = append(g.Connections, GeneConnection{
 			From:   from,
 			To:     to,
-			Weight: randRange(rng, -1.5, 1.5),
+			Weight: randRange(rng, -newConnectionWeightRange, newConnectionWeightRange),
 		})
 		return
 	}
@@ -396,15 +594,33 @@ func (g *Genome) addHiddenNeuron(rng *rand.Rand, numInputs, numOutputs int, allo
 		return
 	}
 
+	// Keep the original edge intact as a residual/skip connection so new hidden neurons
+	// start harmless instead of disrupting an already working reflex path.
 	g.NeuronCount++
-	g.Connections[idx] = GeneConnection{From: old.From, To: newNeuron, Weight: 1.0}
-	g.Connections = append(g.Connections, GeneConnection{From: newNeuron, To: old.To, Weight: old.Weight})
+	g.Biases = append(g.Biases, randRange(rng, -newHiddenBiasRange, newHiddenBiasRange))
+	g.Connections = append(g.Connections,
+		GeneConnection{From: old.From, To: newNeuron, Weight: randRange(rng, -newHiddenWeightRange, newHiddenWeightRange)},
+		GeneConnection{From: newNeuron, To: old.To, Weight: randRange(rng, -newHiddenWeightRange, newHiddenWeightRange)},
+	)
 }
 
-func (g *Genome) removeHiddenNeuron() {
+func (g *Genome) removeHiddenNeuron(rng *rand.Rand) {
 	removed := g.NeuronCount - 1
-	g.NeuronCount--
+	degree := 0
+	for _, c := range g.Connections {
+		if c.From == removed || c.To == removed {
+			degree++
+		}
+	}
+	// Protect well-integrated mature neurons unless a rare deletion occurs.
+	if degree > matureNeuronDegreeLimit && rng.Float64() >= matureNeuronPruneChance {
+		return
+	}
 
+	g.NeuronCount--
+	if len(g.Biases) > g.NeuronCount {
+		g.Biases = g.Biases[:g.NeuronCount]
+	}
 	kept := g.Connections[:0]
 	for _, c := range g.Connections {
 		if c.From != removed && c.To != removed {

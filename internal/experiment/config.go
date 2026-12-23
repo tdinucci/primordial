@@ -7,6 +7,30 @@ import (
 	"os"
 )
 
+const (
+	defaultExperimentID              = "exp-001"
+	fallbackExperimentID             = "exp-default"
+	defaultSeed                      = 42
+	defaultWorldWidth                = 400.0
+	defaultWorldHeight               = 400.0
+	defaultFoodDensity               = 0.12
+	defaultFoodEnergy                = 10.0
+	defaultFoodRegrowthRate          = 0.012
+	defaultDayCycleTicks             = 400
+	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
+	defaultInitialPopSize            = 800
+	defaultMaximumPopSize            = 2500
+	defaultInitialEnergy             = 120.0
+	defaultMaxEnergy                 = 280.0
+	defaultReproThreshold            = 130.0
+	defaultVisionRange               = 28.0
+	defaultMaxSpeed                  = 2.0
+	defaultMutationRate              = 0.02
+	defaultInitialNeurons            = 35
+	defaultMaxNeurons                = 64
+	defaultCheckpointIntervalSeconds = 300
+)
+
 // Config defines all parameters needed to reproducibly run an experiment.
 type Config struct {
 	ExperimentID string            `json:"experiment_id"`
@@ -33,13 +57,9 @@ type WorldConfig struct {
 type PopulationConfig struct {
 	InitialSize    int     `json:"initial_size"`
 	MaximumSize    int     `json:"maximum_size"`
-	StartMode      string  `json:"start_mode,omitempty"` // "primordial" (default) or "seeded"
-	PredatorRatio  float64 `json:"predator_ratio,omitempty"`
-	ScavengerRatio float64 `json:"scavenger_ratio,omitempty"`
 	InitialEnergy  float64 `json:"initial_energy,omitempty"`
 	MaxEnergy      float64 `json:"max_energy,omitempty"`
 	ReproThreshold float64 `json:"repro_threshold,omitempty"`
-	MaxAge         uint64  `json:"max_age,omitempty"`
 	VisionRange    float64 `json:"vision_range,omitempty"`
 	MaxSpeed       float64 `json:"max_speed,omitempty"`
 }
@@ -66,28 +86,27 @@ type PersistenceConfig struct {
 // DefaultConfig returns a complete baseline configuration with tuned defaults.
 func DefaultConfig() Config {
 	cfg := Config{
-		ExperimentID: "exp-001",
-		Seed:         42,
+		ExperimentID: defaultExperimentID,
+		Seed:         defaultSeed,
 		World: WorldConfig{
-			Width:       400,
-			Height:      400,
-			FoodDensity: 0.10,
+			Width:       defaultWorldWidth,
+			Height:      defaultWorldHeight,
+			FoodDensity: defaultFoodDensity,
 		},
 		Population: PopulationConfig{
-			InitialSize: 800,
-			MaximumSize: 2500,
-			StartMode:   "primordial",
+			InitialSize: defaultInitialPopSize,
+			MaximumSize: defaultMaximumPopSize,
 		},
 		Evolution: EvolutionConfig{
-			MutationRate: 0.02,
+			MutationRate: defaultMutationRate,
 		},
 		Brain: BrainConfig{
-			InitialNeurons:       28,
+			InitialNeurons:       defaultInitialNeurons,
 			RecurrentConnections: true,
-			PlasticityEnabled:    false,
+			PlasticityEnabled:    true,
 		},
 		Persistence: PersistenceConfig{
-			CheckpointIntervalSeconds: 300,
+			CheckpointIntervalSeconds: defaultCheckpointIntervalSeconds,
 			DriveBackupEnabled:        false,
 		},
 	}
@@ -98,49 +117,37 @@ func DefaultConfig() Config {
 // ApplyDefaults fills any omitted optional fields with deterministic defaults.
 func (c *Config) ApplyDefaults() {
 	if c.ExperimentID == "" {
-		c.ExperimentID = "exp-default"
+		c.ExperimentID = fallbackExperimentID
 	}
 	if c.World.FoodEnergy <= 0 {
-		c.World.FoodEnergy = 10.0
+		c.World.FoodEnergy = defaultFoodEnergy
 	}
 	if c.World.FoodRegrowthRate <= 0 {
-		c.World.FoodRegrowthRate = 0.008
+		c.World.FoodRegrowthRate = defaultFoodRegrowthRate
 	}
 	if c.World.DayCycleTicks == 0 {
-		c.World.DayCycleTicks = 400
+		c.World.DayCycleTicks = defaultDayCycleTicks
 	}
 	if c.World.SeasonCycleTicks == 0 {
-		c.World.SeasonCycleTicks = 16000 // 40 days/year = 10 days per season
-	}
-	if c.Population.StartMode == "" {
-		c.Population.StartMode = "primordial"
+		c.World.SeasonCycleTicks = defaultSeasonCycleTicks
 	}
 	if c.Population.InitialEnergy <= 0 {
-		c.Population.InitialEnergy = 75.0
-	}
-	if c.Population.PredatorRatio <= 0 {
-		c.Population.PredatorRatio = 0.05
-	}
-	if c.Population.ScavengerRatio <= 0 {
-		c.Population.ScavengerRatio = 0.10
+		c.Population.InitialEnergy = defaultInitialEnergy
 	}
 	if c.Population.MaxEnergy <= 0 {
-		c.Population.MaxEnergy = 200.0
+		c.Population.MaxEnergy = defaultMaxEnergy
 	}
 	if c.Population.ReproThreshold <= 0 {
-		c.Population.ReproThreshold = 130.0
-	}
-	if c.Population.MaxAge == 0 {
-		c.Population.MaxAge = 2400
+		c.Population.ReproThreshold = defaultReproThreshold
 	}
 	if c.Population.VisionRange <= 0 {
-		c.Population.VisionRange = 28.0
+		c.Population.VisionRange = defaultVisionRange
 	}
 	if c.Population.MaxSpeed <= 0 {
-		c.Population.MaxSpeed = 2.0
+		c.Population.MaxSpeed = defaultMaxSpeed
 	}
 	if c.Brain.MaxNeurons <= 0 {
-		c.Brain.MaxNeurons = 64
+		c.Brain.MaxNeurons = defaultMaxNeurons
 	}
 }
 
@@ -163,9 +170,6 @@ func (c Config) Validate() error {
 	}
 	if c.Population.InitialSize > c.Population.MaximumSize {
 		return errors.New("population initial_size must not exceed maximum_size")
-	}
-	if c.Population.StartMode != "primordial" && c.Population.StartMode != "seeded" {
-		return errors.New("population start_mode must be \"primordial\" or \"seeded\"")
 	}
 	if c.Evolution.MutationRate < 0 || c.Evolution.MutationRate > 1 {
 		return errors.New("evolution mutation_rate must be in [0, 1]")

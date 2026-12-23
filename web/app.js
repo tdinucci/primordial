@@ -1,6 +1,64 @@
 (() => {
   const worldCanvas = document.getElementById("world-canvas");
   const wctx = worldCanvas.getContext("2d");
+
+  // Cached procedural textures so each environment feature reads clearly with zero per-frame allocs.
+  const worldPatterns = (() => {
+    const makePat = (size, draw) => {
+      const c = document.createElement("canvas");
+      c.width = size;
+      c.height = size;
+      draw(c.getContext("2d"), size);
+      return wctx.createPattern(c, "repeat");
+    };
+    return {
+      oasis: makePat(22, (ctx) => {
+        ctx.fillStyle = "rgba(74, 222, 128, 0.20)";
+        ctx.beginPath();
+        ctx.arc(5, 6, 1.5, 0, Math.PI * 2);
+        ctx.arc(16, 15, 1.3, 0, Math.PI * 2);
+        ctx.arc(15, 5, 1.0, 0, Math.PI * 2);
+        ctx.fill();
+      }),
+      cover: makePat(18, (ctx, s) => {
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.16)";
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(0, s);
+        ctx.lineTo(s, 0);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(s, s);
+        ctx.stroke();
+      }),
+      rock: makePat(20, (ctx) => {
+        ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+        ctx.fillRect(2, 4, 4, 2);
+        ctx.fillRect(11, 13, 5, 2);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+        ctx.fillRect(8, 5, 4, 3);
+        ctx.fillRect(1, 15, 4, 2);
+      }),
+      hazardStatic: makePat(14, (ctx, s) => {
+        ctx.strokeStyle = "rgba(248, 113, 113, 0.38)";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(-2, s + 2);
+        ctx.lineTo(s + 2, -2);
+        ctx.moveTo(-2, 2);
+        ctx.lineTo(2, -2);
+        ctx.moveTo(s - 2, s + 2);
+        ctx.lineTo(s + 2, s - 2);
+        ctx.stroke();
+      }),
+      hazardPulse: makePat(16, (ctx, s) => {
+        ctx.strokeStyle = "rgba(251, 113, 133, 0.24)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(s * 0.5, s * 0.5, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }),
+    };
+  })();
   const ternaryCanvas = document.getElementById("ternary-canvas");
   const tctx = ternaryCanvas.getContext("2d");
   const chartCanvas = document.getElementById("chart-canvas");
@@ -20,11 +78,13 @@
     expBadge: document.getElementById("exp-badge"),
     modeBadge: document.getElementById("mode-badge"),
     dayPill: document.getElementById("day-pill"),
+    weatherPill: document.getElementById("weather-pill"),
     statusPill: document.getElementById("status-pill"),
     btnToggle: document.getElementById("btn-toggle"),
     btnStep1: document.getElementById("btn-step-1"),
     btnStep10: document.getElementById("btn-step-10"),
     btnCones: document.getElementById("btn-cones"),
+    btnAutoPause: document.getElementById("btn-auto-pause"),
     btnReset: document.getElementById("btn-reset"),
     btnZoomIn: document.getElementById("btn-zoom-in"),
     btnZoomOut: document.getElementById("btn-zoom-out"),
@@ -58,6 +118,7 @@
     insDietText: document.getElementById("ins-diet-text"),
     insLineage: document.getElementById("ins-lineage"),
     insGenAge: document.getElementById("ins-gen-age"),
+    insLife: document.getElementById("ins-life"),
     insEnergy: document.getElementById("ins-energy"),
     insStamina: document.getElementById("ins-stamina"),
     insStage: document.getElementById("ins-stage"),
@@ -71,7 +132,12 @@
   let latestSnapshot = null;
   let selectedOrgID = null;
   let highlightedLineageID = null;
+  let highlightedNiche = null;
+  let inspectSeq = 0;
   let showAllCones = false;
+  let autoPauseNewNiche = false;
+  let seenNiches = new Set();
+  let autoPauseFired = false;
   let chartMode = "abs";
   let lineageFilter = "balanced";
   let lastRecordedTick = -1;
@@ -202,7 +268,7 @@
     for (const b of el.lineageFilterTabs.querySelectorAll(".tab-btn")) {
       b.classList.toggle("active", b === btn);
     }
-    if (latestSnapshot) renderLineages(latestSnapshot.stats);
+    if (latestSnapshot) renderLineages(latestSnapshot.stats, true);
   });
 
   async function sendControl(payload) {
@@ -218,6 +284,10 @@
         lastRecordedTick = -1;
         selectedOrgID = null;
         highlightedLineageID = null;
+        highlightedNiche = null;
+        seenNiches.clear();
+        autoPauseFired = false;
+        el.lineageTbody.innerHTML = "";
         el.btnClearLineage.classList.add("hidden");
         renderInspector(null);
       }
@@ -236,6 +306,22 @@
     el.btnCones.classList.toggle("active", showAllCones);
     if (latestSnapshot) renderWorld(latestSnapshot);
   });
+  el.btnAutoPause.addEventListener("click", () => {
+    autoPauseNewNiche = !autoPauseNewNiche;
+    autoPauseFired = false;
+    el.btnAutoPause.classList.toggle("active", autoPauseNewNiche);
+    if (autoPauseNewNiche) {
+      seenNiches = new Set();
+      if (latestSnapshot && latestSnapshot.stats && latestSnapshot.stats.species) {
+        for (const sp of latestSnapshot.stats.species) {
+          if (sp.count > 0) seenNiches.add(sp.niche);
+        }
+      }
+      el.btnAutoPause.textContent = "Watch Niches: On";
+    } else {
+      el.btnAutoPause.textContent = "Watch Niches: Off";
+    }
+  });
   el.btnReset.addEventListener("click", () => sendControl({ action: "reset" }));
 
   el.tpsSlider.addEventListener("input", () => {
@@ -247,16 +333,20 @@
 
   el.btnClearSel.addEventListener("click", () => {
     selectedOrgID = null;
+    inspectSeq++;
     renderInspector(null);
     if (latestSnapshot) renderWorld(latestSnapshot);
   });
 
   el.btnClearLineage.addEventListener("click", () => {
     highlightedLineageID = null;
+    highlightedNiche = null;
     el.btnClearLineage.classList.add("hidden");
     if (latestSnapshot) {
+      renderSpeciesCards(speciesMap(latestSnapshot.stats));
       renderLineages(latestSnapshot.stats);
       renderWorld(latestSnapshot);
+      renderTernary(latestSnapshot);
     }
   });
 
@@ -282,6 +372,7 @@
     }
     selectedOrgID = best ? best.id : null;
     if (!selectedOrgID) {
+      inspectSeq++;
       renderInspector(null);
     } else {
       fetchSelectedOrganism();
@@ -291,18 +382,31 @@
 
   async function fetchSelectedOrganism() {
     if (!selectedOrgID) return;
+    const reqID = selectedOrgID;
+    const seq = ++inspectSeq;
     try {
-      const res = await fetch(`/api/organism?id=${selectedOrgID}`);
+      const res = await fetch(`/api/organism?id=${reqID}`);
+      if (seq !== inspectSeq || selectedOrgID !== reqID) return;
       if (!res.ok) {
         if (res.status === 404) {
-          el.insEmpty.textContent = `Organism #${selectedOrgID} died.`;
+          // If a lineage or niche is highlighted, seamlessly follow the next living member.
+          if (highlightedLineageID !== null || highlightedNiche !== null) {
+            const nextRep = pickRepresentativeOrganism(highlightedLineageID, highlightedNiche, reqID);
+            if (nextRep) {
+              selectedOrgID = nextRep.id;
+              return fetchSelectedOrganism();
+            }
+          }
+          el.insEmpty.textContent = `Organism #${reqID} died.`;
           el.insEmpty.classList.remove("hidden");
           el.insBody.classList.add("hidden");
           selectedOrgID = null;
         }
         return;
       }
-      renderInspector(await res.json());
+      const detail = await res.json();
+      if (seq !== inspectSeq || selectedOrgID !== reqID) return;
+      renderInspector(detail);
     } catch (err) {
       console.error("inspect failed:", err);
     }
@@ -323,6 +427,10 @@
     const season = snap.season || "Spring";
     el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum} · ${season}` : `☀ Day ${dayNum} · ${season}`;
     el.dayPill.className = `pill ${snap.is_night ? "night" : "day"}`;
+    const weather = snap.weather || "Mild";
+    const wIcon = weather === "Rain" ? "🌧" : weather === "Drought" ? "♨" : "◌";
+    el.weatherPill.textContent = `${wIcon} ${weather}`;
+    el.weatherPill.className = `pill weather-${weather.toLowerCase()}`;
     el.statusPill.textContent = snap.paused ? "Paused" : "Running";
     el.statusPill.className = `pill ${snap.paused ? "paused" : "running"}`;
     el.btnToggle.textContent = snap.paused ? "Play" : "Pause";
@@ -365,14 +473,135 @@
       if (history.length > MAX_HISTORY) history.shift();
     }
 
+    // Auto-pause the instant a previously unseen niche emerges when Watch Niches is enabled.
+    if (autoPauseNewNiche && !snap.paused && !autoPauseFired) {
+      for (const n of NICHES) {
+        const sp = spMap[n];
+        if (sp && sp.count > 0 && !seenNiches.has(n)) {
+          seenNiches.add(n);
+          autoPauseFired = true;
+          highlightedLineageID = null;
+          highlightedNiche = n;
+          el.btnClearLineage.classList.remove("hidden");
+          el.btnAutoPause.textContent = `Found ${NICHE_META[n].label}!`;
+          const rep = pickRepresentativeOrganism(null, n);
+          if (rep) {
+            selectedOrgID = rep.id;
+            fetchSelectedOrganism();
+          }
+          sendControl({ action: "pause" }).then(() => {
+            autoPauseFired = false;
+          });
+          break;
+        }
+      }
+    }
+
     renderSpeciesCards(spMap);
     renderDeathBreakdown(s, spMap);
     renderLineages(s);
   }
 
+  function isOrgHighlighted(o) {
+    if (highlightedLineageID !== null) {
+      return o.lineage_id === highlightedLineageID && (!highlightedNiche || o.niche === highlightedNiche);
+    }
+    return highlightedNiche !== null && o.niche === highlightedNiche;
+  }
+
+  function hasHighlight() {
+    return highlightedLineageID !== null || highlightedNiche !== null;
+  }
+
+  // Delegate clicks on species cards so polling updates never swallow clicks.
+  el.speciesCards.addEventListener("click", (evt) => {
+    const card = evt.target.closest(".species-card[data-niche]");
+    if (!card) return;
+    const niche = card.dataset.niche;
+    if (highlightedLineageID === null && highlightedNiche === niche) {
+      highlightedNiche = null;
+      selectedOrgID = null;
+      inspectSeq++;
+      el.btnClearLineage.classList.add("hidden");
+      renderInspector(null);
+    } else {
+      highlightedLineageID = null;
+      highlightedNiche = niche;
+      el.btnClearLineage.classList.remove("hidden");
+      const rep = pickRepresentativeOrganism(null, niche);
+      if (rep) {
+        selectedOrgID = rep.id;
+        fetchSelectedOrganism();
+      } else {
+        selectedOrgID = null;
+        inspectSeq++;
+        el.insEmpty.textContent = `No living ${NICHE_META[niche].label} organisms right now.`;
+        el.insEmpty.classList.remove("hidden");
+        el.insBody.classList.add("hidden");
+      }
+    }
+    if (latestSnapshot) {
+      renderSpeciesCards(speciesMap(latestSnapshot.stats));
+      renderLineages(latestSnapshot.stats);
+      renderWorld(latestSnapshot);
+      renderTernary(latestSnapshot);
+    }
+  });
+
+  function createSpeciesCard(n) {
+    const card = document.createElement("div");
+    card.dataset.niche = n;
+    card.className = `species-card ${n}`;
+
+    const head = document.createElement("div");
+    head.className = "species-card-head";
+    const name = document.createElement("span");
+    name.className = `species-name ${n}`;
+    name.textContent = NICHE_META[n].label;
+    const pop = document.createElement("span");
+    pop.className = "species-pop mono";
+    const popNum = document.createTextNode("");
+    const popShare = document.createElement("span");
+    popShare.className = "muted";
+    pop.append(popNum, popShare);
+    head.append(name, pop);
+    card.appendChild(head);
+
+    const makeRow = (label) => {
+      const row = document.createElement("div");
+      row.className = "species-row";
+      const k = document.createElement("span");
+      k.className = "k";
+      k.textContent = label;
+      const v = document.createElement("span");
+      v.className = "mono";
+      row.append(k, v);
+      card.appendChild(row);
+      return v;
+    };
+
+    card._refs = {
+      popNum,
+      popShare,
+      linGen: makeRow("Lin / Gen"),
+      juvCover: makeRow("Juv / Cover"),
+      fovSize: makeRow("FOV / Size"),
+      brain: makeRow("Brain (N/E)"),
+      births: makeRow("Birth (Sex)"),
+      deaths: makeRow("Deaths"),
+    };
+    return card;
+  }
+
   function renderSpeciesCards(spMap) {
-    el.speciesCards.innerHTML = "";
     for (const n of NICHES) {
+      let card = el.speciesCards.querySelector(`.species-card[data-niche="${n}"]`);
+      if (!card) {
+        card = createSpeciesCard(n);
+        el.speciesCards.appendChild(card);
+      }
+      card.classList.toggle("active", highlightedLineageID === null && highlightedNiche === n);
+
       const sp = spMap[n] || {
         niche: n,
         count: 0,
@@ -388,26 +617,23 @@
         total_births: 0,
         sexual_births: 0,
         total_deaths: 0,
-        in_caves: 0,
-        in_refuges: 0,
+        in_safe: 0,
       };
       const sharePct = Math.round((sp.share || 0) * 100);
       const sexPct = sp.total_births > 0 ? Math.round((sp.sexual_births / sp.total_births) * 100) : 0;
-      const card = document.createElement("div");
-      card.className = `species-card ${n}`;
-      card.innerHTML = `
-        <div class="species-card-head">
-          <span class="species-name ${n}">${NICHE_META[n].label}</span>
-          <span class="species-pop mono">${sp.count.toLocaleString()} <span class="muted">(${sharePct}%)</span></span>
-        </div>
-        <div class="species-row"><span class="k">Lin / Gen</span><span class="mono">${sp.lineages} / g${sp.max_generation}</span></div>
-        <div class="species-row"><span class="k">Juv / Shelter</span><span class="mono">${sp.juveniles} / ${sp.in_caves + sp.in_refuges}</span></div>
-        <div class="species-row"><span class="k">FOV / Size</span><span class="mono">${Math.round(sp.avg_vision_deg || 0)}° / ${(sp.avg_body_size || 0).toFixed(2)}×</span></div>
-        <div class="species-row"><span class="k">Brain (N/E)</span><span class="mono">${(sp.avg_neurons || 0).toFixed(1)} / ${(sp.avg_connections || 0).toFixed(0)}</span></div>
-        <div class="species-row"><span class="k">Birth (Sex)</span><span class="mono">${sp.total_births.toLocaleString()} (${sexPct}%)</span></div>
-        <div class="species-row"><span class="k">Deaths</span><span class="mono">${sp.total_deaths.toLocaleString()}</span></div>
-      `;
-      el.speciesCards.appendChild(card);
+      const r = card._refs;
+      const setText = (node, val) => {
+        if (node.textContent !== val) node.textContent = val;
+      };
+      const popStr = `${sp.count.toLocaleString()} `;
+      if (r.popNum.nodeValue !== popStr) r.popNum.nodeValue = popStr;
+      setText(r.popShare, `(${sharePct}%)`);
+      setText(r.linGen, `${sp.lineages} / g${sp.max_generation}`);
+      setText(r.juvCover, `${sp.juveniles} / ${sp.in_safe || 0}`);
+      setText(r.fovSize, `${Math.round(sp.avg_vision_deg || 0)}° / ${(sp.avg_body_size || 0).toFixed(2)}×`);
+      setText(r.brain, `${(sp.avg_neurons || 0).toFixed(1)} / ${(sp.avg_connections || 0).toFixed(0)}`);
+      setText(r.births, `${sp.total_births.toLocaleString()} (${sexPct}%)`);
+      setText(r.deaths, sp.total_deaths.toLocaleString());
     }
   }
 
@@ -480,75 +706,279 @@
     }
   }
 
-  function renderLineages(stats) {
-    let list;
-    if (lineageFilter === "balanced") {
-      list = stats.top_by_niche || stats.top_lineages || [];
+  function pickRepresentativeOrganism(lineageId, niche, excludeID = null) {
+    if (!latestSnapshot || !latestSnapshot.organisms) return null;
+    let bestExact = null;
+    let bestFallback = null;
+    for (const o of latestSnapshot.organisms) {
+      if (excludeID !== null && o.id === excludeID) continue;
+      if (lineageId !== null && o.lineage_id !== lineageId) continue;
+      if (lineageId !== null && (!bestFallback || o.energy > bestFallback.energy)) bestFallback = o;
+      if ((!niche || o.niche === niche) && (!bestExact || o.energy > bestExact.energy)) bestExact = o;
+    }
+    return bestExact || bestFallback;
+  }
+
+  function handleLineageSelect(lineageId, niche) {
+    if (highlightedLineageID === lineageId && highlightedNiche === niche) {
+      highlightedLineageID = null;
+      highlightedNiche = null;
+      selectedOrgID = null;
+      inspectSeq++;
+      el.btnClearLineage.classList.add("hidden");
+      renderInspector(null);
     } else {
-      const source = stats.top_by_niche || stats.top_lineages || [];
-      list = source.filter((l) => l.niche === lineageFilter);
+      highlightedLineageID = lineageId;
+      highlightedNiche = niche;
+      el.btnClearLineage.classList.remove("hidden");
+      const rep = pickRepresentativeOrganism(lineageId, niche);
+      if (rep) {
+        selectedOrgID = rep.id;
+        fetchSelectedOrganism();
+      } else {
+        selectedOrgID = null;
+        inspectSeq++;
+        el.insEmpty.textContent = `Lineage #${lineageId} has no living ${niche} organisms.`;
+        el.insEmpty.classList.remove("hidden");
+        el.insBody.classList.add("hidden");
+      }
     }
-
-    el.lineageTbody.innerHTML = "";
-    if (list.length === 0) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td colspan="6" class="muted" style="text-align:center;padding:0.6rem">No surviving lineages in this niche yet.</td>`;
-      el.lineageTbody.appendChild(tr);
-      return;
-    }
-
-    for (const lin of list) {
-      const tr = document.createElement("tr");
-      if (highlightedLineageID === lin.lineage_id) tr.classList.add("active");
-      tr.addEventListener("click", () => {
-        if (highlightedLineageID === lin.lineage_id) {
-          highlightedLineageID = null;
-          el.btnClearLineage.classList.add("hidden");
-        } else {
-          highlightedLineageID = lin.lineage_id;
-          el.btnClearLineage.classList.remove("hidden");
-        }
-        renderLineages(stats);
-        if (latestSnapshot) renderWorld(latestSnapshot);
-      });
-
-      const color = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
-      const sharePct = (lin.share * 100).toFixed(1);
-      const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
-      const dietTxt = `${Math.round((lin.avg_herbivory || 0) * 100)}/${Math.round((lin.avg_carrion || 0) * 100)}/${Math.round((lin.avg_carnivory || 0) * 100)}`;
-
-      tr.innerHTML = `
-        <td>
-          <div class="lin-id-cell mono">
-            <span class="lin-swatch" style="background:${color}"></span>
-            #${lin.lineage_id} <span class="niche-pill ${lin.niche}">${meta.short}</span>
-          </div>
-          <div class="share-bar-wrap">
-            <div class="share-bar-fill" style="width:${Math.min(100, lin.share * 100)}%;background:${color}"></div>
-          </div>
-        </td>
-        <td class="mono">${lin.count} <span class="muted">(${sharePct}%)</span></td>
-        <td class="mono">${lin.max_generation}</td>
-        <td class="mono">${dietTxt}</td>
-        <td class="mono">${Math.round(lin.avg_vision_deg || 0)}°</td>
-        <td class="mono">${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}</td>
-      `;
-      el.lineageTbody.appendChild(tr);
+    if (latestSnapshot) {
+      renderSpeciesCards(speciesMap(latestSnapshot.stats));
+      renderLineages(latestSnapshot.stats);
+      renderWorld(latestSnapshot);
+      renderTernary(latestSnapshot);
     }
   }
 
-  function renderTernary(snap) {
+  // Freeze row reordering while hovered and update cells in place (no innerHTML replacement)
+  // so live 65ms polls never detach DOM targets or swap rows under the cursor mid-click.
+  let lineageHovered = false;
+  const lineageTableEl = el.lineageTbody.closest("table") || el.lineageTbody;
+  lineageTableEl.addEventListener("pointerenter", () => {
+    lineageHovered = true;
+  });
+  lineageTableEl.addEventListener("pointerleave", () => {
+    lineageHovered = false;
+    if (latestSnapshot) renderLineages(latestSnapshot.stats);
+  });
+  window.addEventListener("blur", () => {
+    lineageHovered = false;
+  });
+
+  // Delegate clicks to tbody for stable selection across updates.
+  el.lineageTbody.addEventListener("click", (evt) => {
+    const tr = evt.target.closest("tr[data-lineage-id]");
+    if (!tr) return;
+    handleLineageSelect(Number(tr.dataset.lineageId), tr.dataset.niche);
+  });
+
+  function createLineageRow(lin) {
+    const tr = document.createElement("tr");
+    tr.dataset.key = `${lin.lineage_id}:${lin.niche}`;
+    tr.dataset.lineageId = String(lin.lineage_id);
+    tr.dataset.niche = lin.niche;
+
+    const tdLin = document.createElement("td");
+    const idCell = document.createElement("div");
+    idCell.className = "lin-id-cell mono";
+    const swatch = document.createElement("span");
+    swatch.className = "lin-swatch";
+    const idText = document.createTextNode("");
+    const pill = document.createElement("span");
+    idCell.append(swatch, idText, pill);
+    const barWrap = document.createElement("div");
+    barWrap.className = "share-bar-wrap";
+    const barFill = document.createElement("div");
+    barFill.className = "share-bar-fill";
+    barWrap.appendChild(barFill);
+    tdLin.append(idCell, barWrap);
+
+    const tdPop = document.createElement("td");
+    tdPop.className = "mono";
+    const popNum = document.createTextNode("");
+    const popShare = document.createElement("span");
+    popShare.className = "muted";
+    tdPop.append(popNum, popShare);
+
+    const tdGen = document.createElement("td");
+    tdGen.className = "mono";
+    const tdDiet = document.createElement("td");
+    tdDiet.className = "mono";
+    const tdFov = document.createElement("td");
+    tdFov.className = "mono";
+    const tdBrain = document.createElement("td");
+    tdBrain.className = "mono";
+
+    tr.append(tdLin, tdPop, tdGen, tdDiet, tdFov, tdBrain);
+    tr._refs = { swatch, idText, pill, barFill, popNum, popShare, tdGen, tdDiet, tdFov, tdBrain };
+    return tr;
+  }
+
+  function updateLineageRow(tr, lin) {
+    const r = tr._refs;
+    const color = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
+    const sharePct = (lin.share * 100).toFixed(1);
+    const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
+    const dietTxt = `${Math.round((lin.avg_herbivory || 0) * 100)}/${Math.round((lin.avg_carrion || 0) * 100)}/${Math.round((lin.avg_carnivory || 0) * 100)}`;
+
+    tr.classList.toggle("active", highlightedLineageID === lin.lineage_id && highlightedNiche === lin.niche);
+    tr.classList.remove("stale");
+
+    r.swatch.style.background = color;
+    const idStr = `#${lin.lineage_id} `;
+    if (r.idText.nodeValue !== idStr) r.idText.nodeValue = idStr;
+    const pillClass = `niche-pill ${lin.niche}`;
+    if (r.pill.className !== pillClass) r.pill.className = pillClass;
+    if (r.pill.textContent !== meta.short) r.pill.textContent = meta.short;
+    r.barFill.style.width = `${Math.min(100, lin.share * 100)}%`;
+    r.barFill.style.background = color;
+
+    const popStr = `${lin.count} `;
+    if (r.popNum.nodeValue !== popStr) r.popNum.nodeValue = popStr;
+    const shareStr = `(${sharePct}%)`;
+    if (r.popShare.textContent !== shareStr) r.popShare.textContent = shareStr;
+    const genStr = String(lin.max_generation);
+    if (r.tdGen.textContent !== genStr) r.tdGen.textContent = genStr;
+    if (r.tdDiet.textContent !== dietTxt) r.tdDiet.textContent = dietTxt;
+    const fovStr = `${Math.round(lin.avg_vision_deg || 0)}°`;
+    if (r.tdFov.textContent !== fovStr) r.tdFov.textContent = fovStr;
+    const brainStr = `${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}`;
+    if (r.tdBrain.textContent !== brainStr) r.tdBrain.textContent = brainStr;
+  }
+
+  function renderLineages(stats, forceReorder = false) {
+    let list;
+    const source = stats.top_by_niche || stats.top_lineages || [];
+    if (lineageFilter === "balanced") {
+      // Guarantee up to 3 rows per niche in the All tab so minority niches stay visible.
+      const counts = {};
+      list = [];
+      for (const item of source) {
+        const c = counts[item.niche] || 0;
+        if (c >= 3) continue;
+        counts[item.niche] = c + 1;
+        list.push(item);
+      }
+    } else {
+      list = source.filter((l) => l.niche === lineageFilter);
+    }
+
+    const existing = new Map();
+    for (const tr of el.lineageTbody.querySelectorAll("tr[data-key]")) {
+      existing.set(tr.dataset.key, tr);
+    }
+
+    if (lineageHovered && !forceReorder && existing.size > 0) {
+      // Keep existing rows in place while hovered so nothing jumps under the pointer.
+      const seenKeys = new Set();
+      for (const lin of list) {
+        const key = `${lin.lineage_id}:${lin.niche}`;
+        seenKeys.add(key);
+        let tr = existing.get(key);
+        if (tr) {
+          updateLineageRow(tr, lin);
+        } else {
+          tr = createLineageRow(lin);
+          updateLineageRow(tr, lin);
+          el.lineageTbody.appendChild(tr);
+        }
+      }
+      for (const [key, tr] of existing.entries()) {
+        if (!seenKeys.has(key)) {
+          tr.classList.add("stale");
+          tr.classList.toggle(
+            "active",
+            highlightedLineageID === Number(tr.dataset.lineageId) && highlightedNiche === tr.dataset.niche,
+          );
+        }
+      }
+      return;
+    }
+
+    if (list.length === 0) {
+      el.lineageTbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:0.6rem">No surviving lineages in this niche yet.</td></tr>`;
+      return;
+    }
+
+    // Remove placeholder row if present.
+    const placeholder = el.lineageTbody.querySelector("tr:not([data-key])");
+    if (placeholder) placeholder.remove();
+
+    const keepKeys = new Set();
+    let prev = null;
+    for (const lin of list) {
+      const key = `${lin.lineage_id}:${lin.niche}`;
+      keepKeys.add(key);
+
+      let tr = existing.get(key);
+      if (!tr) {
+        tr = createLineageRow(lin);
+      }
+      updateLineageRow(tr, lin);
+
+      const expectedNext = prev ? prev.nextElementSibling : el.lineageTbody.firstElementChild;
+      if (tr !== expectedNext) {
+        el.lineageTbody.insertBefore(tr, expectedNext);
+      }
+      prev = tr;
+    }
+
+    for (const [key, tr] of existing.entries()) {
+      if (!keepKeys.has(key)) tr.remove();
+    }
+  }
+
+  function ternaryGeometry() {
     const cw = ternaryCanvas.width;
     const ch = ternaryCanvas.height;
-    tctx.fillStyle = "#080c11";
-    tctx.fillRect(0, 0, cw, ch);
-
     const padX = 56;
     const topY = 26;
     const botY = ch - 28;
     const top = { x: cw * 0.5, y: topY };               // Herbivore (H=1)
     const left = { x: padX, y: botY };                  // Scavenger (C=1)
     const right = { x: cw - padX, y: botY };            // Predator (P=1)
+    const toXY = (h, c, p) => ({
+      x: h * top.x + c * left.x + p * right.x,
+      y: h * top.y + c * left.y + p * right.y,
+    });
+    return { cw, ch, top, left, right, toXY };
+  }
+
+  ternaryCanvas.addEventListener("click", (evt) => {
+    if (!latestSnapshot || !latestSnapshot.organisms) return;
+    const rect = ternaryCanvas.getBoundingClientRect();
+    const cx = ((evt.clientX - rect.left) / rect.width) * ternaryCanvas.width;
+    const cy = ((evt.clientY - rect.top) / rect.height) * ternaryCanvas.height;
+    const { toXY } = ternaryGeometry();
+
+    let best = null;
+    let bestDistSq = 18 * 18;
+    for (const o of latestSnapshot.organisms) {
+      const pt = toXY(o.herbivory || 0, o.carrion || 0, o.carnivory || 0);
+      const dx = pt.x - cx;
+      const dy = pt.y - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = o;
+      }
+    }
+    if (!best) return;
+    highlightedLineageID = null;
+    highlightedNiche = null;
+    el.btnClearLineage.classList.add("hidden");
+    selectedOrgID = best.id;
+    fetchSelectedOrganism();
+    renderSpeciesCards(speciesMap(latestSnapshot.stats));
+    renderWorld(latestSnapshot);
+    renderTernary(latestSnapshot);
+  });
+
+  function renderTernary(snap) {
+    const { cw, ch, top, left, right, toXY } = ternaryGeometry();
+    tctx.fillStyle = "#080c11";
+    tctx.fillRect(0, 0, cw, ch);
 
     // Subtle triangle gridlines (55% specialist threshold boundaries).
     tctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
@@ -559,11 +989,6 @@
     tctx.lineTo(right.x, right.y);
     tctx.closePath();
     tctx.stroke();
-
-    const toXY = (h, c, p) => ({
-      x: h * top.x + c * left.x + p * right.x,
-      y: h * top.y + c * left.y + p * right.y,
-    });
 
     // Draw dashed specialist boundary lines at 0.55 on each axis.
     tctx.setLineDash([3, 3]);
@@ -600,7 +1025,7 @@
       const p = o.carnivory || 0;
       const pt = toXY(h, c, p);
       const isSelected = o.id === selectedOrgID;
-      const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
+      const isHighlighted = isOrgHighlighted(o);
       tctx.fillStyle = dietColor(h, c, p, isSelected ? 1.0 : isHighlighted ? 0.95 : 0.52);
       tctx.beginPath();
       tctx.arc(pt.x, pt.y, isSelected ? 4.5 : isHighlighted ? 2.8 : 2.1, 0, Math.PI * 2);
@@ -650,12 +1075,35 @@
     }
     wctx.stroke();
 
-    const drawZones = (zones, fillStyle, strokeStyle, dashed) => {
+    // Traces a rotated ellipse matching world.Zone.Contains.
+    const traceZonePath = (z, cx, cy, scale = 1.0) => {
+      const rx = z.radius * sx * scale;
+      const ry = z.radius * sy * scale;
+      const aspect = z.aspect && z.aspect > 0.1 && z.aspect <= 1.0 ? z.aspect : 1.0;
+      const angle = z.angle || 0;
+
+      wctx.save();
+      wctx.translate(cx, cy);
+      if (angle) wctx.rotate(angle);
+      wctx.beginPath();
+      wctx.ellipse(0, 0, rx, ry * aspect, 0, 0, Math.PI * 2);
+      wctx.restore();
+    };
+
+    const drawZoneLabel = (text, cx, cy, minPx, color) => {
+      if (minPx < 38) return;
+      const fontSize = Math.max(10, Math.min(14, minPx * 0.17));
+      wctx.save();
+      wctx.font = `700 ${fontSize.toFixed(1)}px ui-monospace, monospace`;
+      wctx.textAlign = "center";
+      wctx.textBaseline = "middle";
+      wctx.fillStyle = color;
+      wctx.fillText(text, cx, cy);
+      wctx.restore();
+    };
+
+    const forEachWrappedZone = (zones, fn) => {
       if (!zones || zones.length === 0) return;
-      wctx.fillStyle = fillStyle;
-      wctx.strokeStyle = strokeStyle;
-      wctx.lineWidth = 1.5;
-      wctx.setLineDash(dashed ? [6, 5] : []);
       for (const z of zones) {
         const rx = z.radius * sx;
         const ry = z.radius * sy;
@@ -664,50 +1112,129 @@
             const cx = (z.x + ox * snap.width) * sx;
             const cy = (z.y + oy * snap.height) * sy;
             if (cx + rx < 0 || cx - rx > cw || cy + ry < 0 || cy - ry > ch) continue;
-            wctx.beginPath();
-            wctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-            wctx.fill();
-            wctx.stroke();
+            fn(z, cx, cy, rx, ry);
           }
         }
       }
-      wctx.setLineDash([]);
     };
 
-    if (snap.food_zones) {
-      wctx.lineWidth = 1.5;
+    // Food zones: pulsing fertile oases.
+    forEachWrappedZone(snap.food_zones, (z, cx, cy, rx, ry) => {
+      const fert = Math.max(0.08, Math.min(1.0, z.fertility !== undefined ? z.fertility : 1.0));
+      traceZonePath(z, cx, cy, 1.0);
       wctx.setLineDash([6, 5]);
-      for (const z of snap.food_zones) {
-        const fert = Math.max(0.08, Math.min(1.0, z.fertility !== undefined ? z.fertility : 1.0));
-        wctx.fillStyle = `rgba(63, 185, 80, ${(0.02 + fert * 0.11).toFixed(3)})`;
-        wctx.strokeStyle = `rgba(63, 185, 80, ${(0.12 + fert * 0.38).toFixed(3)})`;
-        const rx = z.radius * sx;
-        const ry = z.radius * sy;
-        for (let ox = -1; ox <= 1; ox++) {
-          for (let oy = -1; oy <= 1; oy++) {
-            const cx = (z.x + ox * snap.width) * sx;
-            const cy = (z.y + oy * snap.height) * sy;
-            if (cx + rx < 0 || cx - rx > cw || cy + ry < 0 || cy - ry > ch) continue;
-            wctx.beginPath();
-            wctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-            wctx.fill();
-            wctx.stroke();
-          }
+      wctx.fillStyle = `rgba(63, 185, 80, ${(0.05 + fert * 0.14).toFixed(3)})`;
+      wctx.fill();
+      if (worldPatterns.oasis) {
+        wctx.save();
+        wctx.globalAlpha = 0.25 + fert * 0.75;
+        wctx.fillStyle = worldPatterns.oasis;
+        wctx.fill();
+        wctx.restore();
+      }
+      wctx.strokeStyle = `rgba(74, 222, 128, ${(0.22 + fert * 0.48).toFixed(3)})`;
+      wctx.lineWidth = 1.6 / cam.zoom;
+      wctx.stroke();
+
+      if (fert > 0.35) {
+        traceZonePath(z, cx, cy, 0.58);
+        wctx.strokeStyle = `rgba(134, 239, 172, ${(fert * 0.24).toFixed(3)})`;
+        wctx.lineWidth = 1.0 / cam.zoom;
+        wctx.stroke();
+      }
+      drawZoneLabel("OASIS", cx, cy, Math.min(rx, ry) * cam.zoom, `rgba(134, 239, 172, ${(0.30 + fert * 0.32).toFixed(3)})`);
+    });
+    wctx.setLineDash([]);
+
+    // Cover zones (blind spots blocking LOS outside<->inside with warm resting shelter).
+    forEachWrappedZone(snap.safe_zones, (z, cx, cy, rx, ry) => {
+      traceZonePath(z, cx, cy, 1.0);
+      wctx.fillStyle = "rgba(8, 22, 36, 0.58)";
+      wctx.fill();
+      if (worldPatterns.cover) {
+        wctx.fillStyle = worldPatterns.cover;
+        wctx.fill();
+      }
+      wctx.strokeStyle = "rgba(125, 211, 252, 0.78)";
+      wctx.lineWidth = 1.6 / cam.zoom;
+      wctx.setLineDash([4, 3]);
+      wctx.stroke();
+      wctx.setLineDash([]);
+      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, "rgba(186, 230, 253, 0.52)");
+    });
+
+    // Diet-weighted movement/odor scent trails (green=herbivore, amber=scavenger, pink=predator).
+    if (snap.scent_herb && snap.scent_carr && snap.scent_carn && snap.scent_cols > 0 && snap.scent_rows > 0) {
+      const cellW = cw / snap.scent_cols;
+      const cellH = ch / snap.scent_rows;
+      for (let ry = 0; ry < snap.scent_rows; ry++) {
+        const rowOff = ry * snap.scent_cols;
+        for (let cx = 0; cx < snap.scent_cols; cx++) {
+          const idx = rowOff + cx;
+          const h = snap.scent_herb[idx];
+          const c = snap.scent_carr[idx];
+          const p = snap.scent_carn[idx];
+          const total = h + c + p;
+          if (total < 0.03) continue;
+          const [r, g, b] = dietRGB(h, c, p);
+          const a = Math.min(0.36, total * 0.44);
+          wctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+          wctx.fillRect(cx * cellW, ry * cellH, cellW + 0.4, cellH + 0.4);
         }
       }
-      wctx.setLineDash([]);
     }
 
-    drawZones(snap.cave_zones, "rgba(148, 163, 184, 0.22)", "rgba(203, 213, 225, 0.72)", false);
-    if (snap.cave_zones && snap.cave_zones.length > 0) {
-      wctx.font = "bold 11px ui-monospace, monospace";
-      wctx.fillStyle = "rgba(226, 232, 240, 0.65)";
-      wctx.textAlign = "center";
-      wctx.textBaseline = "middle";
-      for (const c of snap.cave_zones) wctx.fillText("CAVE", c.x * sx, c.y * sy);
-    }
-    drawZones(snap.danger_zones, "rgba(248, 81, 73, 0.22)", "rgba(248, 81, 73, 0.82)", false);
-    drawZones(snap.refuge_zones, "rgba(56, 189, 248, 0.16)", "rgba(56, 189, 248, 0.82)", false);
+    // Solid shaped terrain barriers (boulders, ridges, outcrops) with cast shadow + beveled crest.
+    forEachWrappedZone(snap.obstacles, (z, cx, cy, rx, ry) => {
+      traceZonePath(z, cx + rx * 0.08, cy + ry * 0.08, 1.01);
+      wctx.fillStyle = "rgba(2, 6, 23, 0.52)";
+      wctx.fill();
+
+      traceZonePath(z, cx, cy, 1.0);
+      wctx.fillStyle = "rgba(41, 53, 72, 0.96)";
+      wctx.fill();
+      if (worldPatterns.rock) {
+        wctx.fillStyle = worldPatterns.rock;
+        wctx.fill();
+      }
+      wctx.strokeStyle = "rgba(148, 163, 184, 0.78)";
+      wctx.lineWidth = 2.2 / cam.zoom;
+      wctx.stroke();
+
+      traceZonePath(z, cx - rx * 0.12, cy - ry * 0.12, 0.56);
+      wctx.fillStyle = "rgba(100, 116, 139, 0.48)";
+      wctx.fill();
+      drawZoneLabel("ROCK", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, "rgba(226, 232, 240, 0.42)");
+    });
+
+    // Danger zones: ephemeral hazards that fade in, persist, and dissipate.
+    forEachWrappedZone(snap.danger_zones, (z, cx, cy, rx, ry) => {
+      let fade = 1.0;
+      if (z.max_life && z.max_life > 0) {
+        const rem = z.life_ticks || 0;
+        const elapsed = z.max_life - rem;
+        const fadeIn = Math.min(1.0, elapsed / 80);
+        const fadeOut = Math.min(1.0, rem / 80);
+        fade = Math.max(0.18, Math.min(fadeIn, fadeOut));
+      }
+
+      traceZonePath(z, cx, cy, 1.0);
+      wctx.setLineDash([7, 3]);
+      wctx.fillStyle = `rgba(225, 29, 72, ${(0.24 * fade).toFixed(3)})`;
+      wctx.fill();
+      if (worldPatterns.hazardPulse) {
+        wctx.save();
+        wctx.globalAlpha = fade;
+        wctx.fillStyle = worldPatterns.hazardPulse;
+        wctx.fill();
+        wctx.restore();
+      }
+      wctx.strokeStyle = `rgba(251, 113, 133, ${(0.90 * fade).toFixed(3)})`;
+      wctx.lineWidth = 1.9 / cam.zoom;
+      wctx.stroke();
+      drawZoneLabel("HAZARD", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, `rgba(254, 205, 211, ${(0.72 * fade).toFixed(3)})`);
+    });
+    wctx.setLineDash([]);
 
     // Small crisp food pellets and corpses so organisms stand out cleanly.
     const foodCoreR = Math.max(1.4, pxPerUnit * 0.50);
@@ -724,7 +1251,7 @@
     // Vision cones (and carrion scent ring for selected organism) colored uniformly by diet.
     for (const o of snap.organisms) {
       const isSelected = o.id === selectedOrgID;
-      const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
+      const isHighlighted = isOrgHighlighted(o);
       if (!isSelected && !isHighlighted && !showAllCones) continue;
 
       const px = o.x * sx;
@@ -780,8 +1307,8 @@
       const px = o.x * sx;
       const py = o.y * sy;
       const eNorm = Math.max(0.25, Math.min(1.0, o.energy / o.max_energy));
-      const isHighlighted = highlightedLineageID !== null && o.lineage_id === highlightedLineageID;
-      const isDimmed = highlightedLineageID !== null && !isHighlighted;
+      const isHighlighted = isOrgHighlighted(o);
+      const isDimmed = hasHighlight() && !isHighlighted;
       const dietBulk = 1.0 + 0.10 * (o.carrion || 0) + 0.35 * (o.carnivory || 0);
       const bodyScale = (o.body_size || 1.0) * (0.68 + 0.32 * (o.maturity !== undefined ? o.maturity : 1.0));
       const r = (1.72 * dietBulk * bodyScale + (isHighlighted ? 0.45 : 0) + eNorm * 0.32) * pxPerUnit;
@@ -881,7 +1408,16 @@
       accent = "#a5b4fc";
     }
 
-    const hudW = 216;
+    const weather = snap.weather || "Mild";
+    if (weather === "Rain") {
+      wctx.fillStyle = "rgba(56, 189, 248, 0.05)";
+      wctx.fillRect(0, 0, cw, ch);
+    } else if (weather === "Drought") {
+      wctx.fillStyle = "rgba(217, 119, 6, 0.07)";
+      wctx.fillRect(0, 0, cw, ch);
+    }
+
+    const hudW = 248;
     const hudH = 48;
     const hudX = cw - hudW - 18;
     const hudY = 18;
@@ -893,12 +1429,13 @@
     wctx.fill();
     wctx.stroke();
 
-    wctx.font = "bold 15px ui-monospace, monospace";
+    wctx.font = "bold 14px ui-monospace, monospace";
     wctx.fillStyle = accent;
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
     const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort}`, hudX + 12, hudY + 18);
+    const wShort = weather === "Rain" ? "RAIN" : weather === "Drought" ? "DRY" : "MILD";
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort}`, hudX + 12, hudY + 18);
 
     const barX = hudX + 12;
     const barY = hudY + 33;
@@ -983,7 +1520,10 @@
 
     el.insLineage.textContent = `#${detail.lineage_id}`;
     el.insLineage.style.color = dietColor(detail.herbivory, detail.carrion, detail.carnivory, 1);
-    el.insGenAge.textContent = `g${detail.generation} / ${detail.age}`;
+    el.insGenAge.textContent = `g${detail.generation} / ${detail.age}t`;
+    const wearPct = detail.max_bio_age > 0 ? Math.min(100, Math.round((detail.bio_age / detail.max_bio_age) * 100)) : 0;
+    const vitPct = Math.round((detail.vitality !== undefined ? detail.vitality : 1) * 100);
+    el.insLife.textContent = `${wearPct}% / ${vitPct}%`;
     el.insEnergy.textContent = `${detail.energy.toFixed(1)} / ${detail.max_energy.toFixed(0)}`;
     el.insStamina.textContent = `${Math.round(detail.stamina || 0)}%${detail.sprinting ? " ⚡" : ""}`;
     const mat = detail.maturity !== undefined ? detail.maturity : 1.0;
@@ -992,8 +1532,9 @@
     el.insFk.textContent = `${detail.food_eaten} / ${detail.offspring}`;
     const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
     el.insVision.textContent = `${deg}° r${(detail.vision_range || 0).toFixed(0)} / s${(detail.scent_range || 0).toFixed(0)}`;
-    el.insCombat.textContent = `${(detail.bite_damage || 0).toFixed(0)} / ${detail.can_hide ? "Yes" : "No"}`;
-    el.insMetab.textContent = detail.genome.metabolism.toFixed(2);
+    el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
+    const pDelta = detail.plastic_delta || 0;
+    el.insMetab.textContent = `${detail.genome.metabolism.toFixed(2)} / Δ${pDelta.toFixed(2)}`;
     el.insTopo.textContent = `${detail.neurons}N (${detail.hidden}H) · ${detail.connections}E`;
 
     renderBrain(detail);
@@ -1010,6 +1551,7 @@
     const numOutputs = detail.num_outputs || 0;
     const hiddenStart = numInputs + numOutputs;
     const conns = detail.genome.connections || [];
+    const learnedWeights = detail.learned_weights || [];
     const states = detail.brain_state || [];
 
     const inputs = [];
@@ -1035,18 +1577,25 @@
     if (hidden.length > 0) layoutCol(hidden, cw * 0.5);
     layoutCol(outputs, cw - 56);
 
-    for (const c of conns) {
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
       const from = posByIdx.get(c.from);
       const to = posByIdx.get(c.to);
       if (!from || !to) continue;
 
-      const mag = Math.min(1, Math.abs(c.weight) / 2.5);
+      const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+      const deltaW = Math.abs(liveW - c.weight);
+      const mag = Math.min(1, Math.abs(liveW) / 2.5);
       const isDelayed = c.from >= numInputs;
-      bctx.strokeStyle =
-        c.weight >= 0
-          ? `rgba(56, 189, 248, ${0.22 + mag * 0.72})`
-          : `rgba(248, 113, 113, ${0.22 + mag * 0.72})`;
-      bctx.lineWidth = 0.75 + mag * 1.9;
+      if (deltaW > 0.03) {
+        bctx.strokeStyle = `rgba(250, 204, 21, ${(0.35 + Math.min(0.65, deltaW * 0.9)).toFixed(3)})`;
+      } else {
+        bctx.strokeStyle =
+          liveW >= 0
+            ? `rgba(56, 189, 248, ${0.22 + mag * 0.72})`
+            : `rgba(248, 113, 113, ${0.22 + mag * 0.72})`;
+      }
+      bctx.lineWidth = 0.75 + mag * 1.9 + (deltaW > 0.03 ? 0.6 : 0);
       bctx.setLineDash(isDelayed ? [4, 3] : []);
 
       bctx.beginPath();
