@@ -25,7 +25,7 @@ const (
 	defaultVisionRange               = 28.0
 	defaultMaxSpeed                  = 2.0
 	defaultMutationRate              = 0.02
-	defaultInitialNeurons            = 23
+	defaultInitialNeurons            = 26
 	defaultCheckpointIntervalSeconds = 300
 )
 

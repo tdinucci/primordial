@@ -79,6 +79,7 @@ type lineageFounder struct {
 	Carnivory   float64 `json:"p"`
 	BodySize    float64 `json:"s"`
 	VisionAngle float64 `json:"v"`
+	EyeAngle    float64 `json:"e,omitempty"`
 }
 
 // Engine is the deterministic artificial-life simulation engine.
@@ -202,20 +203,24 @@ func (e *Engine) Tick() uint64 {
 // ambientCold is in [0, 1]: 0.0 at Summer noon, ~0.35 at Summer midnight,
 // ~0.65 at Winter noon (freezing all day), and 1.0 at Winter midnight.
 func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
-	cycle := e.cfg.World.DayCycleTicks
+	return ClimateAtTick(e.tick, e.cfg.World.DayCycleTicks, e.cfg.World.SeasonCycleTicks)
+}
+
+// ClimateAtTick computes deterministic day/night and seasonal climate metrics for any tick and cycle config.
+func ClimateAtTick(tick, dayCycle, seasonCycle uint64) (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
+	cycle := dayCycle
 	if cycle == 0 {
 		cycle = fallbackDayCycleTicks
 	}
-	dayNum = e.tick/cycle + 1
-	dayPhase = float64(e.tick%cycle) / float64(cycle)
+	dayNum = tick/cycle + 1
+	dayPhase = float64(tick%cycle) / float64(cycle)
 	daylight = clamp01(daylightSinOffset + daylightSinAmplitude*math.Sin(dayPhase*2*math.Pi))
 	isNight = dayPhase >= nightPhaseStart
 
-	seasonCycle := e.cfg.World.SeasonCycleTicks
 	if seasonCycle == 0 {
 		seasonCycle = fallbackSeasonCycleTicks
 	}
-	seasonPhase = float64(e.tick%seasonCycle) / float64(seasonCycle)
+	seasonPhase = float64(tick%seasonCycle) / float64(seasonCycle)
 	seasonWave := math.Sin(seasonPhase * 2 * math.Pi)
 	if seasonWave >= 0 {
 		seasonGrowth = 1.0 + summerGrowthBonus*seasonWave
@@ -281,7 +286,8 @@ func (e *Engine) Step() {
 			continue
 		}
 
-		e.handleForaging(o)
+		e.handleForaging(o, ambientCold)
+		e.handleCorpseExposure(o, ambientCold)
 		e.handlePredation(i, o)
 		e.applyLifetimePlasticity(o, coverFactor)
 		e.handleReproduction(o)
@@ -352,7 +358,7 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFacto
 	e.world.DepositChemical(world.ChemCuticle2, o.X, o.Y, amount*p)
 }
 
-func (e *Engine) handleForaging(o *organism.Organism) {
+func (e *Engine) handleForaging(o *organism.Organism, ambientCold float64) {
 	eatRange := math.Max(organism.EatRadius, o.Radius()+1.6)
 	if plantEff := o.PlantEfficiency(); plantEff > 0 {
 		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, false); eatIdx >= 0 {
@@ -363,10 +369,39 @@ func (e *Engine) handleForaging(o *organism.Organism) {
 	}
 	if corpseEff := o.CorpseEfficiency(); corpseEff > 0 {
 		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, true); eatIdx >= 0 {
+			corpseAge := e.world.Foods[eatIdx].Age
 			if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
 				o.Feed(raw * corpseEff)
+				if spoilage := world.CorpseSpoilage(corpseAge, ambientCold); spoilage > 0 {
+					o.ApplyIllnessExposure(organism.CorpseEatLoad * spoilage)
+				}
 			}
 		}
+	}
+}
+
+func (e *Engine) handleCorpseExposure(o *organism.Organism, ambientCold float64) {
+	radius := organism.CorpseExposureRadius
+	invRadius := 1.0 / radius
+	rawLoad := 0.0
+	e.world.VisitFoodInRange(o.X, o.Y, radius, func(f world.Food) {
+		if !f.Corpse || f.Age <= world.CorpseSpoilStartAge {
+			return
+		}
+		spoilage := world.CorpseSpoilage(f.Age, ambientCold)
+		if spoilage <= 0 {
+			return
+		}
+		dx, dy := e.world.Delta(o.X, o.Y, f.X, f.Y)
+		dist := math.Hypot(dx, dy)
+		if dist >= radius {
+			return
+		}
+		prox := 1.0 - dist*invRadius
+		rawLoad += organism.CorpseProximityLoad * spoilage * prox
+	})
+	if rawLoad > 0 {
+		o.ApplyIllnessExposure(rawLoad)
 	}
 }
 
@@ -456,6 +491,8 @@ func (e *Engine) reapDeadOrganisms() {
 			e.nicheCounters[ni].Deaths.OldAge++
 		case organism.DeathPredation:
 			e.nicheCounters[ni].Deaths.Predation++
+		case organism.DeathIllness:
+			e.nicheCounters[ni].Deaths.Illness++
 		default:
 			e.nicheCounters[ni].Deaths.Starvation++
 		}
@@ -577,6 +614,7 @@ func founderFromGenome(g genetics.Genome) lineageFounder {
 		Carnivory:   g.Carnivory,
 		BodySize:    g.BodySize,
 		VisionAngle: g.VisionAngle,
+		EyeAngle:    g.EyeAngle,
 	}
 }
 
@@ -594,6 +632,7 @@ func (e *Engine) maybeForkLineage(child *organism.Organism) {
 		Carnivory:   f.Carnivory,
 		BodySize:    f.BodySize,
 		VisionAngle: f.VisionAngle,
+		EyeAngle:    f.EyeAngle,
 	}
 	dietDist := child.Genome.DietDistance(founderGenome)
 	if dietDist >= lineageForkDietDist || child.Genome.GenomeDistance(founderGenome) >= lineageForkGenomeDist {

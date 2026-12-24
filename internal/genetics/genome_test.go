@@ -8,7 +8,7 @@ import (
 // Verifies structural invariants (valid indices, no edges into inputs, recurrence bounds) across heavy mutation.
 func TestMutationInvariants(t *testing.T) {
 	const (
-		numInputs  = 20
+		numInputs  = 23
 		numOutputs = 3
 	)
 	for _, allowRecurrent := range []bool{false, true} {
@@ -85,10 +85,10 @@ func TestPruneDeadHidden(t *testing.T) {
 
 // Verifies combined genome distance separates distant morphs/diets cleanly.
 func TestGenomeDistance(t *testing.T) {
-	base := Genome{Herbivory: 0.40, Carrion: 0.10, Carnivory: 0.50, BodySize: 1.0, VisionAngle: 3.0}
-	closePred := Genome{Herbivory: 0.25, Carrion: 0.10, Carnivory: 0.65, BodySize: 1.02, VisionAngle: 3.1}
-	farHerb := Genome{Herbivory: 0.85, Carrion: 0.10, Carnivory: 0.05, BodySize: 1.0, VisionAngle: 3.0}
-	giantWideFOV := Genome{Herbivory: 0.40, Carrion: 0.10, Carnivory: 0.50, BodySize: 1.45, VisionAngle: 5.8}
+	base := Genome{Herbivory: 0.40, Carrion: 0.10, Carnivory: 0.50, BodySize: 1.0, VisionAngle: 1.4, EyeAngle: 0.4}
+	closePred := Genome{Herbivory: 0.25, Carrion: 0.10, Carnivory: 0.65, BodySize: 1.02, VisionAngle: 1.45, EyeAngle: 0.42}
+	farHerb := Genome{Herbivory: 0.85, Carrion: 0.10, Carnivory: 0.05, BodySize: 1.0, VisionAngle: 1.4, EyeAngle: 0.4}
+	giantWideFOV := Genome{Herbivory: 0.40, Carrion: 0.10, Carnivory: 0.50, BodySize: 1.45, VisionAngle: 2.3, EyeAngle: 1.9}
 
 	if d := base.GenomeDistance(base); d != 0 {
 		t.Fatalf("expected self distance 0, got %v", d)
@@ -108,24 +108,27 @@ func TestGenomeDistance(t *testing.T) {
 // while preserving genuine physical/mathematical invariants.
 func TestUnboundedTraitMutation(t *testing.T) {
 	rng := rand.New(rand.NewPCG(99, 123))
-	g := NewInitial(1, 20, 3, 23, true, 0.25, 0.24, 130, rng)
+	g := NewInitial(1, 23, 3, 26, true, 0.25, 0.24, 130, rng)
 	g.BodySize = 2.1
 	g.Metabolism = 1.2
 	g.ReproductionThreshold = 400.0
 	g.Connections[0].Weight = 6.5
-	g.Biases[20] = -4.2
+	g.Biases[23] = -4.2
 
 	for step := 0; step < 100; step++ {
-		g.Mutate(rng, 20, 3, true)
-		if err := g.Validate(20, 3, true); err != nil {
+		g.Mutate(rng, 23, 3, true)
+		if err := g.Validate(23, 3, true); err != nil {
 			t.Fatalf("step %d invalid genome: %v", step, err)
 		}
 		if g.BodySize <= 0 || g.Metabolism <= 0 || g.ReproductionThreshold <= 0 {
 			t.Fatalf("step %d produced non-positive physical trait: size=%v metab=%v repro=%v",
 				step, g.BodySize, g.Metabolism, g.ReproductionThreshold)
 		}
-		if g.VisionAngle < 0 || g.VisionAngle > maxVisionAngle {
-			t.Fatalf("step %d VisionAngle out of [0, 2pi]: %v", step, g.VisionAngle)
+		if g.VisionAngle < 0 || g.VisionAngle > MaxVisionAngle {
+			t.Fatalf("step %d VisionAngle out of [0, MaxVisionAngle]: %v", step, g.VisionAngle)
+		}
+		if g.EyeAngle < 0 || g.EyeAngle > MaxEyeAngle {
+			t.Fatalf("step %d EyeAngle out of [0, MaxEyeAngle]: %v", step, g.EyeAngle)
 		}
 		if g.MutationRate < dnaCopyNoiseFloor || g.MutationRate > 1.0 {
 			t.Fatalf("step %d MutationRate out of [noiseFloor, 1]: %v", step, g.MutationRate)

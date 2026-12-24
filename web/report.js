@@ -26,6 +26,8 @@
     ckptsTbody: document.getElementById("ckpts-tbody"),
     trackPop: document.getElementById("track-pop"),
     trackWorld: document.getElementById("track-world"),
+    trackWeather: document.getElementById("track-weather"),
+    weatherTrackSummary: document.getElementById("weather-track-summary"),
     trackDeaths: document.getElementById("track-deaths"),
     trackEvo: document.getElementById("track-evo"),
     trackBrain: document.getElementById("track-brain"),
@@ -38,6 +40,10 @@
     Summer: "rgba(250, 204, 21, 0.065)",
     Autumn: "rgba(249, 115, 22, 0.065)",
     Winter: "rgba(56, 189, 248, 0.085)",
+  };
+  const WEATHER_BAND_COLORS = {
+    Rain: "rgba(56, 189, 248, 0.22)",
+    Drought: "rgba(245, 158, 11, 0.24)",
   };
   const EVENT_COLORS = {
     extinction: "#f87171",
@@ -255,14 +261,15 @@
       })
       .join("");
 
-    const dt = a.deaths || { total: 0, starvation: 0, predation: 0, danger: 0, old_age: 0 };
+    const dt = a.deaths || { total: 0, starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0 };
     const pct = (v) => (dt.total > 0 ? ((v / dt.total) * 100).toFixed(1) : "0.0");
+    const finalClimate = a.final_weather ? `${a.final_season || "—"} / ${a.final_weather}` : (a.final_season || "—");
 
     el.summaryCards.innerHTML = `
       <div class="summary-card">
         <span class="k">Outcome &amp; Duration</span>
         <span class="big mono">${escapeHTML(outcomeText)}</span>
-        <span class="sub">${fmtInt(a.final_tick)} ticks · Day ${fmtInt(a.final_day)} (${escapeHTML(a.final_season || "—")})</span>
+        <span class="sub">${fmtInt(a.final_tick)} ticks · Day ${fmtInt(a.final_day)} (${escapeHTML(finalClimate)})</span>
       </div>
       <div class="summary-card">
         <span class="k">Population Range</span>
@@ -285,9 +292,10 @@
           <div class="bar-seg starvation" style="width:${pct(dt.starvation)}%"></div>
           <div class="bar-seg predation" style="width:${pct(dt.predation)}%"></div>
           <div class="bar-seg danger" style="width:${pct(dt.danger)}%"></div>
+          <div class="bar-seg disease" style="width:${pct(dt.illness || 0)}%"></div>
           <div class="bar-seg oldage" style="width:${pct(dt.old_age)}%"></div>
         </div>
-        <span class="sub mono">Stv ${pct(dt.starvation)}% · Prd ${pct(dt.predation)}% · Dng ${pct(dt.danger)}% · Old ${pct(dt.old_age)}%</span>
+        <span class="sub mono">Stv ${pct(dt.starvation)}% · Prd ${pct(dt.predation)}% · Dng ${pct(dt.danger)}% · Ill ${pct(dt.illness || 0)}% · Old ${pct(dt.old_age)}%</span>
       </div>
     `;
   }
@@ -424,8 +432,10 @@
   function formatEventDetails(ev) {
     const det = ev.details || {};
     switch (ev.type) {
-      case "extinction":
-        return `food=${det.food ?? 0}, starve=${det.deaths_starve ?? 0}, pred=${det.deaths_predation ?? 0}, danger=${det.deaths_danger ?? 0}`;
+      case "extinction": {
+        const illPart = det.deaths_illness ? `, ill=${det.deaths_illness}` : "";
+        return `food=${det.food ?? 0}, starve=${det.deaths_starve ?? 0}, pred=${det.deaths_predation ?? 0}, danger=${det.deaths_danger ?? 0}${illPart}`;
+      }
       case "bottleneck":
         return `food=${det.food ?? 0}, lineages=${det.lineages ?? 0}, starve=${det.deaths_starve ?? 0}`;
       case "niche_emerged":
@@ -455,9 +465,12 @@
       const tr = document.createElement("tr");
       tr.className = "clickable";
       tr.dataset.tick = String(ev.tick);
+      const whenClimate = ev.weather
+        ? `${(ev.season || "").slice(0, 3)}/${ev.weather.slice(0, 3)}`
+        : (ev.season || "").slice(0, 3);
       tr.innerHTML = `
         <td class="mono">${fmtInt(ev.tick)}</td>
-        <td class="mono">D${ev.day} ${escapeHTML((ev.season || "").slice(0, 3))}</td>
+        <td class="mono">D${ev.day} ${escapeHTML(whenClimate)}</td>
         <td><span class="ev-badge ${escapeHTML(ev.type)}">${escapeHTML(ev.type.replace("_", " "))}</span></td>
         <td class="mono">${fmtInt(ev.pop)}</td>
         <td class="muted">${escapeHTML(formatEventDetails(ev))}</td>
@@ -507,6 +520,7 @@
     const containers = [
       el.trackPop,
       el.trackWorld,
+      el.trackWeather,
       el.trackDeaths,
       el.trackEvo,
       el.trackBrain,
@@ -542,6 +556,27 @@
     return areas;
   }
 
+  function buildWeatherMarkAreas(rows) {
+    if (rows.length < 2) return [];
+    const areas = [];
+    let startIdx = 0;
+    for (let i = 1; i <= rows.length; i++) {
+      if (i === rows.length || rows[i].weather !== rows[startIdx].weather) {
+        const weather = rows[startIdx].weather;
+        const color = WEATHER_BAND_COLORS[weather];
+        if (color) {
+          const endTick = i < rows.length ? rows[i].tick : rows[i - 1].tick;
+          areas.push([
+            { xAxis: rows[startIdx].tick, itemStyle: { color } },
+            { xAxis: endTick },
+          ]);
+        }
+        startIdx = i;
+      }
+    }
+    return areas;
+  }
+
   function buildEventMarkLines(events) {
     return events.map((ev) => ({
       xAxis: ev.tick,
@@ -562,7 +597,7 @@
       const tick = params[0].value[0];
       const r = rowByTick.get(tick);
       const header = r
-        ? `<strong>t=${fmtInt(tick)}</strong> · D${r.day} ${r.is_night ? "Night" : "Day"} · ${escapeHTML(r.season)}`
+        ? `<strong>t=${fmtInt(tick)}</strong> · D${r.day} ${r.is_night ? "Night" : "Day"} · ${escapeHTML(r.season)}${r.weather ? ` · ${escapeHTML(r.weather)}` : ""}`
         : `<strong>t=${fmtInt(tick)}</strong>`;
       const lines = params.map((p) => {
         const raw = Array.isArray(p.value) ? p.value[1] : p.value;
@@ -585,7 +620,7 @@
     return Number(v).toFixed(2);
   }
 
-  function baseTrackOption(rows, events, rowByTick, { yAxes, series, tooltipFmt, hasSlider = false }) {
+  function baseTrackOption(rows, events, rowByTick, { yAxes, series, tooltipFmt, hasSlider = false, markAreas = null }) {
     const minT = rows.length > 0 ? rows[0].tick : 0;
     const maxT = rows.length > 0 ? Math.max(rows[rows.length - 1].tick, minT + 1) : 1;
 
@@ -614,9 +649,9 @@
       });
     }
 
-    // Attach season background bands & event lines to the first series cleanly.
+    // Attach background bands & event lines to the first series cleanly.
     if (series.length > 0) {
-      series[0].markArea = { silent: true, data: buildSeasonMarkAreas(rows) };
+      series[0].markArea = { silent: true, data: markAreas !== null ? markAreas : buildSeasonMarkAreas(rows) };
       series[0].markLine = { silent: true, symbol: "none", animation: false, data: buildEventMarkLines(events) };
     }
 
@@ -770,7 +805,76 @@
       true
     );
 
-    // 3. Deaths per Sample Window (stacked bars)
+    // 3. Weather & Climate (stochastic Rain/Drought bands + Effective Regrowth + Ambient Cold)
+    const analysis = d.analysis || {};
+    const hasWeather = Boolean(analysis.has_weather) || rows.some((r) => Boolean(r.weather));
+    if (el.weatherTrackSummary) {
+      if (hasWeather) {
+        el.weatherTrackSummary.innerHTML =
+          `<span class="weather-swatch rain">Rain ${fmtPct(analysis.rain_share)} (1.65×)</span>` +
+          `<span class="weather-swatch mild">Mild ${fmtPct(analysis.mild_share)} (1.00×)</span>` +
+          `<span class="weather-swatch drought">Drought ${fmtPct(analysis.drought_share)} (0.42×)</span>`;
+      } else {
+        el.weatherTrackSummary.textContent = "Seasonal climate & cold only (weather not recorded in this run)";
+      }
+    }
+    const weatherSeries = [
+      lineSeries(
+        "Effective Regrowth",
+        rows.map((r) => [r.tick, Number((r.climate_growth || r.season_growth || 0).toFixed(2))]),
+        "#34d399",
+        { width: 1.9 }
+      ),
+      lineSeries(
+        "Seasonal Baseline",
+        rows.map((r) => [r.tick, Number((r.season_growth || 0).toFixed(2))]),
+        "rgba(148, 163, 184, 0.72)",
+        { width: 1.2, dash: true }
+      ),
+      lineSeries(
+        "Ambient Cold",
+        rows.map((r) => [r.tick, Number((r.ambient_cold || 0).toFixed(2))]),
+        "#818cf8",
+        { yAxisIndex: 1, width: 1.4, area: "rgba(129, 140, 248, 0.12)" }
+      ),
+    ];
+    weatherSeries[2].markLine = {
+      silent: true,
+      symbol: "none",
+      animation: false,
+      data: [
+        {
+          yAxis: 0.18,
+          lineStyle: { color: "rgba(248, 113, 113, 0.45)", type: "dashed", width: 1 },
+          label: { show: false },
+        },
+      ],
+    };
+    charts[2].setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        markAreas: hasWeather ? buildWeatherMarkAreas(rows) : null,
+        yAxes: [
+          makeYAxis({ min: 0, max: 2.6, formatter: (v) => `${Number(v).toFixed(1)}×` }),
+          makeYAxis({ min: 0, max: 1.0, color: "#818cf8", splitLine: false, formatter: (v) => Number(v).toFixed(1) }),
+        ],
+        series: weatherSeries,
+        tooltipFmt: (name, val, r) => {
+          if (name === "Ambient Cold") {
+            const v = Number(val);
+            const tag = v >= 0.60 ? "Freeze" : v >= 0.20 ? "Chill" : "Mild";
+            return `${v.toFixed(2)} (${tag})`;
+          }
+          if (name === "Effective Regrowth" && r && r.weather) {
+            const wf = r.weather_factor ? ` ${Number(r.weather_factor).toFixed(2)}×` : "";
+            return `${Number(val).toFixed(2)}× (${r.weather}${wf})`;
+          }
+          return `${Number(val).toFixed(2)}×`;
+        },
+      }),
+      true
+    );
+
+    // 4. Deaths per Sample Window (stacked bars)
     const barSeries = (name, data, color) => ({
       name,
       type: "bar",
@@ -779,13 +883,14 @@
       barMaxWidth: 10,
       itemStyle: { color },
     });
-    charts[2].setOption(
+    charts[3].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [makeYAxis({})],
         series: [
           barSeries("Starvation", rows.map((r) => [r.tick, r.deaths_starve || 0]), "#f59e0b"),
           barSeries("Predation", rows.map((r) => [r.tick, r.deaths_predation || 0]), "#ec4899"),
           barSeries("Hazards", rows.map((r) => [r.tick, r.deaths_danger || 0]), "#f85149"),
+          barSeries("Illness", rows.map((r) => [r.tick, r.deaths_illness || 0]), "#a3e635"),
           barSeries("Old Age", rows.map((r) => [r.tick, r.deaths_old_age || 0]), "#a78bfa"),
         ],
         tooltipFmt: (_name, val) => fmtInt(val),
@@ -793,8 +898,8 @@
       true
     );
 
-    // 4. Behaviour, Cover, Clustering & Swarming (with Body Size & Vision in tooltip)
-    charts[3].setOption(
+    // 5. Behaviour, Cover, Clustering & Swarming (with Body Size & Vision in tooltip)
+    charts[4].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
           makeYAxis({ max: 100, formatter: (v) => `${v}%` }),
@@ -809,15 +914,18 @@
         tooltipFmt: (name, val, r) => {
           if (name === "% In Cover") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_cover : 0)})`;
           if (name === "Cluster Warmth %") return `+${Number(val).toFixed(1)}% chill saved`;
-          if (name === "Avg Body Size") return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°)`;
+          if (name === "Avg Body Size") {
+            const aim = r && r.avg_eye_angle_deg ? ` @ ±${Math.round(r.avg_eye_angle_deg)}°` : "";
+            return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°${aim})`;
+          }
           return `${Number(val).toFixed(2)}×`;
         },
       }),
       true
     );
 
-    // 5. Brain Complexity
-    charts[4].setOption(
+    // 6. Brain Complexity
+    charts[5].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
           makeYAxis({}),
@@ -833,8 +941,8 @@
       true
     );
 
-    // 6. Memory & Lifetime Plasticity (includes shared bottom zoom/pan slider)
-    charts[5].setOption(
+    // 7. Memory & Lifetime Plasticity (includes shared bottom zoom/pan slider)
+    charts[6].setOption(
       baseTrackOption(rows, events, rowByTick, {
         hasSlider: true,
         yAxes: [

@@ -21,12 +21,17 @@ type TelemetrySample struct {
 	Day               uint64  `json:"day"`
 	IsNight           bool    `json:"is_night"`
 	Season            string  `json:"season"`
+	Weather           string  `json:"weather,omitempty"`
+	WeatherFactor     float64 `json:"weather_factor,omitempty"`
 	SeasonGrowth      float64 `json:"season_growth"`
+	ClimateGrowth     float64 `json:"climate_growth,omitempty"`
+	AmbientCold       float64 `json:"ambient_cold"`
 	Food              int     `json:"food"`
 	Corpses           int     `json:"corpses"`
 	AvgOasisFertility float64 `json:"avg_oasis_fertility"`
 	Pop               int     `json:"pop"`
 	InCover           int     `json:"in_cover"`
+	Sick              int     `json:"sick,omitempty"`
 	Herbivores        int     `json:"herbivores"`
 	Scavengers        int     `json:"scavengers"`
 	Predators         int     `json:"predators"`
@@ -40,6 +45,8 @@ type TelemetrySample struct {
 	AvgMetabolism     float64 `json:"avg_metabolism"`
 	AvgBodySize       float64 `json:"avg_body_size"`
 	AvgVisionDeg      float64 `json:"avg_vision_deg"`
+	AvgEyeAngleDeg    float64 `json:"avg_eye_angle_deg,omitempty"`
+	AvgBlindSpotDeg   float64 `json:"avg_blind_spot_deg,omitempty"`
 	AvgHidden         float64 `json:"avg_hidden"`
 	MaxHidden         int     `json:"max_hidden"`
 	AvgConnections    float64 `json:"avg_conns"`
@@ -58,6 +65,7 @@ type TelemetrySample struct {
 	DeathsOldAge      uint64  `json:"-"`
 	DeathsPredation   uint64  `json:"-"`
 	DeathsDanger      uint64  `json:"-"`
+	DeathsIllness     uint64  `json:"-"`
 }
 
 // Population returns the current count of living organisms in O(1) time.
@@ -67,7 +75,7 @@ func (e *Engine) Population() int {
 
 // TelemetrySample computes a lightweight telemetry summary without cloning world grids or food lists.
 func (e *Engine) TelemetrySample() TelemetrySample {
-	dayNum, _, _, isNight, seasonName, _, seasonGrowth, _ := e.dayAndSeason()
+	dayNum, _, _, isNight, seasonName, _, seasonGrowth, ambientCold := e.dayAndSeason()
 
 	foodCount := 0
 	corpseCount := 0
@@ -93,7 +101,11 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		Day:               dayNum,
 		IsNight:           isNight,
 		Season:            seasonName,
+		Weather:           e.world.Weather.String(),
+		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		SeasonGrowth:      seasonGrowth,
+		ClimateGrowth:     e.world.EffectiveClimateGrowth(seasonGrowth),
+		AmbientCold:       ambientCold,
 		Food:              foodCount,
 		Corpses:           corpseCount,
 		AvgOasisFertility: avgFert,
@@ -107,6 +119,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		sample.DeathsOldAge += nc.Deaths.OldAge
 		sample.DeathsPredation += nc.Deaths.Predation
 		sample.DeathsDanger += nc.Deaths.Danger
+		sample.DeathsIllness += nc.Deaths.Illness
 	}
 
 	if len(e.organisms) == 0 {
@@ -114,7 +127,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	}
 
 	lineages := make(map[uint64]struct{}, initialNewbornCap)
-	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumVision float64
+	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumVision, sumEyeAngle, sumBlindSpot float64
 	var sumHidden, sumConns, sumRecurrent, sumPlastic, sumLR, sumFR float64
 	var sumH, sumC, sumP float64
 	recurrentOrgs := 0
@@ -143,6 +156,9 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		if e.world.CoverFactor(o.X, o.Y) > 0 {
 			sample.InCover++
 		}
+		if o.Illness >= organism.IllnessSickThreshold {
+			sample.Sick++
+		}
 
 		sumAge += float64(o.Age)
 		sumEnergy += o.Energy
@@ -154,6 +170,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		}
 		sumSize += size
 		sumVision += o.Genome.VisionAngle * radToDeg
+		sumEyeAngle += o.Genome.EyeAngle * radToDeg
+		sumBlindSpot += o.FrontalBlindSpotAngle() * radToDeg
 		hidden := o.Brain.NumHidden()
 		if hidden > sample.MaxHidden {
 			sample.MaxHidden = hidden
@@ -181,6 +199,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgMetabolism = sumMetab / popF
 	sample.AvgBodySize = sumSize / popF
 	sample.AvgVisionDeg = sumVision / popF
+	sample.AvgEyeAngleDeg = sumEyeAngle / popF
+	sample.AvgBlindSpotDeg = sumBlindSpot / popF
 	sample.AvgHidden = sumHidden / popF
 	sample.AvgConnections = sumConns / popF
 	sample.AvgRecurrent = sumRecurrent / popF
@@ -265,11 +285,14 @@ type OrganismSnapshot struct {
 	Offspring    uint32  `json:"offspring"`
 	Neurons      int     `json:"neurons"`
 	Hidden       int     `json:"hidden"`
-	Connections  int     `json:"connections"`
-	VisionAngle  float64 `json:"vision_angle"`
-	VisionRange  float64 `json:"vision_range"`
-	BiteDamage   float64 `json:"bite_damage"`
-	PlasticDelta float64 `json:"plastic_delta"`
+	Connections    int     `json:"connections"`
+	VisionAngle    float64 `json:"vision_angle"`
+	EyeAngle       float64 `json:"eye_angle"`
+	VisionRange    float64 `json:"vision_range"`
+	BinocularRange float64 `json:"binocular_range"`
+	BiteDamage     float64 `json:"bite_damage"`
+	Illness        float64 `json:"illness,omitempty"`
+	PlasticDelta   float64 `json:"plastic_delta"`
 }
 
 // FoodSnapshot captures an immutable view of a food unit.
@@ -296,6 +319,8 @@ type WorldSnapshot struct {
 	AmbientCold       float64            `json:"ambient_cold"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
+	Weather           string             `json:"weather"`
+	WeatherFactor     float64            `json:"weather_factor"`
 	Width             float64            `json:"width"`
 	Height            float64            `json:"height"`
 	Stats             evolution.Stats    `json:"stats"`
@@ -385,6 +410,8 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		AmbientCold:       ambientCold,
 		AvgOasisFertility: avgFert,
 		AvgHuddleWarmth:   avgHuddle,
+		Weather:           e.world.Weather.String(),
+		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		Width:             e.world.Width,
 		Height:            e.world.Height,
 		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
@@ -457,10 +484,13 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		Offspring:    o.Offspring,
 		Neurons:      o.Brain.NumNeurons(),
 		Hidden:       o.Brain.NumHidden(),
-		Connections:  len(o.Brain.Connections),
-		VisionAngle:  o.Genome.VisionAngle,
-		VisionRange:  o.VisionRange(e.cfg.Population.VisionRange, daylight),
-		BiteDamage:   o.BiteDamage(),
-		PlasticDelta: o.Brain.MeanWeightDelta(),
+		Connections:    len(o.Brain.Connections),
+		VisionAngle:    o.Genome.VisionAngle,
+		EyeAngle:       o.Genome.EyeAngle,
+		VisionRange:    o.VisionRange(e.cfg.Population.VisionRange, daylight),
+		BinocularRange: o.BinocularVisionRange(e.cfg.Population.VisionRange, daylight),
+		BiteDamage:     o.BiteDamage(),
+		Illness:        o.Illness,
+		PlasticDelta:   o.Brain.MeanWeightDelta(),
 	}
 }

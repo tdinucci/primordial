@@ -13,7 +13,8 @@ func testGenome() genetics.Genome {
 		NeuronCount:           NumInputs + NumOutputs,
 		Metabolism:            DefaultMetabolism,
 		ReproductionThreshold: 130,
-		VisionAngle:           math.Pi,
+		VisionAngle:           math.Pi * 0.5,
+		EyeAngle:              math.Pi * 0.25,
 		BodySize:              1.0,
 		Herbivory:             0.2,
 		Carrion:               0.1,
@@ -32,7 +33,8 @@ func TestCoverRestSurvivesFullWinter(t *testing.T) {
 		NeuronCount:           NumInputs + NumOutputs,
 		Metabolism:            DefaultMetabolism,
 		ReproductionThreshold: 130,
-		VisionAngle:           math.Pi,
+		VisionAngle:           math.Pi * 0.5,
+		EyeAngle:              math.Pi * 0.25,
 		BodySize:              1.0,
 		Herbivory:             0.90,
 		Carrion:               0.05,
@@ -75,7 +77,8 @@ func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
 			NeuronCount:           NumInputs + NumOutputs,
 			Metabolism:            DefaultMetabolism,
 			ReproductionThreshold: 130,
-			VisionAngle:           math.Pi,
+			VisionAngle:           math.Pi * 0.5,
+		EyeAngle:              math.Pi * 0.25,
 			BodySize:              1.0,
 			Herbivory:             0.90,
 			Carrion:               0.05,
@@ -212,7 +215,8 @@ func TestNaturalBrainScalingCosts(t *testing.T) {
 			Biases:                make([]float64, NumInputs+NumOutputs+hidden),
 			Metabolism:            DefaultMetabolism,
 			ReproductionThreshold: 130,
-			VisionAngle:           math.Pi,
+			VisionAngle:           math.Pi * 0.5,
+		EyeAngle:              math.Pi * 0.25,
 			BodySize:              bodySize,
 			Herbivory:             0.90,
 			Carrion:               0.05,
@@ -296,17 +300,35 @@ func TestMetabolismOpticsAndReproduction(t *testing.T) {
 	}
 	rBlind, costBlind := eyeAt(0)
 	rNarrow, _ := eyeAt(0.35)
-	rMid, costMid := eyeAt(math.Pi)
-	rWide, costWide := eyeAt(2 * math.Pi)
+	rMid, costMid := eyeAt(math.Pi * 0.5)
+	rWide, costWide := eyeAt(genetics.MaxVisionAngle)
 	if rBlind != 0 {
 		t.Fatalf("expected 0° vision range = 0, got %v", rBlind)
 	}
 	if math.Abs(rMid-28.0) > 1e-6 {
-		t.Fatalf("expected 180° daylight range = 28.0, got %v", rMid)
+		t.Fatalf("expected 90°/eye daylight range = 28.0, got %v", rMid)
 	}
 	if !(rNarrow > rMid && rMid > rWide && costBlind < costMid && costMid < costWide) {
 		t.Fatalf("unexpected optics progression: range(narrow=%v mid=%v wide=%v) cost(blind=%v mid=%v wide=%v)",
 			rNarrow, rMid, rWide, costBlind, costMid, costWide)
+	}
+
+	// Verify binocular overlap vs. frontal blind spot geometry.
+	binoG := testGenome()
+	binoG.VisionAngle = 100.0 * math.Pi / 180.0
+	binoG.EyeAngle = 20.0 * math.Pi / 180.0
+	binoOrg := New(3, 0, 3, 0, 0, 0, 0, 200, 280, binoG)
+	if binoOrg.BinocularOverlapAngle() <= 0 || binoOrg.FrontalBlindSpotAngle() != 0 {
+		t.Fatalf("expected converged eyes to have binocular overlap and 0 blind spot: overlap=%v blind=%v",
+			binoOrg.BinocularOverlapAngle(), binoOrg.FrontalBlindSpotAngle())
+	}
+	wideG := testGenome()
+	wideG.VisionAngle = 100.0 * math.Pi / 180.0
+	wideG.EyeAngle = 80.0 * math.Pi / 180.0
+	wideOrg := New(4, 0, 4, 0, 0, 0, 0, 200, 280, wideG)
+	if wideOrg.BinocularOverlapAngle() != 0 || wideOrg.FrontalBlindSpotAngle() <= 0 {
+		t.Fatalf("expected wide-set eyes to have frontal blind spot and 0 overlap: overlap=%v blind=%v",
+			wideOrg.BinocularOverlapAngle(), wideOrg.FrontalBlindSpotAngle())
 	}
 
 	giantG := testGenome()
@@ -338,7 +360,8 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				NeuronCount:           NumInputs + NumOutputs,
 				Metabolism:            DefaultMetabolism,
 				ReproductionThreshold: rth,
-				VisionAngle:           math.Pi,
+				VisionAngle:           math.Pi * 0.5,
+		EyeAngle:              math.Pi * 0.25,
 				BodySize:              sz,
 				Herbivory:             0.0,
 				Carrion:               0.0,

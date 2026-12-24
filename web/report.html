@@ -108,6 +108,14 @@
         </div>
 
         <div class="track-block">
+          <div class="track-head">
+            <span class="track-title">Weather &amp; Climate</span>
+            <span id="weather-track-summary" class="weather-track-key muted"></span>
+          </div>
+          <div id="track-weather" class="echart-track h-195"></div>
+        </div>
+
+        <div class="track-block">
           <div class="track-head"><span class="track-title">Deaths per Sample Window</span></div>
           <div id="track-deaths" class="echart-track h-185"></div>
         </div>
@@ -182,7 +190,7 @@
       <section class="ref-section">
         <div class="ref-section-head">
           <h2>1. World, Climate &amp; Nutrient Loop</h2>
-          <span class="muted">Deterministic day/night &amp; seasonal cycles and circular terrain zones</span>
+          <span class="muted">Deterministic day/night &amp; seasonal cycles, stochastic weather, and circular terrain zones</span>
         </div>
 
         <div class="ref-grid-2">
@@ -191,7 +199,7 @@
               <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
               <span class="muted mono">0.30× Winter – 1.50× Summer</span>
             </div>
-            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly across the year. Cold stress starts at ambient cold ≥ 0.18, making exposed nights and freezing winters costly.</p>
+            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while stochastic Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress starts at ambient cold ≥ 0.18, making exposed nights and freezing winters costly.</p>
             <div id="ref-chart-year" class="ref-chart h-250"></div>
           </div>
 
@@ -290,10 +298,10 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Eye FOV vs. Vision Range &amp; Cost</h3>
-              <span class="muted mono">20° – 360°</span>
+              <h3>Two-Eye Cone Width, Range &amp; Stereo</h3>
+              <span class="muted mono">0° – 140°/eye · ±0° – 125° aim</span>
             </div>
-            <p class="ref-desc">Fixed-budget optics: narrow predator cones see up to 2.2× farther for minimal energy, while wide herbivore eyes pay higher upkeep for 360° vigilance.</p>
+            <p class="ref-desc">Each eye has its own cone (≤ 140°). Forward convergence creates a binocular overlap (+30% range); wide-set eyes watch flanks &amp; rear at the cost of a frontal blind spot.</p>
             <div id="ref-chart-vision" class="ref-chart h-230"></div>
           </div>
         </div>
@@ -330,16 +338,16 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Brain Architecture &amp; Signal Flow</h3>
-            <span class="muted mono">20 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 3 Motor Outputs</span>
+            <span class="muted mono">23 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 3 Motor Outputs</span>
           </div>
           <div class="brain-arch">
             <div class="brain-col">
-              <div class="brain-col-title">20 Raw Sensory Inputs <span class="mono muted">[0..19]</span></div>
-              <div class="channel-card"><span class="ch-idx mono">0–2</span><div><strong>Compound Eye — Red</strong><span>3 FOV sectors (left, ahead, right); red light × proximity × local brightness</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">3–5</span><div><strong>Compound Eye — Green</strong><span>3 FOV sectors; green light × proximity × local brightness</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">6–8</span><div><strong>Compound Eye — Blue</strong><span>3 FOV sectors; blue light × proximity × local brightness</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">9–16</span><div><strong>Left &amp; Right Antennae — 4 Scents</strong><span>Plant (A), Decay (B), and Phero 1 &amp; 2 (C/D passive body odors blended by ScentProfile)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">17–19</span><div><strong>Energy, Temperature, Pain</strong><span>Internal energy reserve, felt temperature, and recent tissue damage</span></div></div>
+              <div class="brain-col-title">23 Raw Sensory Inputs <span class="mono muted">[0..22]</span></div>
+              <div class="channel-card"><span class="ch-idx mono">0–3</span><div><strong>Two Eyes — Red</strong><span>4 sectors (L-outer, L-inner, R-inner, R-outer); red light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">4–7</span><div><strong>Two Eyes — Green</strong><span>4 sectors (2 per eye); green light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">8–11</span><div><strong>Two Eyes — Blue</strong><span>4 sectors (2 per eye); blue light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">12–19</span><div><strong>Left &amp; Right Antennae — 4 Scents</strong><span>Plant (A), Decay (B), and Phero 1 &amp; 2 (C/D passive body odors blended by ScentProfile)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">20–22</span><div><strong>Energy, Temperature, Pain</strong><span>Internal energy reserve, felt temperature, and recent tissue damage</span></div></div>
             </div>
 
             <div class="brain-arrow">→</div>
@@ -362,7 +370,7 @@
             <div class="brain-arrow">→</div>
 
             <div class="brain-col">
-              <div class="brain-col-title">3 Motor Outputs <span class="mono muted">[20..22]</span></div>
+              <div class="brain-col-title">3 Motor Outputs <span class="mono muted">[23..25]</span></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Move</strong><span>[−1, +1]: −1 stop/rest → +1 full speed (convex speed^2.5 energy cost)</span></div></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35 (− left, + right)</span></div></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 22t cooldown, damage ∝ Carnivory × BodySize</span></div></div>

@@ -76,6 +76,9 @@ func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 	if detail.Analysis.TotalRows != 7 || len(detail.Telemetry) != 7 {
 		t.Fatalf("expected 7 telemetry rows (ticks 0..60 every 10), got total=%d len=%d", detail.Analysis.TotalRows, len(detail.Telemetry))
 	}
+	if !detail.Analysis.HasWeather || detail.Telemetry[0].Weather == "" || detail.Telemetry[0].ClimateGrowth <= 0 {
+		t.Fatalf("expected weather & climate telemetry populated, got has_weather=%v row0=%+v", detail.Analysis.HasWeather, detail.Telemetry[0])
+	}
 	if len(detail.Analysis.Insights) == 0 {
 		t.Fatal("expected at least one behavior/outcome insight in RunAnalysis")
 	}
@@ -228,5 +231,41 @@ func TestStagnationWindowDetection(t *testing.T) {
 	multiNiche[2].singleNiche = false
 	if isWindowStagnant(multiNiche, 4) {
 		t.Fatal("expected multi-niche year to prevent stagnation flag")
+	}
+}
+
+// Verifies climate backfill handles both legacy weather-only logs and weatherless logs accurately.
+func TestBackfillClimateFieldsLegacyRuns(t *testing.T) {
+	meta := RunMeta{Config: smallTestConfig()}
+
+	// Legacy run with recorded weather ("Rain"/"Drought") but missing weather_factor, climate_growth, ambient_cold.
+	withWeather := []TelemetryRow{
+		{TelemetrySample: simulation.TelemetrySample{Tick: 100, Season: "Spring", Weather: "Rain", SeasonGrowth: 1.01}},
+		{TelemetrySample: simulation.TelemetrySample{Tick: 24300, Season: "Winter", Weather: "Drought", SeasonGrowth: 0.30}},
+	}
+	backfillClimateFields(meta, withWeather)
+	if withWeather[0].WeatherFactor != 1.65 || withWeather[0].ClimateGrowth <= 1.60 {
+		t.Fatalf("expected Rain factor=1.65 and boosted climate_growth, got %+v", withWeather[0])
+	}
+	if withWeather[1].WeatherFactor != 0.42 || withWeather[1].ClimateGrowth != 0.22 {
+		t.Fatalf("expected Winter+Drought floor climate_growth=0.22, got %+v", withWeather[1])
+	}
+	if withWeather[1].AmbientCold <= withWeather[0].AmbientCold {
+		t.Fatalf("expected Winter night ambient_cold (%.2f) > Spring noon ambient_cold (%.2f)",
+			withWeather[1].AmbientCold, withWeather[0].AmbientCold)
+	}
+
+	// Legacy run without recorded weather: keeps Weather empty, uses SeasonGrowth as ClimateGrowth, and computes AmbientCold.
+	withoutWeather := []TelemetryRow{
+		{TelemetrySample: simulation.TelemetrySample{Tick: 100, Season: "Spring", SeasonGrowth: 1.01}},
+		{TelemetrySample: simulation.TelemetrySample{Tick: 300, Season: "Spring", SeasonGrowth: 1.03}},
+	}
+	backfillClimateFields(meta, withoutWeather)
+	if withoutWeather[0].Weather != "" || withoutWeather[0].ClimateGrowth != 1.01 {
+		t.Fatalf("expected empty weather and climate_growth=season_growth, got %+v", withoutWeather[0])
+	}
+	if withoutWeather[1].AmbientCold <= withoutWeather[0].AmbientCold {
+		t.Fatalf("expected Midnight ambient_cold (%.2f) > Noon ambient_cold (%.2f)",
+			withoutWeather[1].AmbientCold, withoutWeather[0].AmbientCold)
 	}
 }

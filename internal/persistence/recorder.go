@@ -95,8 +95,9 @@ type TelemetryRow struct {
 	BirthsDelta       uint64 `json:"births"`
 	DeathsStarveDelta uint64 `json:"deaths_starve"`
 	DeathsOldAgeDelta uint64 `json:"deaths_old_age"`
-	DeathsPredDelta   uint64 `json:"deaths_predation"`
-	DeathsDangerDelta uint64 `json:"deaths_danger"`
+	DeathsPredDelta    uint64 `json:"deaths_predation"`
+	DeathsDangerDelta  uint64 `json:"deaths_danger"`
+	DeathsIllnessDelta uint64 `json:"deaths_illness,omitempty"`
 }
 
 // RunEvent is one JSONL line in events.jsonl marking a milestone or crisis.
@@ -104,6 +105,7 @@ type RunEvent struct {
 	Tick    uint64         `json:"tick"`
 	Day     uint64         `json:"day"`
 	Season  string         `json:"season"`
+	Weather string         `json:"weather,omitempty"`
 	Type    string         `json:"type"`
 	Pop     int            `json:"pop"`
 	Details map[string]any `json:"details,omitempty"`
@@ -355,6 +357,7 @@ func (r *Recorder) recordSample(eng *simulation.Engine) error {
 		row.DeathsOldAgeDelta = subSat(sample.DeathsOldAge, r.prevSample.DeathsOldAge)
 		row.DeathsPredDelta = subSat(sample.DeathsPredation, r.prevSample.DeathsPredation)
 		row.DeathsDangerDelta = subSat(sample.DeathsDanger, r.prevSample.DeathsDanger)
+		row.DeathsIllnessDelta = subSat(sample.DeathsIllness, r.prevSample.DeathsIllness)
 	}
 
 	if err := appendJSONLine(r.telemetryFile, row); err != nil {
@@ -380,6 +383,7 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 			"deaths_old_age":   row.DeathsOldAgeDelta,
 			"deaths_predation": row.DeathsPredDelta,
 			"deaths_danger":    row.DeathsDangerDelta,
+			"deaths_illness":   row.DeathsIllnessDelta,
 		})
 		r.stopped = true
 		return err
@@ -514,6 +518,7 @@ func (r *Recorder) writeEvent(s simulation.TelemetrySample, eventType string, de
 		Tick:    s.Tick,
 		Day:     s.Day,
 		Season:  s.Season,
+		Weather: s.Weather,
 		Type:    eventType,
 		Pop:     s.Pop,
 		Details: details,

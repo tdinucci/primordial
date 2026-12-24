@@ -14,8 +14,10 @@ const (
 	defaultCarrion      = 0.12
 	defaultCarnivory    = 0.10
 
-	initVisionAngleMin = math.Pi * 0.55
-	initVisionAngleMax = math.Pi * 1.45
+	initVisionAngleMin = 70.0 * math.Pi / 180.0  // 70° per-eye cone
+	initVisionAngleMax = 120.0 * math.Pi / 180.0 // 120° per-eye cone
+	initEyeAngleMin    = 20.0 * math.Pi / 180.0  // 20° outward (binocular overlap)
+	initEyeAngleMax    = 80.0 * math.Pi / 180.0  // 80° outward (lateral, frontal blind spot if > cone/2)
 	initBodySizeMin    = 0.90
 	initBodySizeMax    = 1.12
 	initBiasRange      = 0.35
@@ -35,7 +37,8 @@ const (
 
 	// Combined genome distance weights (diet L1 has weight 1.0).
 	bodySizeDistanceWeight  = 0.5
-	visionFOVDistanceWeight = 0.6
+	visionFOVDistanceWeight = 0.4
+	eyeAngleDistanceWeight  = 0.4
 
 	// Synapse weight and neuron bias mutation parameters (unbounded; tanh naturally saturates).
 	weightMutateRateScale = 4.0
@@ -64,8 +67,14 @@ const (
 	forgetRateStdDev   = 0.001
 
 	visionAngleRateScale = 2.0
-	visionAngleStdDev    = 0.28
-	maxVisionAngle       = 2.0 * math.Pi
+	visionAngleStdDev    = 0.22
+	eyeAngleRateScale    = 2.0
+	eyeAngleStdDev       = 0.22
+
+	// MaxVisionAngle is the physical angular ceiling for a single eye's cone of vision (140°).
+	MaxVisionAngle = 140.0 * math.Pi / 180.0
+	// MaxEyeAngle is the maximum outward eye-axis angle from straight ahead (125°).
+	MaxEyeAngle = 125.0 * math.Pi / 180.0
 
 	bodySizeRateScale = 1.5
 	bodySizeLogStdDev = 0.06
@@ -117,7 +126,8 @@ type Genome struct {
 	Metabolism            float64          `json:"metabolism"`
 	MutationRate          float64          `json:"mutation_rate"`
 	ReproductionThreshold float64          `json:"reproduction_threshold"`
-	VisionAngle           float64          `json:"vision_angle"`  // Full cone of vision in radians [0, 2*pi] (0 = blind)
+	VisionAngle           float64          `json:"vision_angle"`  // Per-eye cone width in radians [0, MaxVisionAngle] (0 = blind)
+	EyeAngle              float64          `json:"eye_angle"`     // Outward eye-axis angle from straight ahead [0, MaxEyeAngle]
 	BodySize              float64          `json:"body_size"`     // Relative body size (>0, bounded naturally by allometry)
 	ScentProfile          float64          `json:"scent_profile"` // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
 	Herbivory             float64          `json:"herbivory"`     // Plant digestion affinity (H+C+P = 1)
@@ -154,6 +164,7 @@ func NewInitial(
 		MutationRate:          mutationRate,
 		ReproductionThreshold: reproThreshold,
 		VisionAngle:           randRange(rng, initVisionAngleMin, initVisionAngleMax),
+		EyeAngle:              randRange(rng, initEyeAngleMin, initEyeAngleMax),
 		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
 		ScentProfile:          randRange(rng, initScentProfileMin, initScentProfileMax),
 		Herbivory:             defaultHerbivory,
@@ -279,8 +290,9 @@ func (g Genome) GenomeDistance(other Genome) float64 {
 		sb = 1.0
 	}
 	sizeDist := math.Abs(math.Log(sa / sb))
-	fovDist := math.Abs(g.VisionAngle-other.VisionAngle) / maxVisionAngle
-	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight
+	fovDist := math.Abs(g.VisionAngle-other.VisionAngle) / MaxVisionAngle
+	eyeDist := math.Abs(g.EyeAngle-other.EyeAngle) / MaxEyeAngle
+	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight + eyeDist*eyeAngleDistanceWeight
 }
 
 // Clone returns an independent deep copy of the genome with a new ID.
@@ -391,7 +403,10 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 		g.ForgetRate = clamp(g.ForgetRate+rng.NormFloat64()*forgetRateStdDev, 0, 1.0)
 	}
 	if rng.Float64() < rate*visionAngleRateScale {
-		g.VisionAngle = clamp(g.VisionAngle+rng.NormFloat64()*visionAngleStdDev, 0, maxVisionAngle)
+		g.VisionAngle = clamp(g.VisionAngle+rng.NormFloat64()*visionAngleStdDev, 0, MaxVisionAngle)
+	}
+	if rng.Float64() < rate*eyeAngleRateScale {
+		g.EyeAngle = clamp(g.EyeAngle+rng.NormFloat64()*eyeAngleStdDev, 0, MaxEyeAngle)
 	}
 	if rng.Float64() < rate*bodySizeRateScale {
 		if g.BodySize <= 0 {

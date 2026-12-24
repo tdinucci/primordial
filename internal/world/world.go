@@ -14,22 +14,38 @@ const (
 	DefaultSafeZoneCount   = 36
 	DefaultObstacleCount   = 10
 
-	// NumVisionSectors is the number of angular visual slices across an organism's FOV cone (left, ahead, right).
-	NumVisionSectors = 3
+	// NumVisionSectors is the total number of angular visual slices across both eyes
+	// (2 per eye: left-outer, left-inner, right-inner, right-outer).
+	NumVisionSectors = 4
 
 	// CorpseDecayTicks is the accumulated decay age at which an uneaten carcass decomposes.
 	// Warm corpses advance +4/tick (450t in Summer), slowing smoothly down to +1/tick (1,800t frozen in Winter).
 	CorpseDecayTicks       = 1800
+	CorpseSpoilStartAge    = 300
+	corpseSpoilWarmFloor   = 0.35
 	corpseDecayStepWarm    = 4.0
 	corpseDecayStepColdSub = 3.0
 
-	// PlantMaxAgeTicks is how long a natural plant lasts before wilting.
+	// PlantMaxAgeTicks is how long a natural plant lasts before wilting (ages 2x faster in Drought).
 	PlantMaxAgeTicks = 1800
 	// CoverPlantSpawnChance scales natural plant germination inside cover zones relative to open ground.
 	CoverPlantSpawnChance = 0.12
 )
 
 const (
+	// Weather growth multipliers and Markov transition parameters.
+	weatherMildGrowthFactor    = 1.00
+	weatherRainGrowthFactor    = 1.65
+	weatherDroughtGrowthFactor = 0.42
+	weatherSeasonGrowthMin     = 0.30
+	weatherSeasonGrowthMax     = 1.50
+	weatherRainChanceMin       = 0.14
+	weatherRainChanceSpan      = 0.22
+	weatherDroughtChanceMax    = 0.36
+	weatherDroughtChanceSpan   = 0.18
+	weatherMinTicks            = 280
+	weatherSpanTicks           = 500
+
 	// Biome sizes and terrain placement.
 	foodZoneRadiusFrac       = 0.095
 	dangerZoneRadiusMinFrac  = 0.055
@@ -47,16 +63,18 @@ const (
 	obstacleRadiusSpanFrac   = 0.028
 
 	// Oasis fertility dynamics: seasonal bloom waves rotate across oases so foragers must migrate.
-	oasisInitFertMin      = 0.55
-	oasisInitFertSpan     = 0.45
-	oasisFertFloor        = 0.25
-	oasisRadiusBase       = 0.50
-	oasisRadiusSpan       = 0.50
-	oasisDormantDrain     = 0.00045
-	oasisFertRecoveryRate = 0.00180
-	oasisBloomMinFactor   = 0.15
-	oasisBloomSpanFactor  = 2.60
-	oasisSpawnDepletion   = 0.0015
+	oasisInitFertMin       = 0.55
+	oasisInitFertSpan      = 0.45
+	oasisFertFloor         = 0.25
+	oasisRadiusBase        = 0.50
+	oasisRadiusSpan        = 0.50
+	oasisDroughtDrain      = 0.00025
+	oasisDormantDrain      = 0.00045
+	oasisFertRecoveryRate  = 0.00180
+	oasisBloomMinFactor    = 0.15
+	oasisBloomSpanFactor   = 2.60
+	oasisSpawnDepletion    = 0.0015
+	rainMoistureMultiplier = 2.4
 
 	// Ephemeral danger zone lifecycle.
 	dangerLifeMinTicks     = 420
@@ -72,6 +90,8 @@ const (
 	corpseScentWarmAdd = 0.008
 
 	// Food spawning, aging, decomposition, and logistic regrowth.
+	plantAgeStepNormal         = 1
+	plantAgeStepDrought        = 2
 	corpseFertilityRadiusScale = 1.25
 	corpseFertilityBonus       = 0.04
 	corpseSproutChance         = 0.35
@@ -91,7 +111,72 @@ const (
 	regrowthFertStockWeight    = 0.65
 	regrowthPlantStockWeight   = 1.05
 	regrowthDaylightScale      = 1.9
+	minCombinedClimateGrowth   = 0.22 // Prevents Winter + Drought compounding into a total food wipeout
 )
+
+// WeatherKind represents the stochastic global weather regime.
+type WeatherKind uint8
+
+const (
+	WeatherMild WeatherKind = iota
+	WeatherRain
+	WeatherDrought
+)
+
+// String returns the human-readable weather regime label ("Mild", "Rain", "Drought").
+func (wk WeatherKind) String() string {
+	switch wk {
+	case WeatherRain:
+		return "Rain"
+	case WeatherDrought:
+		return "Drought"
+	default:
+		return "Mild"
+	}
+}
+
+// GrowthFactor returns the plant regrowth multiplier for this weather regime.
+func (wk WeatherKind) GrowthFactor() float64 {
+	switch wk {
+	case WeatherRain:
+		return weatherRainGrowthFactor
+	case WeatherDrought:
+		return weatherDroughtGrowthFactor
+	default:
+		return weatherMildGrowthFactor
+	}
+}
+
+// ParseWeatherKind parses a weather name string into its WeatherKind.
+func ParseWeatherKind(name string) (WeatherKind, bool) {
+	switch name {
+	case "Mild":
+		return WeatherMild, true
+	case "Rain":
+		return WeatherRain, true
+	case "Drought":
+		return WeatherDrought, true
+	default:
+		return WeatherMild, false
+	}
+}
+
+// CombinedClimateGrowth returns the clamped effective regrowth multiplier combining season and weather.
+func CombinedClimateGrowth(seasonGrowth, weatherFactor float64) float64 {
+	return math.Max(minCombinedClimateGrowth, seasonGrowth*weatherFactor)
+}
+
+// CorpseSpoilage returns the spoilage intensity [0, 1] of a carcass given its accumulated
+// decay age and ambientCold. Fresh carcasses are clean; warm aged carcasses spoil strongly,
+// while freezing Winter cold keeps carcasses cleaner.
+func CorpseSpoilage(age uint16, ambientCold float64) float64 {
+	if age <= CorpseSpoilStartAge {
+		return 0
+	}
+	ageFrac := clamp(float64(age-CorpseSpoilStartAge)/float64(CorpseDecayTicks-CorpseSpoilStartAge), 0, 1)
+	warmth := corpseSpoilWarmFloor + (1.0-corpseSpoilWarmFloor)*(1.0-clamp(ambientCold, 0, 1))
+	return ageFrac * warmth
+}
 
 // Food represents an edible energy unit (natural plant or carcass) at a continuous 2D coordinate.
 type Food struct {
@@ -122,13 +207,15 @@ type World struct {
 	NextFoodID    uint64
 	RegrowthAccum float64
 
+	Weather          WeatherKind
+	WeatherTicks     uint64
 	DangerSpawnTicks uint64
 
 	foodGrid *SpatialGrid
 }
 
 // New creates a World with cover zones, terrain barriers, fertile oases, ephemeral hazards,
-// and staggered-age initial plants.
+// stochastic weather, and staggered-age initial plants.
 func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand.Rand) *World {
 	maxFood := int((width / FoodTileSize) * (height / FoodTileSize) * foodDensity)
 	if foodDensity > 0 && maxFood < 1 {
@@ -144,6 +231,8 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 		MaxFood:          maxFood,
 		Foods:            make([]Food, 0, maxFood),
 		NextFoodID:       1,
+		Weather:          WeatherMild,
+		WeatherTicks:     weatherMinTicks + uint64(rng.IntN(weatherSpanTicks)),
 		DangerSpawnTicks: dangerRespawnMinTicks + uint64(rng.IntN(dangerRespawnSpanTicks)),
 		foodGrid:         NewSpatialGrid(width, height, defaultGridCellSize),
 	}
@@ -251,6 +340,31 @@ func (w *World) updateDangerZones(rng *rand.Rand) {
 	}
 	worldScale := math.Sqrt(w.Width * w.Height)
 	w.DangerZones = append(w.DangerZones, w.newDangerZone(worldScale, w.SafeZones, rng))
+}
+
+func (w *World) updateWeather(rng *rand.Rand, seasonGrowth float64) {
+	if w.WeatherTicks > 0 {
+		w.WeatherTicks--
+		return
+	}
+	t := clamp((seasonGrowth-weatherSeasonGrowthMin)/(weatherSeasonGrowthMax-weatherSeasonGrowthMin), 0, 1)
+	rainChance := weatherRainChanceMin + weatherRainChanceSpan*t
+	droughtChance := weatherDroughtChanceMax - weatherDroughtChanceSpan*t
+	r := rng.Float64()
+	switch {
+	case r < rainChance:
+		w.Weather = WeatherRain
+	case r < rainChance+droughtChance:
+		w.Weather = WeatherDrought
+	default:
+		w.Weather = WeatherMild
+	}
+	w.WeatherTicks = weatherMinTicks + uint64(rng.IntN(weatherSpanTicks))
+}
+
+// EffectiveClimateGrowth returns the combined seasonal and weather plant regrowth multiplier.
+func (w *World) EffectiveClimateGrowth(seasonGrowth float64) float64 {
+	return CombinedClimateGrowth(seasonGrowth, w.Weather.GrowthFactor())
 }
 
 // DangerIntensity returns the peak hazard intensity [0, 1] at (x, y), ramping smoothly
@@ -399,9 +513,10 @@ type sproutPoint struct {
 }
 
 // CompactAndRegrow removes consumed food, wilts aged plants, decomposes corpses into soil nutrients
-// (slowing decay in cold/Winter), updates hazards, rotates seasonal oasis bloom waves,
+// (slowing decay in cold/Winter), updates weather and hazards, rotates seasonal oasis bloom waves,
 // and grows new plants in daylight.
 func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth, ambientCold, seasonPhase float64) {
+	w.updateWeather(rng, seasonGrowth)
 	w.DecayChemicals()
 	w.updateDangerZones(rng)
 
@@ -419,6 +534,10 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool,
 }
 
 func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float64) (naturalCount int, sprouts []sproutPoint) {
+	plantAgeStep := uint16(plantAgeStepNormal)
+	if w.Weather == WeatherDrought {
+		plantAgeStep = plantAgeStepDrought
+	}
 	corpseAgeStep := uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*clamp(ambientCold, 0, 1))), 1, int(corpseDecayStepWarm)))
 	plantEmit := plantScentBase + plantScentDayAdd*clamp(daylight, 0, 1)
 
@@ -440,7 +559,7 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 			}
 		} else {
 			w.DepositChemical(ChemPlant, f.X, f.Y, plantEmit)
-			f.Age++
+			f.Age += plantAgeStep
 			if f.Age >= PlantMaxAgeTicks {
 				w.enrichNearbyFoodZones(f.X, f.Y, 1.0, wiltedPlantFertilityBonus)
 				continue
@@ -464,6 +583,10 @@ func (w *World) enrichNearbyFoodZones(x, y, radiusScale, bonus float64) {
 }
 
 func (w *World) updateFoodZones(daylight float64, isNight bool, seasonGrowth, seasonPhase float64) {
+	moisture := 1.0
+	if w.Weather == WeatherRain {
+		moisture = rainMoistureMultiplier
+	}
 	n := len(w.FoodZones)
 	for i := range w.FoodZones {
 		z := &w.FoodZones[i]
@@ -477,8 +600,12 @@ func (w *World) updateFoodZones(daylight float64, isNight bool, seasonGrowth, se
 		bloom := 0.5 + 0.5*math.Sin(seasonPhase*2*math.Pi+phaseOffset)
 		bloomRecovery := oasisBloomMinFactor + oasisBloomSpanFactor*bloom
 
-		if !isNight && daylight > 0 {
-			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*bloomRecovery*daylight*seasonGrowth)
+		if w.Weather == WeatherDrought {
+			if z.Fertility > oasisFertFloor {
+				z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDroughtDrain)
+			}
+		} else if !isNight && daylight > 0 {
+			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*bloomRecovery*daylight*seasonGrowth*moisture)
 		}
 		if dormant := 1.0 - bloom; dormant > 0 && z.Fertility > oasisFertFloor {
 			z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDormantDrain*dormant)
@@ -509,7 +636,8 @@ func (w *World) regrowPlants(rng *rand.Rand, naturalCount int, daylight float64,
 		fertFrac = sumFert / float64(len(w.FoodZones))
 	}
 	effectiveStock := maxF * (regrowthWindStockFloor + regrowthFertStockWeight*fertFrac + regrowthPlantStockWeight*plantFrac)
-	dayFactor := daylight * regrowthDaylightScale * seasonGrowth
+	climateGrowth := w.EffectiveClimateGrowth(seasonGrowth)
+	dayFactor := daylight * regrowthDaylightScale * climateGrowth
 	w.RegrowthAccum += effectiveStock * room * w.RegrowthRate * dayFactor
 	toSpawn := min(int(w.RegrowthAccum), missing)
 	if toSpawn > 0 {

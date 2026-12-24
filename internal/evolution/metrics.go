@@ -21,6 +21,7 @@ type DeathBreakdown struct {
 	Starvation uint64 `json:"starvation"`
 	Danger     uint64 `json:"danger"`
 	Predation  uint64 `json:"predation"`
+	Illness    uint64 `json:"illness,omitempty"`
 	OldAge     uint64 `json:"old_age"`
 }
 
@@ -45,6 +46,7 @@ type SpeciesStats struct {
 	AvgNeurons     float64        `json:"avg_neurons"`
 	AvgConnections float64        `json:"avg_connections"`
 	AvgVisionDeg   float64        `json:"avg_vision_deg"`
+	AvgEyeAngleDeg float64        `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64        `json:"avg_body_size"`
 	AvgHerbivory   float64        `json:"avg_herbivory"`
 	AvgCarrion     float64        `json:"avg_carrion"`
@@ -67,6 +69,7 @@ type LineageStats struct {
 	AvgConnections float64 `json:"avg_connections"`
 	AvgMetabolism  float64 `json:"avg_metabolism"`
 	AvgVisionDeg   float64 `json:"avg_vision_deg"`
+	AvgEyeAngleDeg float64 `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64 `json:"avg_body_size"`
 	AvgHerbivory   float64 `json:"avg_herbivory"`
 	AvgCarrion     float64 `json:"avg_carrion"`
@@ -113,15 +116,16 @@ type groupAccum struct {
 	sumNeurons float64
 	sumHidden  float64
 	sumConns   float64
-	sumMetab   float64
-	sumVision  float64
-	sumSize    float64
+	sumMetab    float64
+	sumVision   float64
+	sumEyeAngle float64
+	sumSize     float64
 	sumHerb    float64
 	sumCarr    float64
 	sumCarn    float64
 }
 
-func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, bodySize float64) {
+func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngleDeg, bodySize float64) {
 	a.count++
 	if inCover {
 		a.inSafe++
@@ -144,6 +148,7 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, bodySize
 	a.sumConns += float64(len(o.Brain.Connections))
 	a.sumMetab += o.Genome.Metabolism
 	a.sumVision += visionDeg
+	a.sumEyeAngle += eyeAngleDeg
 	a.sumSize += bodySize
 	a.sumHerb += o.Genome.Herbivory
 	a.sumCarr += o.Genome.Carrion
@@ -175,6 +180,7 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool) Lin
 		AvgConnections: a.sumConns / c,
 		AvgMetabolism:  a.sumMetab / c,
 		AvgVisionDeg:   a.sumVision / c,
+		AvgEyeAngleDeg: a.sumEyeAngle / c,
 		AvgBodySize:    a.sumSize / c,
 		AvgHerbivory:   ah,
 		AvgCarrion:     ac,
@@ -203,6 +209,7 @@ func ComputeStats(
 		deaths.Starvation += nc.Deaths.Starvation
 		deaths.Danger += nc.Deaths.Danger
 		deaths.Predation += nc.Deaths.Predation
+		deaths.Illness += nc.Deaths.Illness
 		deaths.OldAge += nc.Deaths.OldAge
 	}
 
@@ -216,6 +223,7 @@ func ComputeStats(
 
 	for i, o := range orgs {
 		visionDeg := o.Genome.VisionAngle * radToDeg
+		eyeAngleDeg := o.Genome.EyeAngle * radToDeg
 		bodySize := o.Genome.BodySize
 		if bodySize <= 0 {
 			bodySize = defaultBodySize
@@ -223,15 +231,15 @@ func ComputeStats(
 		inCover := i < len(inSafe) && inSafe[i]
 		niche := o.Niche()
 
-		global.add(o, inCover, visionDeg, bodySize)
-		perNiche[int(niche)].add(o, inCover, visionDeg, bodySize)
+		global.add(o, inCover, visionDeg, eyeAngleDeg, bodySize)
+		perNiche[int(niche)].add(o, inCover, visionDeg, eyeAngleDeg, bodySize)
 
 		acc := byLineage[o.LineageID]
 		if acc == nil {
 			acc = &groupAccum{id: o.LineageID, niche: niche}
 			byLineage[o.LineageID] = acc
 		}
-		acc.add(o, inCover, visionDeg, bodySize)
+		acc.add(o, inCover, visionDeg, eyeAngleDeg, bodySize)
 
 		nk := lineageNicheKey{id: o.LineageID, niche: niche}
 		nacc := byLineageNiche[nk]
@@ -239,7 +247,7 @@ func ComputeStats(
 			nacc = &groupAccum{id: o.LineageID, niche: niche}
 			byLineageNiche[nk] = nacc
 		}
-		nacc.add(o, inCover, visionDeg, bodySize)
+		nacc.add(o, inCover, visionDeg, eyeAngleDeg, bodySize)
 	}
 
 	popF := float64(len(orgs))
@@ -291,6 +299,7 @@ func ComputeStats(
 			ss.AvgNeurons = sa.sumNeurons / c
 			ss.AvgConnections = sa.sumConns / c
 			ss.AvgVisionDeg = sa.sumVision / c
+			ss.AvgEyeAngleDeg = sa.sumEyeAngle / c
 			ss.AvgBodySize = sa.sumSize / c
 			ss.AvgHerbivory = sa.sumHerb / c
 			ss.AvgCarrion = sa.sumCarr / c

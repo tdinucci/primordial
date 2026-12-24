@@ -2,7 +2,7 @@
 // combat, energy budget, rate-of-living aging, and asexual reproduction.
 //
 // All biological traits vary smoothly along continuous genes (no hard-coded species
-// castes, stamina/sprint splits, stateful dormancy machines, or pathogen subsystems).
+// castes, stamina/sprint splits, or stateful dormancy machines).
 package organism
 
 import (
@@ -10,28 +10,28 @@ import (
 	"github.com/tdinucci/primordial/internal/genetics"
 )
 
-// Raw physical sensory input channel indices (20 total).
+// Raw physical sensory input channel indices (23 total).
 // Nothing is pre-classified as "food", "cover", or "predator" — the brain only receives
-// raw compound-eye light (R/G/B across 3 sectors, dimmed by night/shade), left/right
-// antennae chemicals (A..D), and 3 body sensations.
+// raw compound-eye light (R/G/B across 4 sectors: 2 per eye, dimmed by night/shade),
+// left/right antennae chemicals (A..D), and 3 body sensations.
 const (
-	InputEyeRedStart   = 0 // 3 sectors (left, ahead, right): red light intensity
-	InputEyeGreenStart = 3 // 3 sectors (left, ahead, right): green light intensity
-	InputEyeBlueStart  = 6 // 3 sectors (left, ahead, right): blue light intensity
+	InputEyeRedStart   = 0 // 4 sectors (L-outer, L-inner, R-inner, R-outer): red light intensity
+	InputEyeGreenStart = 4 // 4 sectors (L-outer, L-inner, R-inner, R-outer): green light intensity
+	InputEyeBlueStart  = 8 // 4 sectors (L-outer, L-inner, R-inner, R-outer): blue light intensity
 
-	InputChemALeft  = 9  // Left antenna: chemical A (foliage volatiles)
-	InputChemARight = 10 // Right antenna: chemical A
-	InputChemBLeft  = 11 // Left antenna: chemical B (decay volatiles)
-	InputChemBRight = 12 // Right antenna: chemical B
-	InputChemCLeft  = 13 // Left antenna: chemical C (passive body odor 1)
-	InputChemCRight = 14 // Right antenna: chemical C
-	InputChemDLeft  = 15 // Left antenna: chemical D (passive body odor 2)
-	InputChemDRight = 16 // Right antenna: chemical D
+	InputChemALeft  = 12 // Left antenna: chemical A (foliage volatiles)
+	InputChemARight = 13 // Right antenna: chemical A
+	InputChemBLeft  = 14 // Left antenna: chemical B (decay volatiles)
+	InputChemBRight = 15 // Right antenna: chemical B
+	InputChemCLeft  = 16 // Left antenna: chemical C (passive body odor 1)
+	InputChemCRight = 17 // Right antenna: chemical C
+	InputChemDLeft  = 18 // Left antenna: chemical D (passive body odor 2)
+	InputChemDRight = 19 // Right antenna: chemical D
 
-	InputEnergy      = 17 // Internal energy reserve [0..1]
-	InputTemperature = 18 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
-	InputPain        = 19 // Recent tissue damage [0..1] (bites or hazards)
-	NumInputs        = 20
+	InputEnergy      = 20 // Internal energy reserve [0..1]
+	InputTemperature = 21 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
+	InputPain        = 22 // Recent tissue damage [0..1] (bites or hazards)
+	NumInputs        = 23
 )
 
 // Motor output channel indices (3 total).
@@ -42,11 +42,11 @@ const (
 	NumOutputs = 3
 )
 
-// InputNames gives plain-English labels for the 20 raw physical sensory channels.
+// InputNames gives plain-English labels for the 23 raw physical sensory channels.
 var InputNames = [NumInputs]string{
-	"Eye Red left", "Eye Red ahead", "Eye Red right",
-	"Eye Green left", "Eye Green ahead", "Eye Green right",
-	"Eye Blue left", "Eye Blue ahead", "Eye Blue right",
+	"Eye Red L-outer", "Eye Red L-inner", "Eye Red R-inner", "Eye Red R-outer",
+	"Eye Green L-outer", "Eye Green L-inner", "Eye Green R-inner", "Eye Green R-outer",
+	"Eye Blue L-outer", "Eye Blue L-inner", "Eye Blue R-inner", "Eye Blue R-outer",
 	"Antenna L Chem A", "Antenna R Chem A",
 	"Antenna L Chem B", "Antenna R Chem B",
 	"Antenna L Chem C", "Antenna R Chem C",
@@ -95,8 +95,17 @@ const (
 	BiteCooldownTicks = 22
 	BiteEnergyCost    = 0.35
 
-	// Hazard drain.
-	DangerDrainPerTick = 3.0
+	// Hazard drain and carcass-exposure illness.
+	DangerDrainPerTick    = 3.0
+	CorpseExposureRadius  = 4.5
+	CorpseProximityLoad   = 0.014
+	CorpseEatLoad         = 0.45
+	IllnessSickThreshold  = 0.15
+	IllnessEnergyDrainMax = 0.28
+	IllnessSpeedPenalty   = 0.35
+	IllnessPainScale      = 0.40
+	IllnessRecoveryRate   = 0.0028
+	IllnessClearFloor     = 0.005
 )
 
 // Niche is a derived ecological label computed purely from an organism's continuous diet genes.
@@ -149,6 +158,7 @@ const (
 	DeathOldAge
 	DeathDanger
 	DeathPredation
+	DeathIllness
 )
 
 // Environment holds the local physical conditions experienced by an organism on a single tick.
@@ -179,6 +189,7 @@ type Organism struct {
 	MaxBioAge      float64 // Biological lifespan budget scaled by BodySize
 	PrevEnergy     float64 // Previous tick's energy (for reward-modulated lifetime learning)
 	Pain           float64 // [0..1] recent tissue damage signal (decays over a few ticks)
+	Illness        float64 // [0..1] continuous sickness intensity from rotting carcass exposure
 	BiteEffort     float64 // Continuous mandible bite intensity in [0, 1] from motor output 2
 	Age            uint64
 	AttackCooldown uint16
@@ -246,11 +257,15 @@ func (o *Organism) Step(inputs [NumInputs]float64, env Environment) (dx, dy floa
 	o.BioAge += cost + ageDrip
 	o.Age++
 
-	// 4. Check for starvation or old-age death.
+	// 4. Check for starvation, illness, or old-age death.
 	if o.Energy <= 0 {
 		o.Energy = 0
 		o.Alive = false
-		o.DeathCause = DeathStarvation
+		if o.Illness >= IllnessSickThreshold {
+			o.DeathCause = DeathIllness
+		} else {
+			o.DeathCause = DeathStarvation
+		}
 	} else if o.BioAge >= o.MaxBioAge {
 		o.Alive = false
 		o.DeathCause = DeathOldAge

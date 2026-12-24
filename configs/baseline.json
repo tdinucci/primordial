@@ -14,7 +14,7 @@
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 23,
+    "initial_neurons": 26,
     "recurrent_connections": true,
     "plasticity_enabled": true
   },

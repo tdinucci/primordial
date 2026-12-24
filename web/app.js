@@ -78,6 +78,7 @@
     expBadge: document.getElementById("exp-badge"),
     modeBadge: document.getElementById("mode-badge"),
     dayPill: document.getElementById("day-pill"),
+    weatherPill: document.getElementById("weather-pill"),
     coldPill: document.getElementById("cold-pill"),
     statusPill: document.getElementById("status-pill"),
     btnToggle: document.getElementById("btn-toggle"),
@@ -464,6 +465,13 @@
     el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum} · ${season}` : `☀ Day ${dayNum} · ${season}`;
     el.dayPill.className = `pill ${snap.is_night ? "night" : "day"}`;
 
+    if (el.weatherPill) {
+      const weather = snap.weather || "Mild";
+      const wIcon = weather === "Rain" ? "🌧" : weather === "Drought" ? "♨" : "◌";
+      el.weatherPill.textContent = `${wIcon} ${weather}`;
+      el.weatherPill.className = `pill weather-${weather.toLowerCase()}`;
+    }
+
     const cold = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
     const coldLabel = cold >= 0.60 ? `❄ Freeze ${cold.toFixed(2)}` : cold >= 0.20 ? `〰 Chill ${cold.toFixed(2)}` : `☀ Mild ${cold.toFixed(2)}`;
     const coldCls = cold >= 0.60 ? "cold-freezing" : cold >= 0.20 ? "cold-cool" : "cold-mild";
@@ -528,12 +536,12 @@
         point.counts[n] = sp ? sp.count : 0;
         point.lineages[n] = sp ? sp.lineages : 0;
         point.deaths[n] = sp && sp.deaths_by_cause
-          ? { starvation: 0, predation: 0, danger: 0, old_age: 0, ...sp.deaths_by_cause }
-          : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
+          ? { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0, ...sp.deaths_by_cause }
+          : { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0 };
       }
       point.deathsAll = s.deaths_by_cause
-        ? { starvation: 0, predation: 0, danger: 0, old_age: 0, ...s.deaths_by_cause }
-        : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
+        ? { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0, ...s.deaths_by_cause }
+        : { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0 };
       history.push(point);
       if (history.length > MAX_HISTORY) history.shift();
     }
@@ -711,6 +719,7 @@
         avg_energy: 0,
         avg_body_size: 0,
         avg_vision_deg: 0,
+        avg_eye_angle_deg: 0,
         avg_neurons: 0,
         avg_connections: 0,
         total_births: 0,
@@ -729,7 +738,7 @@
       setText(r.lineages, String(sp.lineages));
       setText(r.maxGen, `g${sp.max_generation}`);
       setText(r.cover, `${coverPct}%`);
-      setText(r.fov, `${Math.round(sp.avg_vision_deg || 0)}°`);
+      setText(r.fov, `${Math.round(sp.avg_vision_deg || 0)}° @ ±${Math.round(sp.avg_eye_angle_deg || 0)}°`);
       setText(r.size, `${(sp.avg_body_size || 0).toFixed(2)}×`);
       setText(r.energy, String(Math.round(sp.avg_energy || 0)));
       setText(r.age, `${Math.round(sp.avg_age || 0).toLocaleString()}t`);
@@ -764,9 +773,10 @@
         starvation: row.total.starvation || 0,
         predation: row.total.predation || 0,
         danger: row.total.danger || 0,
+        illness: row.total.illness || 0,
         old_age: row.total.old_age || 0,
       };
-      const sumAll = t.starvation + t.predation + t.danger + t.old_age;
+      const sumAll = t.starvation + t.predation + t.danger + t.illness + t.old_age;
 
       let b = t;
       if (oldest && newest) {
@@ -775,12 +785,13 @@
         const dS = newD.starvation - oldD.starvation;
         const dP = newD.predation - oldD.predation;
         const dD = newD.danger - oldD.danger;
+        const dI = (newD.illness || 0) - (oldD.illness || 0);
         const dA = newD.old_age - oldD.old_age;
-        if (dS + dP + dD + dA > 0) {
-          b = { starvation: dS, predation: dP, danger: dD, old_age: dA };
+        if (dS + dP + dD + dI + dA > 0) {
+          b = { starvation: dS, predation: dP, danger: dD, illness: dI, old_age: dA };
         }
       }
-      const bSum = b.starvation + b.predation + b.danger + b.old_age;
+      const bSum = b.starvation + b.predation + b.danger + b.illness + b.old_age;
       const wPct = (v) => (bSum > 0 ? ((v / bSum) * 100).toFixed(1) : "0");
       const totPct = (v) => (sumAll > 0 ? Math.round((v / sumAll) * 100) : 0);
 
@@ -794,12 +805,14 @@
             <div class="bar-seg starvation" style="width:${wPct(b.starvation)}%"></div>
             <div class="bar-seg predation" style="width:${wPct(b.predation)}%"></div>
             <div class="bar-seg danger" style="width:${wPct(b.danger)}%"></div>
+            <div class="bar-seg disease" style="width:${wPct(b.illness)}%"></div>
             <div class="bar-seg oldage" style="width:${wPct(b.old_age)}%"></div>
           </div>
           <div class="death-compact-nums mono">
             <span>S ${totPct(t.starvation)}%</span>
             <span>P ${totPct(t.predation)}%</span>
             <span>D ${totPct(t.danger)}%</span>
+            <span>I ${totPct(t.illness)}%</span>
             <span>A ${totPct(t.old_age)}%</span>
           </div>
         </div>
@@ -959,7 +972,7 @@
     const genStr = String(lin.max_generation);
     if (r.tdGen.textContent !== genStr) r.tdGen.textContent = genStr;
     if (r.tdDiet.textContent !== dietTxt) r.tdDiet.textContent = dietTxt;
-    const fovStr = `${Math.round(lin.avg_vision_deg || 0)}°`;
+    const fovStr = `${Math.round(lin.avg_vision_deg || 0)}°/±${Math.round(lin.avg_eye_angle_deg || 0)}°`;
     if (r.tdFov.textContent !== fovStr) r.tdFov.textContent = fovStr;
     const brainStr = `${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}`;
     if (r.tdBrain.textContent !== brainStr) r.tdBrain.textContent = brainStr;
@@ -1390,40 +1403,59 @@
       wctx.fill();
     }
 
-    // Vision cones (and carrion scent ring for selected organism) colored uniformly by diet.
+    // Dual vision cones (left & right eyes + extended forward binocular stereo overlap) colored by diet.
     for (const o of snap.organisms) {
       const isSelected = o.id === selectedOrgID;
       if (!isSelected && !showAllCones) continue;
 
       const px = o.x * sx;
       const py = o.y * sy;
-      const vr = (o.vision_range || 18) * ((sx + sy) * 0.5);
-      const halfAngle = (o.vision_angle || Math.PI) * 0.5;
-      const fillAlpha = isSelected ? 0.18 : 0.035;
+      const unitScale = (sx + sy) * 0.5;
+      const vr = (o.vision_range || 0) * unitScale;
+      const binoVr = (o.binocular_range || (o.vision_range || 0) * 1.3) * unitScale;
+      const halfEye = (o.vision_angle || 0) * 0.5;
+      const eyeAngle = o.eye_angle !== undefined ? o.eye_angle : 0;
+      if (vr <= 0.5 || halfEye <= 0.005) continue;
+
+      const fillAlpha = isSelected ? 0.14 : 0.03;
       const strokeAlpha = isSelected ? 0.72 : 0.10;
 
       wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, fillAlpha);
       wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, strokeAlpha);
-      wctx.lineWidth = (isSelected ? 1.6 : 0.8) / cam.zoom;
+      wctx.lineWidth = (isSelected ? 1.5 : 0.8) / cam.zoom;
 
-      wctx.beginPath();
-      if (halfAngle >= Math.PI - 0.01) {
-        wctx.arc(px, py, vr, 0, Math.PI * 2);
-      } else {
+      // Left eye cone (-eyeAngle) and right eye cone (+eyeAngle).
+      for (const side of [-1, 1]) {
+        const center = o.heading + side * eyeAngle;
+        wctx.beginPath();
         wctx.moveTo(px, py);
-        wctx.arc(px, py, vr, o.heading - halfAngle, o.heading + halfAngle);
+        wctx.arc(px, py, vr, center - halfEye, center + halfEye);
         wctx.closePath();
+        wctx.fill();
+        wctx.stroke();
       }
-      wctx.fill();
-      wctx.stroke();
+
+      // Forward binocular stereo overlap zone (extends further out to binoVr when eyeAngle < halfEye).
+      const binoHalf = halfEye - eyeAngle;
+      if (binoHalf > 0.005) {
+        wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, isSelected ? 0.12 : 0.025);
+        wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, isSelected ? 0.88 : 0.14);
+        wctx.lineWidth = (isSelected ? 1.6 : 0.8) / cam.zoom;
+        wctx.beginPath();
+        wctx.moveTo(px, py);
+        wctx.arc(px, py, binoVr, o.heading - binoHalf, o.heading + binoHalf);
+        wctx.closePath();
+        wctx.fill();
+        wctx.stroke();
+      }
 
       if (isSelected) {
-        // 3 eye-sector dividers (left, ahead, right).
+        // Per-eye sector dividers (center axis of left & right eyes: L-out/L-in and R-in/R-out).
         wctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-        wctx.lineWidth = 0.9;
+        wctx.lineWidth = 0.9 / cam.zoom;
         wctx.beginPath();
-        for (let sec = 1; sec < 3; sec++) {
-          const a = o.heading - halfAngle + (sec / 3) * (halfAngle * 2);
+        for (const side of [-1, 1]) {
+          const a = o.heading + side * eyeAngle;
           wctx.moveTo(px, py);
           wctx.lineTo(px + Math.cos(a) * vr, py + Math.sin(a) * vr);
         }
@@ -1480,8 +1512,9 @@
         wctx.lineWidth = (isSelected ? 1.9 : isHighlighted ? 1.35 : 0.95) / cam.zoom;
         wctx.stroke();
 
-        const fovFrac = Math.max(0.1, Math.min(1, (o.vision_angle || Math.PI) / (Math.PI * 2)));
-        const eyeSpread = 0.25 + fovFrac * 0.85;
+        const maxEyeRad = (125 * Math.PI) / 180;
+        const spreadFrac = Math.max(0, Math.min(1, (o.eye_angle !== undefined ? o.eye_angle : 0.7) / maxEyeRad));
+        const eyeSpread = 0.22 + spreadFrac * 1.15;
         const eyeDist = r * 0.72;
         const eyeR = Math.max(0.9, r * 0.21);
         wctx.fillStyle = "#ffffff";
@@ -1490,6 +1523,14 @@
           wctx.beginPath();
           wctx.arc(px + Math.cos(ea) * eyeDist, py + Math.sin(ea) * eyeDist, eyeR, 0, Math.PI * 2);
           wctx.fill();
+        }
+
+        if (o.illness && o.illness >= 0.15) {
+          wctx.strokeStyle = `rgba(163, 230, 53, ${Math.min(0.95, 0.35 + o.illness * 0.6).toFixed(2)})`;
+          wctx.lineWidth = 1.4 / cam.zoom;
+          wctx.beginPath();
+          wctx.arc(px, py, r * 1.45, 0, Math.PI * 2);
+          wctx.stroke();
         }
       }
 
@@ -1587,7 +1628,16 @@
       accent = "#a5b4fc";
     }
 
-    const hudW = 246;
+    const weather = snap.weather || "Mild";
+    if (weather === "Rain") {
+      wctx.fillStyle = "rgba(56, 189, 248, 0.05)";
+      wctx.fillRect(0, 0, cw, ch);
+    } else if (weather === "Drought") {
+      wctx.fillStyle = "rgba(217, 119, 6, 0.07)";
+      wctx.fillRect(0, 0, cw, ch);
+    }
+
+    const hudW = 286;
     const hudH = 48;
     const hudX = cw - hudW - 18;
     const hudY = 18;
@@ -1604,8 +1654,9 @@
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
     const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
+    const wShort = weather === "Rain" ? "RAIN" : weather === "Drought" ? "DRY" : "MILD";
     const coldVal = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
 
     const barX = hudX + 12;
     const barY = hudY + 33;
@@ -1722,8 +1773,12 @@
     const bSize = detail.body_size || 1;
     el.insSize.textContent = `${bSize.toFixed(2)}×`;
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
-    const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
-    el.insVision.textContent = `${deg}° · r${(detail.vision_range || 0).toFixed(0)}`;
+    const coneDeg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
+    const aimDeg = Math.round(((detail.eye_angle || 0) * 180) / Math.PI);
+    const stereoDeg = Math.max(0, coneDeg - 2 * aimDeg);
+    const blindDeg = Math.max(0, 2 * aimDeg - coneDeg);
+    const zoneTag = stereoDeg > 0 ? ` · ${stereoDeg}° stereo` : blindDeg > 0 ? ` · ${blindDeg}° blind` : "";
+    el.insVision.textContent = `${coneDeg}°×2 @ ±${aimDeg}° · r${(detail.vision_range || 0).toFixed(0)}${zoneTag}`;
     const wearPct = detail.max_bio_age > 0 ? Math.min(100, Math.round((detail.bio_age / detail.max_bio_age) * 100)) : 0;
     el.insLife.textContent = `${wearPct}%`;
     el.insMetab.textContent = detail.genome.metabolism.toFixed(2);
@@ -1739,7 +1794,9 @@
     const covPctIns = Math.round((detail.cover_factor || 0) * 100);
     const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
     const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
-    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}`;
+    const illPctIns = Math.round((detail.illness || 0) * 100);
+    const illText = illPctIns >= 5 ? ` · Ill ${illPctIns}%` : "";
+    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}${illText}`;
 
     if (!brainViewFrozen) {
       if (el.brainModalMeta) {
@@ -1750,34 +1807,37 @@
   }
 
   const BRAIN_INPUT_GROUPS = [
-    { key: "eye-r", title: "EYE · RED", accent: "#f87171", indices: [0, 1, 2] },
-    { key: "eye-g", title: "EYE · GREEN", accent: "#4ade80", indices: [3, 4, 5] },
-    { key: "eye-b", title: "EYE · BLUE", accent: "#60a5fa", indices: [6, 7, 8] },
-    { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [9, 10, 11, 12, 13, 14, 15, 16] },
-    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [17, 18, 19] },
+    { key: "eye-r", title: "EYES · RED (L / R)", accent: "#f87171", indices: [0, 1, 2, 3] },
+    { key: "eye-g", title: "EYES · GREEN (L / R)", accent: "#4ade80", indices: [4, 5, 6, 7] },
+    { key: "eye-b", title: "EYES · BLUE (L / R)", accent: "#60a5fa", indices: [8, 9, 10, 11] },
+    { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [12, 13, 14, 15, 16, 17, 18, 19] },
+    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [20, 21, 22] },
   ];
 
   const BRAIN_INPUT_META = {
-    0: { short: "Left", full: "Eye Red · Left", desc: "Red light intensity in left vision sector (dims in shade/darkness)" },
-    1: { short: "Ahead", full: "Eye Red · Ahead", desc: "Red light intensity straight ahead (dims in shade/darkness)" },
-    2: { short: "Right", full: "Eye Red · Right", desc: "Red light intensity in right vision sector (dims in shade/darkness)" },
-    3: { short: "Left", full: "Eye Green · Left", desc: "Green light intensity in left vision sector (dims in shade/darkness)" },
-    4: { short: "Ahead", full: "Eye Green · Ahead", desc: "Green light intensity straight ahead (dims in shade/darkness)" },
-    5: { short: "Right", full: "Eye Green · Right", desc: "Green light intensity in right vision sector (dims in shade/darkness)" },
-    6: { short: "Left", full: "Eye Blue · Left", desc: "Blue light intensity in left vision sector (dims in shade/darkness)" },
-    7: { short: "Ahead", full: "Eye Blue · Ahead", desc: "Blue light intensity straight ahead (dims in shade/darkness)" },
-    8: { short: "Right", full: "Eye Blue · Right", desc: "Blue light intensity in right vision sector (dims in shade/darkness)" },
-    9: { short: "L Plant (A)", full: "Ant L · Plant (A)", desc: "Plant foliage volatiles (Chem A) at left antenna" },
-    10: { short: "R Plant (A)", full: "Ant R · Plant (A)", desc: "Plant foliage volatiles (Chem A) at right antenna" },
-    11: { short: "L Decay (B)", full: "Ant L · Decay (B)", desc: "Carcass decay volatiles (Chem B) at left antenna" },
-    12: { short: "R Decay (B)", full: "Ant R · Decay (B)", desc: "Carcass decay volatiles (Chem B) at right antenna" },
-    13: { short: "L Phero 1 (C)", full: "Ant L · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at left antenna — ratio with Phero 2 encodes lineage identity" },
-    14: { short: "R Phero 1 (C)", full: "Ant R · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at right antenna — ratio with Phero 2 encodes lineage identity" },
-    15: { short: "L Phero 2 (D)", full: "Ant L · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at left antenna — ratio with Phero 1 encodes lineage identity" },
-    16: { short: "R Phero 2 (D)", full: "Ant R · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at right antenna — ratio with Phero 1 encodes lineage identity" },
-    17: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
-    18: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
-    19: { short: "Pain", full: "Pain", desc: "Recent tissue damage from bites or hazards" },
+    0: { short: "L-Out", full: "Eye Red · Left Outer", desc: "Red light intensity in outer half of left eye cone (dims in shade/darkness)" },
+    1: { short: "L-In", full: "Eye Red · Left Inner", desc: "Red light intensity in inner half of left eye cone (overlaps R-In when converged)" },
+    2: { short: "R-In", full: "Eye Red · Right Inner", desc: "Red light intensity in inner half of right eye cone (overlaps L-In when converged)" },
+    3: { short: "R-Out", full: "Eye Red · Right Outer", desc: "Red light intensity in outer half of right eye cone (dims in shade/darkness)" },
+    4: { short: "L-Out", full: "Eye Green · Left Outer", desc: "Green light intensity in outer half of left eye cone (dims in shade/darkness)" },
+    5: { short: "L-In", full: "Eye Green · Left Inner", desc: "Green light intensity in inner half of left eye cone (overlaps R-In when converged)" },
+    6: { short: "R-In", full: "Eye Green · Right Inner", desc: "Green light intensity in inner half of right eye cone (overlaps L-In when converged)" },
+    7: { short: "R-Out", full: "Eye Green · Right Outer", desc: "Green light intensity in outer half of right eye cone (dims in shade/darkness)" },
+    8: { short: "L-Out", full: "Eye Blue · Left Outer", desc: "Blue light intensity in outer half of left eye cone (dims in shade/darkness)" },
+    9: { short: "L-In", full: "Eye Blue · Left Inner", desc: "Blue light intensity in inner half of left eye cone (overlaps R-In when converged)" },
+    10: { short: "R-In", full: "Eye Blue · Right Inner", desc: "Blue light intensity in inner half of right eye cone (overlaps L-In when converged)" },
+    11: { short: "R-Out", full: "Eye Blue · Right Outer", desc: "Blue light intensity in outer half of right eye cone (dims in shade/darkness)" },
+    12: { short: "L Plant (A)", full: "Ant L · Plant (A)", desc: "Plant foliage volatiles (Chem A) at left antenna" },
+    13: { short: "R Plant (A)", full: "Ant R · Plant (A)", desc: "Plant foliage volatiles (Chem A) at right antenna" },
+    14: { short: "L Decay (B)", full: "Ant L · Decay (B)", desc: "Carcass decay volatiles (Chem B) at left antenna" },
+    15: { short: "R Decay (B)", full: "Ant R · Decay (B)", desc: "Carcass decay volatiles (Chem B) at right antenna" },
+    16: { short: "L Phero 1 (C)", full: "Ant L · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at left antenna — ratio with Phero 2 encodes lineage identity" },
+    17: { short: "R Phero 1 (C)", full: "Ant R · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at right antenna — ratio with Phero 2 encodes lineage identity" },
+    18: { short: "L Phero 2 (D)", full: "Ant L · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at left antenna — ratio with Phero 1 encodes lineage identity" },
+    19: { short: "R Phero 2 (D)", full: "Ant R · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at right antenna — ratio with Phero 1 encodes lineage identity" },
+    20: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
+    21: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
+    22: { short: "Pain", full: "Pain", desc: "Recent tissue damage from bites or hazards" },
   };
 
   const BRAIN_OUTPUT_DESC_BY_KIND = {

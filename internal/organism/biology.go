@@ -27,11 +27,14 @@ const (
 	metabBiteExponent   = 0.25
 	metabWarmthExponent = 0.35
 
-	// Physical compound-eye optics (uniform across all diets; no hard angle floor or range cap).
+	// Physical two-eye compound-eye optics (uniform across all diets; no hard angle floor).
 	eyeApertureRad        = 0.18
 	eyeApertureExponent   = 1.35
 	eyeAcuitySofteningRad = 0.14
 	eyeAcuityExponent     = 0.72
+	eyeFOVRefAngle        = math.Pi * 0.5 // 90° per eye = 1.0x monocular baseline range
+	// BinocularRangeBonus grants extended range/depth acuity where left and right eye cones overlap.
+	BinocularRangeBonus = 1.30
 
 	// Digestion, mandible bite power, and conserved structural biomass curves.
 	// Trophic transfer stays strictly < 1.0 so cannibalism and corpse-farming
@@ -70,6 +73,12 @@ const (
 	painDamageScale = 15.0
 	painDecayFactor = 0.65
 	painClearFloor  = 0.01
+
+	// Carcass-exposure susceptibility and recovery scaling.
+	illnessMinSusceptibility  = 0.05
+	illnessCarrionExponent    = 1.60
+	illnessRestRecoveryBonus  = 1.50
+	illnessMetabRecovExponent = 0.25
 )
 
 func effectiveBodySize(g genetics.Genome) float64 {
@@ -128,23 +137,43 @@ func rawEyeFOVScale(angle float64) float64 {
 		return 0
 	}
 	aperture := math.Pow(angle/(angle+eyeApertureRad), eyeApertureExponent)
-	acuity := math.Pow(math.Pi/(angle+eyeAcuitySofteningRad), eyeAcuityExponent)
+	acuity := math.Pow(eyeFOVRefAngle/(angle+eyeAcuitySofteningRad), eyeAcuityExponent)
 	return aperture * acuity
 }
 
-var eyeFOVNormAtPi = rawEyeFOVScale(math.Pi)
+var eyeFOVNormAtRef = rawEyeFOVScale(eyeFOVRefAngle)
 
-// VisionRange computes effective visual distance using diffraction-limited compound-eye optics
-// (0 at 0° blindness, peaking around narrow cones, 1.0x at 180°, ~0.64x at 360°),
+// VisionRange computes monocular visual distance per eye using diffraction-limited optics
+// (0 at 0° blindness, peaking around narrow cones, 1.0x at 90°/eye, ~0.78x at 140°/eye),
 // dimming smoothly down to NightLightFloor at midnight.
 func (o *Organism) VisionRange(baseRange, daylight float64) float64 {
-	angle := clamp(o.Genome.VisionAngle, 0, 2*math.Pi)
+	angle := clamp(o.Genome.VisionAngle, 0, genetics.MaxVisionAngle)
 	if angle <= 0 {
 		return 0
 	}
-	fovScale := rawEyeFOVScale(angle) / eyeFOVNormAtPi
+	fovScale := rawEyeFOVScale(angle) / eyeFOVNormAtRef
 	lightScale := NightLightFloor + (1.0-NightLightFloor)*clamp(daylight, 0, 1)
 	return baseRange * fovScale * lightScale
+}
+
+// BinocularVisionRange returns effective visual range inside the forward binocular overlap zone.
+func (o *Organism) BinocularVisionRange(baseRange, daylight float64) float64 {
+	return o.VisionRange(baseRange, daylight) * BinocularRangeBonus
+}
+
+// BinocularOverlapAngle returns the angular width (radians) in front where both eyes overlap.
+func (o *Organism) BinocularOverlapAngle() float64 {
+	cone := clamp(o.Genome.VisionAngle, 0, genetics.MaxVisionAngle)
+	spread := clamp(o.Genome.EyeAngle, 0, genetics.MaxEyeAngle)
+	return math.Max(0, cone-2.0*spread)
+}
+
+// FrontalBlindSpotAngle returns the angular width (radians) of the blind wedge directly ahead
+// when wide-set eyes diverge past half their per-eye cone width (2*EyeAngle > VisionAngle).
+func (o *Organism) FrontalBlindSpotAngle() float64 {
+	cone := clamp(o.Genome.VisionAngle, 0, genetics.MaxVisionAngle)
+	spread := clamp(o.Genome.EyeAngle, 0, genetics.MaxEyeAngle)
+	return math.Max(0, 2.0*spread-cone)
 }
 
 // --- Diet, Digestion & Mandibles ---
@@ -242,7 +271,8 @@ func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio
 	size := o.bodySize()
 	metabSpeed := math.Pow(o.metabolicRatio(), metabSpeedExponent)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)
-	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale
+	illnessScale := 1.0 - IllnessSpeedPenalty*clamp(o.Illness, 0, 1)
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale * illnessScale
 
 	turnLimit := MaxTurnRate / math.Pow(size, bodySizeTurnExponent)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)
@@ -279,7 +309,8 @@ func (o *Organism) BrainEnergyCost() float64 {
 
 func (o *Organism) tickEnergyAndAging(speedRatio float64, env Environment) (cost, ageDrip float64) {
 	size := o.bodySize()
-	fovFrac := clamp(o.Genome.VisionAngle/(2*math.Pi), 0, 1.0)
+	// Eye upkeep scales with total combined retinal arc across both eyes: (2 * VisionAngle) / (2 * pi) = VisionAngle / pi.
+	fovFrac := clamp(clamp(o.Genome.VisionAngle, 0, genetics.MaxVisionAngle)/math.Pi, 0, 1.0)
 	brainCost := o.BrainEnergyCost()
 	eyeCost := eyeCostFactor * fovFrac
 	metab := o.Genome.Metabolism * math.Pow(size, bodySizeMetabExponent)
@@ -288,7 +319,8 @@ func (o *Organism) tickEnergyAndAging(speedRatio float64, env Environment) (cost
 	cover := clamp(env.CoverFactor, 0, 1)
 	ageDrip = BioAgeTimeDrip
 	metab *= 1.0 - cover*(1.0-ShelterMetabolismFactor)
-	if rest := cover * clamp((RestSpeedCutoff-speedRatio)/RestSpeedCutoff, 0, 1); rest > 0 {
+	rest := cover * clamp((RestSpeedCutoff-speedRatio)/RestSpeedCutoff, 0, 1)
+	if rest > 0 {
 		metab *= 1.0 - rest*(1.0-RestMetabFactor)
 		neuralScale := 1.0 - rest*(1.0-RestNeuralFactor)
 		brainCost *= neuralScale
@@ -296,13 +328,50 @@ func (o *Organism) tickEnergyAndAging(speedRatio float64, env Environment) (cost
 		ageDrip *= 1.0 - rest*(1.0-RestAgingFactor)
 	}
 
+	illnessCost := 0.0
+	if o.Illness > 0 {
+		illnessCost = IllnessEnergyDrainMax * clamp(o.Illness, 0, 1)
+		if pain := o.Illness * IllnessPainScale; pain > o.Pain {
+			o.Pain = clamp(pain, 0, 1)
+		}
+		metabRecov := math.Pow(o.metabolicRatio(), illnessMetabRecovExponent)
+		carrionBoost := 1.0 + clamp(o.Genome.Carrion, 0, 1)
+		recovery := IllnessRecoveryRate * (1.0 + illnessRestRecoveryBonus*rest) * metabRecov * carrionBoost
+		o.Illness = math.Max(0, o.Illness-recovery)
+		if o.Illness < IllnessClearFloor {
+			o.Illness = 0
+		}
+	}
+
 	sizeHeatLoss := math.Pow(size, -coldSizeHeatLossExponent)
 	metabColdScale := math.Pow(o.metabolicRatio(), -metabWarmthExponent)
 	coldExposure := ColdExposureCostMax * sizeHeatLoss * metabColdScale * exposedColdStress(env)
 
 	moveCost := movementCostFactor * math.Pow(speedRatio, movementCostExponent)
-	cost = metab + coldExposure + brainCost + eyeCost + moveCost
+	cost = metab + coldExposure + brainCost + eyeCost + moveCost + illnessCost
 	return cost, ageDrip
+}
+
+// IllnessSusceptibility returns continuous vulnerability [0.05, 1.0] to rotting carcass exposure.
+// Specialized scavengers (high Carrion) evolve strong natural tolerance; low-Carrion organisms are vulnerable.
+func (o *Organism) IllnessSusceptibility() float64 {
+	c := clamp(o.Genome.Carrion, 0, 1)
+	return illnessMinSusceptibility + (1.0-illnessMinSusceptibility)*math.Pow(1.0-c, illnessCarrionExponent)
+}
+
+// ApplyIllnessExposure adds carcass-spoilage illness load scaled by this organism's susceptibility.
+func (o *Organism) ApplyIllnessExposure(rawLoad float64) {
+	if rawLoad <= 0 || !o.Alive {
+		return
+	}
+	delta := rawLoad * o.IllnessSusceptibility()
+	if delta <= 0 {
+		return
+	}
+	o.Illness = clamp(o.Illness+delta, 0, 1)
+	if pain := o.Illness * IllnessPainScale; pain > o.Pain {
+		o.Pain = clamp(pain, 0, 1)
+	}
 }
 
 // --- Combat, Feeding & Reproduction ---

@@ -10,6 +10,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tdinucci/primordial/internal/simulation"
+	"github.com/tdinucci/primordial/internal/world"
 )
 
 const (
@@ -76,6 +79,7 @@ type DeathTotals struct {
 	Starvation uint64 `json:"starvation"`
 	Predation  uint64 `json:"predation"`
 	Danger     uint64 `json:"danger"`
+	Illness    uint64 `json:"illness"`
 	OldAge     uint64 `json:"old_age"`
 	Total      uint64 `json:"total"`
 }
@@ -95,10 +99,16 @@ type RunAnalysis struct {
 	MinPop           int               `json:"min_pop"`
 	MinPopTick       uint64            `json:"min_pop_tick"`
 	MinPopSeason     string            `json:"min_pop_season"`
+	MinPopWeather    string            `json:"min_pop_weather,omitempty"`
 	FinalPop         int               `json:"final_pop"`
 	FinalTick        uint64            `json:"final_tick"`
 	FinalDay         uint64            `json:"final_day"`
 	FinalSeason      string            `json:"final_season"`
+	FinalWeather     string            `json:"final_weather,omitempty"`
+	HasWeather       bool              `json:"has_weather,omitempty"`
+	MildShare        float64           `json:"mild_share,omitempty"`
+	RainShare        float64           `json:"rain_share,omitempty"`
+	DroughtShare     float64           `json:"drought_share,omitempty"`
 	YearsElapsed     float64           `json:"years_elapsed"`
 	MaxGen           uint32            `json:"max_gen"`
 	OldestAge        uint64            `json:"oldest_age"`
@@ -192,6 +202,7 @@ func LoadRunDetail(baseDir, runID, activeRunDir string, maxPoints int, fromTick,
 	if err != nil {
 		return RunDetail{}, err
 	}
+	backfillClimateFields(meta, rows)
 	events, err := readRunEvents(filepath.Join(runDir, eventsFileName))
 	if err != nil {
 		return RunDetail{}, err
@@ -345,6 +356,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	var winterSpeedSum, summerSpeedSum float64
 	var winterHuddleSum, summerHuddleSum float64
 	var winterCount, summerCount int
+	var mildCount, rainCount, droughtCount int
 	var noonCoverSum, noonSpeedSum, nightCoverSum, nightSpeedSum float64
 	var noonCount, nightCount int
 	var clusterSum, huddleSum float64
@@ -355,7 +367,17 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		a.Deaths.Starvation += r.DeathsStarveDelta
 		a.Deaths.Predation += r.DeathsPredDelta
 		a.Deaths.Danger += r.DeathsDangerDelta
+		a.Deaths.Illness += r.DeathsIllnessDelta
 		a.Deaths.OldAge += r.DeathsOldAgeDelta
+
+		switch r.Weather {
+		case "Mild":
+			mildCount++
+		case "Rain":
+			rainCount++
+		case "Drought":
+			droughtCount++
+		}
 
 		if r.Pop > a.PeakPop {
 			a.PeakPop = r.Pop
@@ -365,6 +387,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 			a.MinPop = r.Pop
 			a.MinPopTick = r.Tick
 			a.MinPopSeason = r.Season
+			a.MinPopWeather = r.Weather
 		}
 		if r.MaxGen > a.MaxGen {
 			a.MaxGen = r.MaxGen
@@ -433,13 +456,21 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	if a.MinPop == math.MaxInt {
 		a.MinPop = 0
 	}
-	a.Deaths.Total = a.Deaths.Starvation + a.Deaths.Predation + a.Deaths.Danger + a.Deaths.OldAge
+	a.Deaths.Total = a.Deaths.Starvation + a.Deaths.Predation + a.Deaths.Danger + a.Deaths.Illness + a.Deaths.OldAge
 
 	last := rows[len(rows)-1]
 	a.FinalPop = last.Pop
 	a.FinalTick = last.Tick
 	a.FinalDay = last.Day
 	a.FinalSeason = last.Season
+	a.FinalWeather = last.Weather
+	if weatherTotal := mildCount + rainCount + droughtCount; weatherTotal > 0 {
+		a.HasWeather = true
+		wt := float64(weatherTotal)
+		a.MildShare = float64(mildCount) / wt
+		a.RainShare = float64(rainCount) / wt
+		a.DroughtShare = float64(droughtCount) / wt
+	}
 	a.YearsElapsed = roundFloat(float64(last.Tick)/float64(seasonCycle), 2)
 	if last.Pop == 0 {
 		a.CollapseSeason, a.CollapseDeaths, _, _ = computeCollapseWindow(rows)
@@ -500,7 +531,7 @@ func buildBehaviorInsights(
 	// 1. Outcome / extinction post-mortem or survival summary.
 	if last.Pop == 0 {
 		collapseSeason, winDeaths, startIdx, peakBefore := computeCollapseWindow(rows)
-		topCause, topPct := dominantDeathCause(winDeaths.Starvation, winDeaths.Predation, winDeaths.Danger, winDeaths.OldAge)
+		topCause, topPct := dominantDeathCause(winDeaths)
 		insights = append(insights, BehaviorInsight{
 			Category: "outcome",
 			Title:    fmt.Sprintf("Extinction at tick %d (%s)", last.Tick, last.Season),
@@ -652,9 +683,16 @@ func buildBehaviorInsights(
 		if first.AvgVisionDeg > 0 && math.Abs(lastLiving.AvgVisionDeg-first.AvgVisionDeg) >= meaningfulVisionDriftDeg {
 			dir := "narrowed (longer range)"
 			if lastLiving.AvgVisionDeg > first.AvgVisionDeg {
-				dir = "widened (panoramic)"
+				dir = "widened (broader cone)"
 			}
-			evoParts = append(evoParts, fmt.Sprintf("vision cone %s %.0f° -> %.0f°", dir, first.AvgVisionDeg, lastLiving.AvgVisionDeg))
+			evoParts = append(evoParts, fmt.Sprintf("per-eye cone %s %.0f° -> %.0f°", dir, first.AvgVisionDeg, lastLiving.AvgVisionDeg))
+		}
+		if first.AvgEyeAngleDeg > 0 && math.Abs(lastLiving.AvgEyeAngleDeg-first.AvgEyeAngleDeg) >= meaningfulVisionDriftDeg {
+			dir := "converged (binocular front)"
+			if lastLiving.AvgEyeAngleDeg > first.AvgEyeAngleDeg {
+				dir = "diverged (lateral/rear awareness)"
+			}
+			evoParts = append(evoParts, fmt.Sprintf("eye placement %s ±%.0f° -> ±%.0f°", dir, first.AvgEyeAngleDeg, lastLiving.AvgEyeAngleDeg))
 		}
 		if lastLiving.RecurrentShare >= meaningfulRecurrentShare {
 			evoParts = append(evoParts, fmt.Sprintf("%.0f%% of brains use recurrent working memory (avg %.2f recurrent edges)", lastLiving.RecurrentShare*100, lastLiving.AvgRecurrent))
@@ -696,27 +734,31 @@ func computeCollapseWindow(rows []TelemetryRow) (season string, deaths DeathTota
 		deaths.Starvation += r.DeathsStarveDelta
 		deaths.Predation += r.DeathsPredDelta
 		deaths.Danger += r.DeathsDangerDelta
+		deaths.Illness += r.DeathsIllnessDelta
 		deaths.OldAge += r.DeathsOldAgeDelta
 	}
-	deaths.Total = deaths.Starvation + deaths.Predation + deaths.Danger + deaths.OldAge
+	deaths.Total = deaths.Starvation + deaths.Predation + deaths.Danger + deaths.Illness + deaths.OldAge
 	return rows[anchor].Season, deaths, startIdx, peakBefore
 }
 
-func dominantDeathCause(starve, pred, danger, oldAge uint64) (string, int) {
-	total := starve + pred + danger + oldAge
+func dominantDeathCause(d DeathTotals) (string, int) {
+	total := d.Starvation + d.Predation + d.Danger + d.Illness + d.OldAge
 	if total == 0 {
 		return "unknown causes", 0
 	}
 	bestName := "starvation"
-	bestVal := starve
-	if pred > bestVal {
-		bestName, bestVal = "predation", pred
+	bestVal := d.Starvation
+	if d.Predation > bestVal {
+		bestName, bestVal = "predation", d.Predation
 	}
-	if danger > bestVal {
-		bestName, bestVal = "hazards", danger
+	if d.Danger > bestVal {
+		bestName, bestVal = "hazards", d.Danger
 	}
-	if oldAge > bestVal {
-		bestName, bestVal = "old age", oldAge
+	if d.Illness > bestVal {
+		bestName, bestVal = "illness", d.Illness
+	}
+	if d.OldAge > bestVal {
+		bestName, bestVal = "old age", d.OldAge
 	}
 	return bestName, int(math.Round(float64(bestVal) / float64(total) * 100))
 }
@@ -751,6 +793,41 @@ func downsampleTelemetry(rows []TelemetryRow, events []RunEvent, maxPoints int) 
 		}
 	}
 	return out
+}
+
+// backfillClimateFields populates derived climate metrics on legacy telemetry files
+// (pre-weather runs or pre-ambient_cold runs) without overwriting recorded values.
+func backfillClimateFields(meta RunMeta, rows []TelemetryRow) {
+	if len(rows) == 0 {
+		return
+	}
+	hasRecordedCold := false
+	for i := range rows {
+		if rows[i].AmbientCold > 0 {
+			hasRecordedCold = true
+			break
+		}
+	}
+	dayCycle := meta.Config.World.DayCycleTicks
+	seasonCycle := meta.Config.World.SeasonCycleTicks
+	for i := range rows {
+		r := &rows[i]
+		if !hasRecordedCold {
+			_, _, _, _, _, _, _, cold := simulation.ClimateAtTick(r.Tick, dayCycle, seasonCycle)
+			r.AmbientCold = cold
+		}
+		if r.Weather != "" {
+			if r.WeatherFactor <= 0 {
+				wk, _ := world.ParseWeatherKind(r.Weather)
+				r.WeatherFactor = wk.GrowthFactor()
+			}
+			if r.ClimateGrowth <= 0 {
+				r.ClimateGrowth = world.CombinedClimateGrowth(r.SeasonGrowth, r.WeatherFactor)
+			}
+		} else if r.ClimateGrowth <= 0 {
+			r.ClimateGrowth = r.SeasonGrowth
+		}
+	}
 }
 
 func readRunMeta(runDir string) (RunMeta, error) {

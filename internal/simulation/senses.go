@@ -3,6 +3,7 @@ package simulation
 import (
 	"math"
 
+	"github.com/tdinucci/primordial/internal/genetics"
 	"github.com/tdinucci/primordial/internal/organism"
 	"github.com/tdinucci/primordial/internal/world"
 )
@@ -21,9 +22,9 @@ const (
 	coverThermalShieldFrac = 0.70 // Cover cuts felt chill by up to 70%
 )
 
-// buildInputs fills the 20 raw physical sensory channels for one organism:
-// 9 compound-eye RGB values (3 sectors, dimmed by darkness/shade), 8 left/right antennae
-// chemicals (4 plumes), and 3 body sensations.
+// buildInputs fills the 23 raw physical sensory channels for one organism:
+// 12 compound-eye RGB values (2 eyes x 2 sectors, dimmed by darkness/shade), 8 left/right
+// antennae chemicals (4 plumes), and 3 body sensations.
 func (e *Engine) buildInputs(
 	selfIdx int,
 	o *organism.Organism,
@@ -31,13 +32,16 @@ func (e *Engine) buildInputs(
 ) [organism.NumInputs]float64 {
 	var inputs [organism.NumInputs]float64
 
-	// 1. Compound-eye vision: 3 angular sectors (left, ahead, right) x (Red, Green, Blue),
+	// 1. Two-eye compound vision: 4 angular sectors (L-outer, L-inner, R-inner, R-outer) x RGB,
 	// scaled by local ambient light (faint moonlight floor at night; dimmed 65% in cover).
+	// Converged eyes overlap in front with binocular range boost; wide-set eyes open a frontal blind spot.
 	ambientLight := organism.NightLightFloor + (1.0-organism.NightLightFloor)*clamp01(daylight)
 	localLight := clamp01(ambientLight * (1.0 - coverShadeFrac*coverFactor))
 	orgVision := o.VisionRange(visionRange, daylight)
-	halfFOV := o.Genome.VisionAngle * 0.5
-	eyeR, eyeG, eyeB := e.senseCompoundEye(selfIdx, o, orgVision, halfFOV, localLight)
+	binoVision := o.BinocularVisionRange(visionRange, daylight)
+	halfEyeCone := clamp01(o.Genome.VisionAngle/genetics.MaxVisionAngle) * genetics.MaxVisionAngle * 0.5
+	eyeAngle := clamp01(o.Genome.EyeAngle/genetics.MaxEyeAngle) * genetics.MaxEyeAngle
+	eyeR, eyeG, eyeB := e.senseCompoundEye(selfIdx, o, orgVision, binoVision, halfEyeCone, eyeAngle, localLight)
 	for s := 0; s < world.NumVisionSectors; s++ {
 		inputs[organism.InputEyeRedStart+s] = eyeR[s]
 		inputs[organism.InputEyeGreenStart+s] = eyeG[s]
@@ -66,72 +70,107 @@ func (e *Engine) buildInputs(
 }
 
 // senseCompoundEye projects visible objects (plants, corpses, other organisms, cover, rocks,
-// hazards) onto 3 angular sectors using a simple 1D nearest-object depth buffer per sector.
+// hazards) onto 4 angular sectors across two independent eye cones (left eye centered at -eyeAngle,
+// right eye centered at +eyeAngle, each spanning 2*halfEyeCone).
+//
+// Sector layout:
+//   - 0: Left eye outer  [-eyeAngle - halfEyeCone, -eyeAngle]
+//   - 1: Left eye inner  [-eyeAngle, -eyeAngle + halfEyeCone]
+//   - 2: Right eye inner [+eyeAngle - halfEyeCone, +eyeAngle]
+//   - 3: Right eye outer [+eyeAngle, +eyeAngle + halfEyeCone]
+//
+// When eyeAngle < halfEyeCone, the two cones overlap ahead (forward binocular stereo zone
+// granting binoRange). When eyeAngle > halfEyeCone, a frontal blind spot opens directly ahead.
 func (e *Engine) senseCompoundEye(
 	selfIdx int,
 	self *organism.Organism,
-	maxRange, halfFOV, localLight float64,
+	maxRange, binoRange, halfEyeCone, eyeAngle, localLight float64,
 ) (eyeR, eyeG, eyeB [world.NumVisionSectors]float64) {
-	if maxRange <= 0 || halfFOV <= 0 || localLight <= 0 {
+	if maxRange <= 0 || halfEyeCone <= 0 || localLight <= 0 {
 		return
+	}
+
+	binoHalf := math.Max(0, halfEyeCone-eyeAngle)
+	queryRange := maxRange
+	if binoHalf > 0 && binoRange > queryRange {
+		queryRange = binoRange
 	}
 
 	var bestDist [world.NumVisionSectors]float64
 	for s := range bestDist {
-		bestDist[s] = maxRange + 1.0
+		bestDist[s] = queryRange + 1.0
 	}
 
-	invRange := 1.0 / maxRange
-	invFOV := 1.0 / (2.0 * halfFOV)
-	secWidth := (2.0 * halfFOV) / float64(world.NumVisionSectors)
-	halfSec := secWidth * 0.5
-
-	recordHit := func(sec int, dist, r, g, b float64) {
-		if dist >= bestDist[sec] {
+	recordHit := func(sec int, dist, effRange, r, g, b float64) {
+		if dist > effRange || dist >= bestDist[sec] {
 			return
 		}
 		bestDist[sec] = dist
-		prox := clamp01(1.0-dist*invRange) * localLight
+		prox := clamp01(1.0-dist/effRange) * localLight
 		eyeR[sec] = clamp01(r * prox)
 		eyeG[sec] = clamp01(g * prox)
 		eyeB[sec] = clamp01(b * prox)
 	}
 
-	sectorForAngle := func(rel float64) (int, bool) {
-		if math.Abs(rel) > halfFOV {
-			return 0, false
+	// classifyAngle maps a relative angle to left-eye sector (0/1 or -1), right-eye sector (2/3 or -1),
+	// and effective range (binoRange inside forward binocular overlap, else maxRange).
+	classifyAngle := func(rel float64) (secL, secR int, effRange float64) {
+		secL, secR = -1, -1
+		dL := wrapAngle(rel + eyeAngle)
+		if math.Abs(dL) <= halfEyeCone {
+			if dL < 0 {
+				secL = 0
+			} else {
+				secL = 1
+			}
 		}
-		sec := int((rel + halfFOV) * invFOV * float64(world.NumVisionSectors))
-		if sec < 0 {
-			sec = 0
-		} else if sec >= world.NumVisionSectors {
-			sec = world.NumVisionSectors - 1
+		dR := wrapAngle(rel - eyeAngle)
+		if math.Abs(dR) <= halfEyeCone {
+			if dR < 0 {
+				secR = 2
+			} else {
+				secR = 3
+			}
 		}
-		return sec, true
+		if binoHalf > 0 && math.Abs(rel) <= binoHalf {
+			effRange = binoRange
+		} else {
+			effRange = maxRange
+		}
+		return secL, secR, effRange
 	}
 
 	// 1. Plants and corpses (line of sight blocked by rocks and cover boundaries).
-	e.world.VisitFoodInRange(self.X, self.Y, maxRange, func(f world.Food) {
+	e.world.VisitFoodInRange(self.X, self.Y, queryRange, func(f world.Food) {
 		dx, dy := e.world.Delta(self.X, self.Y, f.X, f.Y)
 		dist := math.Hypot(dx, dy)
 		rel := wrapAngle(math.Atan2(dy, dx) - self.Heading)
-		sec, ok := sectorForAngle(rel)
-		if !ok || dist >= bestDist[sec] {
+		secL, secR, effRange := classifyAngle(rel)
+		if (secL < 0 && secR < 0) || dist > effRange {
+			return
+		}
+		improves := (secL >= 0 && dist < bestDist[secL]) || (secR >= 0 && dist < bestDist[secR])
+		if !improves {
 			return
 		}
 		if !e.world.HasLineOfSight(self.X, self.Y, f.X, f.Y) {
 			return
 		}
+		r, g, b := plantColorR, plantColorG, plantColorB
 		if f.Corpse {
-			recordHit(sec, dist, corpseColorR, corpseColorG, corpseColorB)
-		} else {
-			recordHit(sec, dist, plantColorR, plantColorG, plantColorB)
+			r, g, b = corpseColorR, corpseColorG, corpseColorB
+		}
+		if secL >= 0 {
+			recordHit(secL, dist, effRange, r, g, b)
+		}
+		if secR >= 0 {
+			recordHit(secR, dist, effRange, r, g, b)
 		}
 	})
 
 	// 2. Other living organisms (pure body color + physical size prominence).
-	rangeSq := maxRange * maxRange
-	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
+	queryRangeSq := queryRange * queryRange
+	e.orgGrid.VisitRange(self.X, self.Y, queryRange, func(otherIdx int) {
 		if otherIdx == selfIdx {
 			return
 		}
@@ -141,13 +180,17 @@ func (e *Engine) senseCompoundEye(
 		}
 		dx, dy := e.world.Delta(self.X, self.Y, other.X, other.Y)
 		d2 := dx*dx + dy*dy
-		if d2 > rangeSq {
+		if d2 > queryRangeSq {
 			return
 		}
 		dist := math.Sqrt(d2)
 		rel := wrapAngle(math.Atan2(dy, dx) - self.Heading)
-		sec, ok := sectorForAngle(rel)
-		if !ok || dist >= bestDist[sec] {
+		secL, secR, effRange := classifyAngle(rel)
+		if (secL < 0 && secR < 0) || dist > effRange {
+			return
+		}
+		improves := (secL >= 0 && dist < bestDist[secL]) || (secR >= 0 && dist < bestDist[secR])
+		if !improves {
 			return
 		}
 		if !e.world.HasLineOfSight(self.X, self.Y, other.X, other.Y) {
@@ -155,10 +198,22 @@ func (e *Engine) senseCompoundEye(
 		}
 		r, g, b := other.BodyColor()
 		sizeScale := 0.75 + 0.25*other.Radius()
-		recordHit(sec, dist, r*sizeScale, g*sizeScale, b*sizeScale)
+		if secL >= 0 {
+			recordHit(secL, dist, effRange, r*sizeScale, g*sizeScale, b*sizeScale)
+		}
+		if secR >= 0 {
+			recordHit(secR, dist, effRange, r*sizeScale, g*sizeScale, b*sizeScale)
+		}
 	})
 
 	// 3. Large terrain features: cover canopies, rock barriers, and glowing hazard zones.
+	secHalf := halfEyeCone * 0.5
+	secCenters := [world.NumVisionSectors]float64{
+		wrapAngle(-eyeAngle - secHalf),
+		wrapAngle(-eyeAngle + secHalf),
+		wrapAngle(eyeAngle - secHalf),
+		wrapAngle(eyeAngle + secHalf),
+	}
 	projectZones := func(zones []world.Zone, r, g, b float64, useDangerFade bool) {
 		for _, z := range zones {
 			zdx, zdy := e.world.Delta(self.X, self.Y, z.X, z.Y)
@@ -167,7 +222,7 @@ func (e *Engine) senseCompoundEye(
 				continue
 			}
 			edgeDist := math.Max(0, centerDist-z.Radius)
-			if edgeDist > maxRange {
+			if edgeDist > queryRange {
 				continue
 			}
 			fade := 1.0
@@ -179,10 +234,14 @@ func (e *Engine) senseCompoundEye(
 			}
 			rel := wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
 			angSpan := math.Asin(math.Min(1.0, z.Radius/centerDist))
+			zoneInBino := binoHalf > 0 && math.Abs(rel) <= angSpan+binoHalf
 			for sec := 0; sec < world.NumVisionSectors; sec++ {
-				secCenter := -halfFOV + (float64(sec)+0.5)*secWidth
-				if math.Abs(wrapAngle(secCenter-rel)) <= angSpan+halfSec {
-					recordHit(sec, edgeDist, r*fade, g*fade, b*fade)
+				if math.Abs(wrapAngle(secCenters[sec]-rel)) <= angSpan+secHalf {
+					secRange := maxRange
+					if zoneInBino && math.Abs(secCenters[sec]) <= secHalf+binoHalf {
+						secRange = binoRange
+					}
+					recordHit(sec, edgeDist, secRange, r*fade, g*fade, b*fade)
 				}
 			}
 		}

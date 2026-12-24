@@ -89,8 +89,14 @@ func main() {
 					oc = sp.Count
 				}
 			}
-			fmt.Printf("tick=%-6d %s%-2d(%s) H=%-4d S=%-3d P=%-3d O=%-3d diet=%.0f/%.0f/%.0f food=%d/%d gen=%-3d hid=%.2f lin=%-3d\n",
-				snap.Tick, phaseTag, snap.DayNumber, snap.Season[:seasonAbbrevLen], hc, sc, pc, oc,
+			wTag := "Mld"
+			if snap.Weather == "Rain" {
+				wTag = "Ran"
+			} else if snap.Weather == "Drought" {
+				wTag = "Dry"
+			}
+			fmt.Printf("tick=%-6d %s%-2d(%s/%s) H=%-4d S=%-3d P=%-3d O=%-3d diet=%.0f/%.0f/%.0f food=%d/%d gen=%-3d hid=%.2f lin=%-3d\n",
+				snap.Tick, phaseTag, snap.DayNumber, snap.Season[:seasonAbbrevLen], wTag, hc, sc, pc, oc,
 				s.AvgHerbivory*100, s.AvgCarrion*100, s.AvgCarnivory*100,
 				s.FoodCount, s.CorpseCount, s.MaxGeneration, s.AvgHiddenNeurons, s.DistinctLineages)
 		}

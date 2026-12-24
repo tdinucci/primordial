@@ -26,7 +26,7 @@
       baseMaxEnergy: p.max_energy || 280.0,
       visionRange: p.vision_range || 28.0,
       maxSpeed: p.max_speed || 2.0,
-      initialNeurons: b.initial_neurons || 23,
+      initialNeurons: b.initial_neurons || 26,
       fromRun: Boolean(cfg),
     };
   }
@@ -611,27 +611,32 @@
     });
   }
 
-  // 2E. Eye FOV vs. Vision Range & Energy Cost (0 deg blind .. 360 deg panoramic)
+  // 2E. Two-Eye Cone Width vs. Monocular/Binocular Range & Energy Cost (0° blind .. 140°/eye)
   function renderVisionChart(rc) {
     const ch = initOrGetChart("ref-chart-vision");
     if (!ch) return;
 
+    const maxDeg = 140;
+    const maxRad = (maxDeg * Math.PI) / 180;
+    const refRad = Math.PI * 0.5;
     const rawFov = (rad) => {
       if (rad <= 0) return 0;
-      return Math.pow(rad / (rad + 0.18), 1.35) * Math.pow(Math.PI / (rad + 0.14), 0.72);
+      return Math.pow(rad / (rad + 0.18), 1.35) * Math.pow(refRad / (rad + 0.14), 0.72);
     };
-    const normAtPi = rawFov(Math.PI);
+    const normAtRef = rawFov(refRad);
 
-    const rangeUnits = [];
+    const monoRange = [];
+    const binoRange = [];
     const eyeCost = [];
 
-    for (let deg = 0; deg <= 360; deg += 5) {
+    for (let deg = 0; deg <= maxDeg; deg += 2) {
       const rad = (deg * Math.PI) / 180;
-      const fovScale = rawFov(rad) / normAtPi;
+      const fovScale = rawFov(rad) / normAtRef;
       const dist = rc.visionRange * fovScale;
-      const fovFrac = clamp(rad / (2 * Math.PI), 0, 1.0);
+      const fovFrac = clamp(rad / Math.PI, 0, 1.0);
       const cost = 0.06 * fovFrac;
-      rangeUnits.push([deg, Number(dist.toFixed(1))]);
+      monoRange.push([deg, Number(dist.toFixed(1))]);
+      binoRange.push([deg, Number((dist * 1.30).toFixed(1))]);
       eyeCost.push([deg, Number(cost.toFixed(4))]);
     }
 
@@ -644,23 +649,25 @@
         if (!params.length) return "";
         const deg = params[0].value[0];
         const dist = Number(params[0].value[1]);
-        const mult = (dist / rc.visionRange).toFixed(2);
-        const cost = params[1] ? Number(params[1].value[1]).toFixed(4) : "—";
-        const archetype = deg === 0 ? "Blind (0 eye upkeep)" : deg < 10 ? "Vestigial Eye" : deg < 95 ? "Narrow Predator Optics" : deg > 230 ? "Wide Herbivore Awareness" : "Balanced Cone";
+        const bino = params[1] ? Number(params[1].value[1]) : dist * 1.30;
+        const cost = params[2] ? Number(params[2].value[1]).toFixed(4) : "—";
+        const archetype = deg === 0 ? "Blind (0 eye upkeep)" : deg < 15 ? "Vestigial Eye" : deg < 65 ? "Narrow Predator Cone" : deg > 110 ? "Wide Panoramic Eye" : "Balanced Cone";
         return (
-          `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>FOV ${deg}°</strong> · ${archetype}</div>` +
-          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Daylight Vision Range</span><strong class="mono">${dist.toFixed(1)}u (${mult}×)</strong></div>` +
+          `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Per-Eye Cone ${deg}°</strong> · ${archetype}</div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Monocular Range</span><strong class="mono">${dist.toFixed(1)}u (${(dist / rc.visionRange).toFixed(2)}×)</strong></div>` +
+          `<div style="display:flex;justify-content:space-between;gap:14px"><span>Binocular Overlap (+30%)</span><strong class="mono">${bino.toFixed(1)}u</strong></div>` +
           `<div style="display:flex;justify-content:space-between;gap:14px"><span>Eye Upkeep Cost</span><strong class="mono">${cost} / tick</strong></div>`
         );
       }),
-      xAxis: baseAxisStyle({ min: 0, max: 360, splitLine: false, formatter: (v) => `${v}°` }),
+      xAxis: baseAxisStyle({ min: 0, max: maxDeg, splitLine: false, formatter: (v) => `${v}°` }),
       yAxis: [
         baseAxisStyle({ min: 0, formatter: (v) => `${v}u` }),
         baseAxisStyle({ min: 0, max: 0.065, color: "#f59e0b", splitLine: false, formatter: (v) => v.toFixed(3) }),
       ],
       series: [
-        { name: "Daylight Vision Range", type: "line", showSymbol: false, data: rangeUnits, lineStyle: { color: "#38bdf8", width: 2.2 }, itemStyle: { color: "#38bdf8" } },
-        { name: "Eye Energy Cost / Tick", type: "line", yAxisIndex: 1, showSymbol: false, data: eyeCost, lineStyle: { color: "#f59e0b", width: 1.9, type: "dashed" }, itemStyle: { color: "#f59e0b" } },
+        { name: "Monocular Range", type: "line", showSymbol: false, data: monoRange, lineStyle: { color: "#38bdf8", width: 2.2 }, itemStyle: { color: "#38bdf8" } },
+        { name: "Binocular (+30%)", type: "line", showSymbol: false, data: binoRange, lineStyle: { color: "#34d399", width: 1.7, type: "dotted" }, itemStyle: { color: "#34d399" } },
+        { name: "Eye Cost / Tick", type: "line", yAxisIndex: 1, showSymbol: false, data: eyeCost, lineStyle: { color: "#f59e0b", width: 1.8, type: "dashed" }, itemStyle: { color: "#f59e0b" } },
       ],
     });
   }
@@ -674,7 +681,8 @@
     const traits = [
       ["Metabolism", "0.24", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
       ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
-      ["VisionAngle", "99° – 261°", "0° – 360° (geometry)", "2.0× rate, σ = 16°", "Diffraction-limited optics: narrow cones boost range; 0° evolves blind eyes with 0 upkeep; 360° watches all around."],
+      ["VisionAngle", "70° – 120° / eye", "0° – 140° / eye", "2.0× rate, σ = 12.6°", "Per-eye diffraction-limited cone width: narrower cones boost range & cut upkeep; 0° evolves blind eyes."],
+      ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
       ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves and mandible bite power."],
       ["ReproductionThreshold", "175", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division."],
@@ -682,7 +690,7 @@
       ["LearningRate", "0.01", "≥ 0 (uncapped)", "σ = 0.005", "Hebbian plasticity gain with smooth homeostatic synaptic damping."],
       ["ForgetRate", "0.001", "0.00 – 1.00", "σ = 0.001", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],
       ["Neuron Biases", "±0.35", "Unbounded (tanh saturates)", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons."],
-      ["Brain Topology", "23n (20 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
+      ["Brain Topology", "26n (23 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
     ];
 
     tbody.innerHTML = traits
