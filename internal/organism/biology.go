@@ -12,13 +12,7 @@ const (
 	// Ecological niche classification threshold (purely for metrics & UI).
 	nicheSpecialistThreshold = 0.55
 
-	// Lifecycle scaling: nymphs start smaller/weaker; elders taper down after 70% BioAge.
-	defaultBodySize        = 1.0
-	nymphMinScale          = 0.55 // growthScale = 0.55 + 0.45*Maturity
-	elderMinVitality       = 0.40 // Vitality tapers 1.0 -> 0.40 over final 30% of MaxBioAge
-	elderMinPerfScale      = 0.40 // vitalityScale = 0.40 + 0.60*Vitality
-	fragilityPenalty       = 0.35 // Extra damage vulnerability for nymphs, elders, and dormant insects
-	senescenceMetabPenalty = 0.35
+	defaultBodySize = 1.0
 
 	// Body-size allometry exponents.
 	bodySizeEnergyExponent = 1.30
@@ -26,77 +20,55 @@ const (
 	bodySizeMetabExponent  = 1.35
 	bodySizeTurnExponent   = 0.35
 
-	// Diet morphology & trait weights.
-	carrionEnergyWeight   = 1.08
-	carnivoreEnergyWeight = 1.25
-	carrionRadiusBonus    = 0.10
-	carnivoreRadiusBonus  = 0.35
-	carrionSpeedWeight    = 1.06
-	carnivoreSpeedWeight  = 1.15
-	carrionVisionWeight   = 1.15
-	carnivoreVisionWeight = 1.14
+	// Pace-of-life metabolic trade-off exponents (relative to DefaultMetabolism = 0.24):
+	// higher metabolism grants faster movement, bite power, and cold resistance —
+	// paid for by higher energy burn and faster BioAge wear.
+	metabSpeedExponent  = 0.35
+	metabBiteExponent   = 0.25
+	metabWarmthExponent = 0.35
 
-	// Compound-eye optics & olfaction curves.
-	minVisionAngleRad        = 0.35
-	visionFOVExponent        = 0.58
-	visionRangeScaleMin      = 0.60
-	visionRangeScaleMax      = 2.20
-	nightVisionFloor         = 0.08
-	carrionNightVisionBonus  = 0.14
-	predatorNightVisionBonus = 0.22
-	baseScentFraction        = 0.12
-	carrionScentScale        = 1.55
-	carrionScentExponent     = 1.15
-	minEyeFOVFraction        = 0.05
+	// Physical compound-eye optics (uniform across all diets; no hard angle floor or range cap).
+	eyeApertureRad        = 0.18
+	eyeApertureExponent   = 1.35
+	eyeAcuitySofteningRad = 0.14
+	eyeAcuityExponent     = 0.72
 
 	// Digestion, mandible bite power, and carcass drop curves.
-	dietDigestionExponent = 1.38
-	plantEfficiencyMax    = 1.06
-	corpseEfficiencyMax   = 1.45
-	meatEfficiencyMax     = 1.35
-	biteDamageMax         = 116.0
-	biteDamageExponent    = 1.35
-	predatedCorpseBase    = 24.0
-	predatedCorpsePerSize = 14.0
-	naturalCorpseBase     = 30.0
-	naturalCorpsePerSize  = 24.0
+	dietDigestionExponent  = 1.38
+	plantEfficiencyMax     = 1.06
+	corpseEfficiencyMax    = 1.45
+	meatEfficiencyMax      = 1.35
+	biteDamageMax          = 116.0
+	biteDamageExponent     = 1.35
+	predatedCorpseBase     = 24.0
+	predatedCorpsePerSize  = 14.0
+	naturalCorpseBase      = 30.0
+	naturalCorpsePerSize   = 24.0
 
-	// Locomotion, stamina, neural/eye upkeep, and exposed chill stress.
-	sprintingDisplayThreshold = 0.15
-	speedSmoothingPrev        = 0.60
-	speedSmoothingTarget      = 0.40
-	staminaRestSpeedCutoff    = 0.50
-	staminaRestRecoveryBonus  = 0.40
-	hiddenNeuronCost          = 0.0006
-	connectionCost            = 0.0005
-	eyeCostFactor             = 0.06
-	movementCostFactor        = 0.22
-	carrionUpkeepRate         = 0.006
-	carnivoreUpkeepRate       = 0.04
-	carnivoreUpkeepExponent   = 1.85
-	coldSensBase              = 0.28
-	coldSensCarnivoryScale    = 0.32
-	coldSensCarnivoryExponent = 1.40
-	coldSizeHeatLossExponent  = 0.80 // Smaller insect bodies chill faster when exposed (surface-area-to-volume)
+	// Locomotion, neural/eye upkeep, and exposed chill stress.
+	speedSmoothingPrev       = 0.60
+	speedSmoothingTarget     = 0.40
+	movementCostFactor       = 0.25
+	movementCostExponent     = 2.5
+	hiddenNeuronCost         = 0.0012
+	brainNeuronCostExponent  = 1.20   // Super-linear metabolic geometry for larger brains
+	connectionCost           = 0.0005
+	brainConnCostExponent    = 1.15   // Super-linear axonal/wiring volume cost
+	firingCostPerNeuron      = 0.0004 // Activity-dependent ATP cost proportional to |activation|
+	brainBodySizeExponent    = 0.75   // Haller's rule: smaller bodies pay higher relative neural cost
+	eyeCostFactor            = 0.06
+	coldSizeHeatLossExponent = 0.80 // Smaller bodies chill faster when exposed (surface-area-to-volume)
 
-	// Reproduction energy shares and thresholds.
-	asexualChildEnergyFrac       = 0.45
-	asexualOverheadFrac          = 0.05
-	sexualInitiatorThresholdFrac = 0.85
-	sexualPartnerThresholdFrac   = 0.55
-	sexualInitiatorChildFrac     = 0.28
-	sexualPartnerChildFrac       = 0.22
-	sexualInitiatorOverheadFrac  = 0.03
-	sexualPartnerOverheadFrac    = 0.02
-	childHeadingJitterRad        = 0.60
+	// Asexual reproduction energy shares.
+	reproChildEnergyFrac = 0.45
+	reproOverheadFrac    = 0.05
+	childHeadingJitter   = 0.60
 
 	// Pain sensation scaling and decay.
-	painDamageScale = 15.0 // 15 energy damage saturates Pain to 1.0
+	painDamageScale = 15.0
 	painDecayFactor = 0.65
 	painClearFloor  = 0.01
 )
-
-// --- Lifecycle & Body Scaling ---
 
 func effectiveBodySize(g genetics.Genome) float64 {
 	if g.BodySize <= 0 {
@@ -109,55 +81,22 @@ func (o *Organism) bodySize() float64 {
 	return effectiveBodySize(o.Genome)
 }
 
-func (o *Organism) growthScale() float64 {
-	return nymphMinScale + (1.0-nymphMinScale)*clamp(o.Maturity, 0, 1)
+func (o *Organism) metabolicRatio() float64 {
+	m := o.Genome.Metabolism
+	if m <= 0 {
+		m = DefaultMetabolism
+	}
+	return m / DefaultMetabolism
 }
 
-func (o *Organism) vitalityScale() float64 {
-	return elderMinPerfScale + (1.0-elderMinPerfScale)*o.Vitality()
-}
-
-// EnergyMultiplier smoothly scales energy storage capacity from continuous diet affinities.
-func EnergyMultiplier(g genetics.Genome) float64 {
-	return g.Herbivory + carrionEnergyWeight*g.Carrion + carnivoreEnergyWeight*g.Carnivory
-}
-
-// MaxEnergyForGenome calculates adult energy capacity from baseMaxEnergy, BodySize, and diet.
+// MaxEnergyForGenome calculates energy capacity purely from baseMaxEnergy and BodySize.
 func MaxEnergyForGenome(baseMaxEnergy float64, g genetics.Genome) float64 {
-	size := effectiveBodySize(g)
-	return baseMaxEnergy * math.Pow(size, bodySizeEnergyExponent) * EnergyMultiplier(g)
+	return baseMaxEnergy * math.Pow(effectiveBodySize(g), bodySizeEnergyExponent)
 }
 
 // MaxBioAgeForGenome returns the metabolic-wear lifespan budget scaled by BodySize.
 func MaxBioAgeForGenome(g genetics.Genome) float64 {
-	size := effectiveBodySize(g)
-	return BaseBioAgeBudget * math.Pow(size, bodySizeBioAgeExponent)
-}
-
-// LifeFraction returns BioAge / MaxBioAge in [0, 1+].
-func (o *Organism) LifeFraction() float64 {
-	if o.MaxBioAge <= 0 {
-		return 0
-	}
-	return o.BioAge / o.MaxBioAge
-}
-
-// Vitality returns 1.0 before SenescenceStartFrac (70% of MaxBioAge), then tapers smoothly to elderMinVitality.
-func (o *Organism) Vitality() float64 {
-	frac := o.LifeFraction()
-	if frac <= SenescenceStartFrac {
-		return 1.0
-	}
-	t := clamp((frac-SenescenceStartFrac)/(1.0-SenescenceStartFrac), 0, 1)
-	return 1.0 - (1.0-elderMinVitality)*t
-}
-
-// Vulnerability returns incoming damage scaling (>1.0 for fragile nymphs, elders, or deeply dormant insects).
-func (o *Organism) Vulnerability() float64 {
-	return 1.0 +
-		fragilityPenalty*(1.0-clamp(o.Maturity, 0, 1)) +
-		fragilityPenalty*(1.0-o.Vitality()) +
-		fragilityPenalty*clamp(o.Dormancy, 0, 1)
+	return BaseBioAgeBudget * math.Pow(effectiveBodySize(g), bodySizeBioAgeExponent)
 }
 
 // Niche returns this organism's derived ecological classification.
@@ -165,17 +104,13 @@ func (o *Organism) Niche() Niche {
 	return ClassifyDiet(o.Genome.Herbivory, o.Genome.Carrion, o.Genome.Carnivory)
 }
 
-// IsAdult reports whether the insect has completed nymph maturation.
-func (o *Organism) IsAdult() bool { return o.Maturity >= 1.0 }
-
-// Radius returns physical collision radius scaled smoothly by diet bulk, BodySize, and growth.
+// Radius returns physical collision radius scaled purely by BodySize.
 func (o *Organism) Radius() float64 {
-	dietScale := 1.0 + carrionRadiusBonus*o.Genome.Carrion + carnivoreRadiusBonus*o.Genome.Carnivory
-	return BaseBodyRadius * dietScale * o.bodySize() * o.growthScale()
+	return BaseBodyRadius * o.bodySize()
 }
 
-// BodyColor returns the insect's physical RGB reflectance in [0, 1], blending smoothly across
-// diet morphology (green-teal herbivores, amber scavengers, magenta-red predators).
+// BodyColor returns the organism's physical RGB reflectance in [0, 1], blending smoothly
+// across diet weights (green-teal herbivores, amber scavengers, magenta-red predators).
 func (o *Organism) BodyColor() (r, g, b float64) {
 	h, c, p := o.Genome.Herbivory, o.Genome.Carrion, o.Genome.Carnivory
 	r = 0.15*h + 0.95*c + 0.95*p
@@ -184,32 +119,30 @@ func (o *Organism) BodyColor() (r, g, b float64) {
 	return r, g, b
 }
 
-// --- Senses ---
+// --- Optics ---
 
-// NightVisionFloor returns this organism's minimum visual range fraction in full darkness.
-// Predators and scavengers retain significantly stronger night vision than herbivores.
-func (o *Organism) NightVisionFloor() float64 {
-	return clamp(
-		nightVisionFloor+carrionNightVisionBonus*o.Genome.Carrion+predatorNightVisionBonus*o.Genome.Carnivory,
-		nightVisionFloor,
-		1.0,
-	)
+func rawEyeFOVScale(angle float64) float64 {
+	if angle <= 0 {
+		return 0
+	}
+	aperture := math.Pow(angle/(angle+eyeApertureRad), eyeApertureExponent)
+	acuity := math.Pow(math.Pi/(angle+eyeAcuitySofteningRad), eyeAcuityExponent)
+	return aperture * acuity
 }
 
-// VisionRange computes effective visual distance using a fixed-budget compound-eye trade-off
-// scaled smoothly by ambient daylight and diet optics.
+var eyeFOVNormAtPi = rawEyeFOVScale(math.Pi)
+
+// VisionRange computes effective visual distance using diffraction-limited compound-eye optics
+// (0 at 0° blindness, peaking around narrow cones, 1.0x at 180°, ~0.64x at 360°),
+// dimming smoothly down to NightLightFloor at midnight.
 func (o *Organism) VisionRange(baseRange, daylight float64) float64 {
-	angle := clamp(o.Genome.VisionAngle, minVisionAngleRad, 2*math.Pi)
-	fovScale := clamp(math.Pow(math.Pi/angle, visionFOVExponent), visionRangeScaleMin, visionRangeScaleMax)
-	nightFloor := o.NightVisionFloor()
-	lightScale := nightFloor + (1.0-nightFloor)*clamp(daylight, 0, 1)
-	dietVision := o.Genome.Herbivory + carrionVisionWeight*o.Genome.Carrion + carnivoreVisionWeight*o.Genome.Carnivory
-	return baseRange * fovScale * lightScale * dietVision
-}
-
-// ScentRange returns night-proof carrion olfaction distance scaling super-linearly with Carrion.
-func (o *Organism) ScentRange(baseRange float64) float64 {
-	return baseRange * (baseScentFraction + carrionScentScale*math.Pow(o.Genome.Carrion, carrionScentExponent))
+	angle := clamp(o.Genome.VisionAngle, 0, 2*math.Pi)
+	if angle <= 0 {
+		return 0
+	}
+	fovScale := rawEyeFOVScale(angle) / eyeFOVNormAtPi
+	lightScale := NightLightFloor + (1.0-NightLightFloor)*clamp(daylight, 0, 1)
+	return baseRange * fovScale * lightScale
 }
 
 // --- Diet, Digestion & Mandibles ---
@@ -246,40 +179,26 @@ func (o *Organism) MeatEfficiency() float64 {
 }
 
 // BiteDamage returns peak mandible attack damage ramping smoothly from 0 above DietZeroFloor,
-// scaled by BodySize, growth, vitality, and arousal (deeply dormant insects must warm up to strike at full force).
+// scaled by BodySize and metabolic power.
 func (o *Organism) BiteDamage() float64 {
 	p := dietAboveFloor(o.Genome.Carnivory)
 	if p <= 0 {
 		return 0
 	}
-	arousal := 1.0 - DormancyBitePenalty*clamp(o.Dormancy, 0, 1)
-	return biteDamageMax * math.Pow(p, biteDamageExponent) * o.bodySize() * o.growthScale() * o.vitalityScale() * arousal
+	metabPower := math.Pow(o.metabolicRatio(), metabBiteExponent)
+	return biteDamageMax * math.Pow(p, biteDamageExponent) * o.bodySize() * metabPower
 }
 
-// CorpseEnergy returns the carcass energy dropped when this insect dies.
+// CorpseEnergy returns the carcass energy dropped when this organism dies.
 func (o *Organism) CorpseEnergy(killedByPredation bool) float64 {
 	size := o.bodySize()
 	if killedByPredation {
-		return (predatedCorpseBase + predatedCorpsePerSize*size) * o.growthScale()
+		return predatedCorpseBase + predatedCorpsePerSize*size
 	}
-	return (naturalCorpseBase + naturalCorpsePerSize*size) * o.growthScale()
+	return naturalCorpseBase + naturalCorpsePerSize*size
 }
 
-// --- Dormancy, Ectotherm Chill & Social Clustering ---
-
-// TargetDormancy returns the equilibrium dormancy depth in [0, 1] for an insect given
-// its speed ratio, shelter depth, and ambient cold.
-// Warm stillness inside cover caps at shallow quiescence (DormancyWarmCap);
-// freezing winter stillness inside cover deepens smoothly into full diapause (1.0).
-func TargetDormancy(speedRatio, coverFactor, ambientCold float64) float64 {
-	cover := clamp(coverFactor, 0, 1)
-	if cover <= 0 || speedRatio >= DormancyStartSpeed {
-		return 0
-	}
-	stillness := clamp((DormancyStartSpeed-speedRatio)/(DormancyStartSpeed-DormancyFullSpeed), 0, 1)
-	coldDepth := DormancyWarmCap + (1.0-DormancyWarmCap)*clamp(ambientCold, 0, 1)
-	return cover * stillness * coldDepth
-}
+// --- Social Clustering & Chill ---
 
 // ClusterWarmth maps distance-weighted nearby neighbor body mass to a smooth
 // cold-reduction fraction in [0, ClusterWarmthMax).
@@ -290,7 +209,6 @@ func ClusterWarmth(neighborMass float64) float64 {
 	return ClusterWarmthMax * (neighborMass / (neighborMass + ClusterWarmthHalfSat))
 }
 
-// exposedColdStress returns the chill intensity in [0, 1] remaining after shelter and social clustering.
 func exposedColdStress(env Environment) float64 {
 	coldStress := clamp((env.AmbientCold-ColdStressStart)/(1.0-ColdStressStart), 0, 1)
 	exposure := 1.0 - clamp(env.CoverFactor, 0, 1)
@@ -298,98 +216,72 @@ func exposedColdStress(env Environment) float64 {
 	return coldStress * exposure * clusterShield
 }
 
-// updateDormancy shifts o.Dormancy gradually toward TargetDormancy so entering diapause
-// takes commitment (~67 ticks) and waking up requires a warm-up (~25 ticks).
-func (o *Organism) updateDormancy(speedRatio, coverFactor, ambientCold float64) {
-	target := TargetDormancy(speedRatio, coverFactor, ambientCold)
-	if target > o.Dormancy {
-		o.Dormancy = math.Min(target, o.Dormancy+DormancyEnterRate)
-	} else if target < o.Dormancy {
-		o.Dormancy = math.Max(target, o.Dormancy-DormancyWakeRate)
-	}
-}
+// --- Locomotion ---
 
-// --- Locomotion & Stamina ---
-
-func (o *Organism) moveAndUpdateStamina(thrust, turn, sprintOutput float64, env Environment) (dx, dy, speedRatio, sprintEnergy float64) {
+func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio float64) {
 	size := o.bodySize()
-	growth := o.growthScale()
-	perf := o.vitalityScale()
-
-	// Base speed reflects diet morphology, lifecycle stage, dormancy sluggishness, and ectotherm chill.
-	dietSpeed := o.Genome.Herbivory + carrionSpeedWeight*o.Genome.Carrion + carnivoreSpeedWeight*o.Genome.Carnivory
-	arousalScale := 1.0 - DormancySpeedPenalty*clamp(o.Dormancy, 0, 1)
+	metabSpeed := math.Pow(o.metabolicRatio(), metabSpeedExponent)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)
-	effectiveMaxSpeed := env.MaxSpeed * dietSpeed * growth * perf * arousalScale * chillScale
-
-	// Continuous sprint effort scaled by forward thrust and available stamina.
-	sprintIntent := sprintOutput * clamp(thrust, 0, 1)
-	staminaAvail := clamp(o.Stamina/ExhaustionRecoverMin, 0, 1)
-	sprintEffort := sprintIntent * staminaAvail
-	o.Sprinting = sprintEffort > sprintingDisplayThreshold
-
-	effectiveMaxSpeed *= 1.0 + (SprintSpeedMultiplier-1.0)*sprintEffort
-	sprintEnergy = SprintEnergyCost * sprintEffort
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale
 
 	turnLimit := MaxTurnRate / math.Pow(size, bodySizeTurnExponent)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)
 
-	targetSpeed := (thrust + 1.0) * 0.5 * effectiveMaxSpeed
+	speedFrac := clamp((move+1.0)*0.5, 0, 1)
+	targetSpeed := speedFrac * effectiveMaxSpeed
 	o.Speed = o.Speed*speedSmoothingPrev + targetSpeed*speedSmoothingTarget
 	dx = math.Cos(o.Heading) * o.Speed
 	dy = math.Sin(o.Heading) * o.Speed
 
 	if effectiveMaxSpeed > 0 {
-		speedRatio = o.Speed / effectiveMaxSpeed
+		speedRatio = clamp(o.Speed/effectiveMaxSpeed, 0, 1)
 	}
-
-	restFrac := clamp((staminaRestSpeedCutoff-speedRatio)/staminaRestSpeedCutoff, 0, 1)
-	restBoost := 1.0 + staminaRestRecoveryBonus*restFrac
-	recovery := StaminaRecoveryRate * growth * perf * restBoost
-	o.Stamina = clamp(o.Stamina+recovery*(1.0-sprintEffort)-SprintStaminaDrain*sprintEffort, 0, MaxStamina)
-
-	return dx, dy, speedRatio, sprintEnergy
+	return dx, dy, speedRatio
 }
 
 // --- Energy Burn & Rate-of-Living Aging ---
 
-func (o *Organism) tickEnergyAndAging(speedRatio, sprintEnergy float64, env Environment) (cost, ageDrip float64) {
+// BrainEnergyCost returns per-tick neural upkeep combining super-linear neuron/wiring geometry,
+// activity-dependent firing cost, and Haller's-rule body-size allometry.
+func (o *Organism) BrainEnergyCost() float64 {
+	hidden := float64(o.Brain.NumHidden())
+	conns := float64(len(o.Brain.Connections))
+	base := 0.0
+	if hidden > 0 {
+		base += hiddenNeuronCost * math.Pow(hidden, brainNeuronCostExponent)
+	}
+	if conns > 0 {
+		base += connectionCost * math.Pow(conns, brainConnCostExponent)
+	}
+	base += firingCostPerNeuron * o.Brain.ActiveNeuralLoad()
+	return base * math.Pow(o.bodySize(), -brainBodySizeExponent)
+}
+
+func (o *Organism) tickEnergyAndAging(speedRatio float64, env Environment) (cost, ageDrip float64) {
 	size := o.bodySize()
-	growth := o.growthScale()
-	vitality := o.Vitality()
-
-	fovFrac := clamp(o.Genome.VisionAngle/(2*math.Pi), minEyeFOVFraction, 1.0)
-	brainCost := float64(o.Brain.NumHidden())*hiddenNeuronCost + float64(len(o.Brain.Connections))*connectionCost
+	fovFrac := clamp(o.Genome.VisionAngle/(2*math.Pi), 0, 1.0)
+	brainCost := o.BrainEnergyCost()
 	eyeCost := eyeCostFactor * fovFrac
+	metab := o.Genome.Metabolism * math.Pow(size, bodySizeMetabExponent)
 
-	// Anatomical upkeep: convex in Carnivory so proto-predators aren't crushed before mandibles mature.
-	dietUpkeep := carrionUpkeepRate*o.Genome.Carrion +
-		carnivoreUpkeepRate*math.Pow(o.Genome.Carnivory, carnivoreUpkeepExponent)
-	sizeMetabScale := math.Pow(size, bodySizeMetabExponent) * growth
-	senescenceWear := 1.0 + senescenceMetabPenalty*(1.0-vitality)
-	metab := (o.Genome.Metabolism + dietUpkeep) * sizeMetabScale * senescenceWear
-
-	// Shelter calms baseline metabolism; ramping dormancy cuts metabolic, neural, and aging costs
-	// from shallow summer quiescence down to deep winter diapause.
+	// Shelter calms baseline metabolism; slowing down inside cover smoothly conserves energy and slows aging.
 	cover := clamp(env.CoverFactor, 0, 1)
-	dorm := clamp(o.Dormancy, 0, 1)
 	ageDrip = BioAgeTimeDrip
 	metab *= 1.0 - cover*(1.0-ShelterMetabolismFactor)
-	if dorm > 0 {
-		metab *= 1.0 - dorm*(1.0-DormancyMetabFactor)
-		neuralScale := 1.0 - dorm*(1.0-DormancyNeuralFactor)
+	if rest := cover * clamp((RestSpeedCutoff-speedRatio)/RestSpeedCutoff, 0, 1); rest > 0 {
+		metab *= 1.0 - rest*(1.0-RestMetabFactor)
+		neuralScale := 1.0 - rest*(1.0-RestNeuralFactor)
 		brainCost *= neuralScale
 		eyeCost *= neuralScale
-		ageDrip *= 1.0 - dorm*(1.0-DormancyAgingFactor)
+		ageDrip *= 1.0 - rest*(1.0-RestAgingFactor)
 	}
 
-	// Exposed chill stress scales with cold, exposure, body surface-area-to-volume, and social clustering.
-	coldSens := coldSensBase + coldSensCarnivoryScale*math.Pow(o.Genome.Carnivory, coldSensCarnivoryExponent)
 	sizeHeatLoss := math.Pow(size, -coldSizeHeatLossExponent)
-	coldExposure := ColdExposureCostMax * coldSens * sizeHeatLoss * exposedColdStress(env)
+	metabColdScale := math.Pow(o.metabolicRatio(), -metabWarmthExponent)
+	coldExposure := ColdExposureCostMax * sizeHeatLoss * metabColdScale * exposedColdStress(env)
 
-	moveCost := movementCostFactor * speedRatio * speedRatio
-	cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost
+	moveCost := movementCostFactor * math.Pow(speedRatio, movementCostExponent)
+	cost = metab + coldExposure + brainCost + eyeCost + moveCost
 	return cost, ageDrip
 }
 
@@ -409,7 +301,7 @@ func (o *Organism) DrainEnergy(amount float64) {
 	}
 }
 
-// TakeBiteDamage removes energy from an attacked insect, registers pain, and returns (killed, actualDrained).
+// TakeBiteDamage removes energy from an attacked organism, registers pain, and returns (killed, actualDrained).
 func (o *Organism) TakeBiteDamage(damage float64) (killed bool, drained float64) {
 	if damage <= 0 || !o.Alive {
 		return false, 0
@@ -426,14 +318,13 @@ func (o *Organism) TakeBiteDamage(damage float64) (killed bool, drained float64)
 	return false, damage
 }
 
-// PayBiteCost applies the metabolic and stamina cost of attempting a mandible bite scaled by effort in [0, 1].
+// PayBiteCost applies the metabolic cost of attempting a mandible bite scaled by effort in [0, 1].
 func (o *Organism) PayBiteCost(effort float64) {
 	eff := clamp(effort, 0, 1)
 	energyCost := BiteEnergyCost * eff
 	o.Energy = math.Max(0, o.Energy-energyCost)
 	o.EnergySpent += energyCost
 	o.BioAge += energyCost
-	o.Stamina = math.Max(0, o.Stamina-BiteStaminaCost*eff)
 	o.AttackCooldown = BiteCooldownTicks
 	if o.Energy <= 0 {
 		o.Alive = false
@@ -441,50 +332,34 @@ func (o *Organism) PayBiteCost(effort float64) {
 	}
 }
 
-// Feed adds energy from consumed food, carcass, or prey, capped at MaxEnergy, and accelerates nymph growth.
+// Feed adds energy from consumed food, carcass, or prey, capped at MaxEnergy.
 func (o *Organism) Feed(amount float64) {
 	if amount <= 0 || !o.Alive {
 		return
 	}
-	o.Energy += amount
-	if o.Energy > o.MaxEnergy {
-		o.Energy = o.MaxEnergy
-	}
-	if o.Maturity < 1.0 {
-		o.Maturity = math.Min(1.0, o.Maturity+MaturityPerMeal)
-	}
+	o.Energy = math.Min(o.MaxEnergy, o.Energy+amount)
 	o.FoodEaten++
 }
 
 func (o *Organism) effectiveReproThreshold() float64 {
-	return o.Genome.ReproductionThreshold * EnergyMultiplier(o.Genome)
+	return o.Genome.ReproductionThreshold * math.Pow(o.bodySize(), bodySizeEnergyExponent)
 }
 
-// CanReproduceAsexual reports whether an awake adult insect can divide solo.
-func (o *Organism) CanReproduceAsexual() bool {
-	return o.Alive && o.IsAdult() && o.Dormancy < DormancyDeepThreshold && o.Energy >= o.effectiveReproThreshold()
+// CanReproduce reports whether this organism has accumulated enough energy to divide.
+func (o *Organism) CanReproduce() bool {
+	return o.Alive && o.Energy >= o.effectiveReproThreshold()
 }
 
-// CanInitiateMating reports whether an awake adult has enough energy to mate sexually (cheaper than solo cloning).
-func (o *Organism) CanInitiateMating() bool {
-	return o.Alive && o.IsAdult() && o.Dormancy < DormancyDeepThreshold && o.Energy >= o.effectiveReproThreshold()*sexualInitiatorThresholdFrac
-}
-
-// CanBeMate reports whether an awake adult insect is healthy enough to contribute to a sexual mating.
-func (o *Organism) CanBeMate() bool {
-	return o.Alive && o.IsAdult() && o.Dormancy < DormancyDeepThreshold && o.Energy >= o.effectiveReproThreshold()*sexualPartnerThresholdFrac
-}
-
-// Reproduce performs asexual reproduction, producing a nymph with a freshly zeroed Brain.
-func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy float64, maxNeurons int, allowRecurrent bool, rng *rand.Rand) *Organism {
+// Reproduce performs asexual reproduction, producing an offspring with a mutated genome and freshly zeroed Brain.
+func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy float64, allowRecurrent bool, rng *rand.Rand) *Organism {
 	childGenome := o.Genome.Clone(childGenomeID)
-	childGenome.Mutate(rng, NumInputs, NumOutputs, maxNeurons, allowRecurrent)
+	childGenome.Mutate(rng, NumInputs, NumOutputs, allowRecurrent)
 
-	childEnergy := o.Energy * asexualChildEnergyFrac
-	o.Energy -= o.Energy * (asexualChildEnergyFrac + asexualOverheadFrac)
+	childEnergy := o.Energy * reproChildEnergyFrac
+	o.Energy = math.Max(0, o.Energy-o.Energy*(reproChildEnergyFrac+reproOverheadFrac))
 	o.Offspring++
 
-	childHeading := wrapAngle(o.Heading + (rng.Float64()*2.0-1.0)*childHeadingJitterRad)
+	childHeading := wrapAngle(o.Heading + (rng.Float64()*2.0-1.0)*childHeadingJitter)
 	return New(
 		childID,
 		o.ID,
@@ -494,35 +369,6 @@ func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy 
 		childHeading,
 		childEnergy,
 		baseMaxEnergy,
-		InitialNymphMaturity,
-		childGenome,
-	)
-}
-
-// ReproduceSexual recombines two compatible parents' genomes via Crossover + Mutate and spawns a nymph.
-func (o *Organism) ReproduceSexual(mate *Organism, childID, childGenomeID uint64, x, y, baseMaxEnergy float64, maxNeurons int, allowRecurrent bool, rng *rand.Rand) *Organism {
-	childGenome := genetics.Crossover(o.Genome, mate.Genome, childGenomeID, NumInputs, NumOutputs, allowRecurrent, rng)
-	childGenome.Mutate(rng, NumInputs, NumOutputs, maxNeurons, allowRecurrent)
-
-	energyFromA := o.Energy * sexualInitiatorChildFrac
-	energyFromB := mate.Energy * sexualPartnerChildFrac
-	o.Energy -= energyFromA + o.Energy*sexualInitiatorOverheadFrac
-	mate.Energy -= energyFromB + mate.Energy*sexualPartnerOverheadFrac
-	o.Offspring++
-	mate.Offspring++
-
-	gen := max(o.Generation, mate.Generation)
-	childHeading := wrapAngle(o.Heading + (rng.Float64()*2.0-1.0)*childHeadingJitterRad)
-	return New(
-		childID,
-		o.ID,
-		o.LineageID,
-		gen+1,
-		x, y,
-		childHeading,
-		energyFromA+energyFromB,
-		baseMaxEnergy,
-		InitialNymphMaturity,
 		childGenome,
 	)
 }
@@ -538,11 +384,5 @@ func wrapAngle(a float64) float64 {
 }
 
 func clamp(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
+	return max(lo, min(hi, v))
 }

@@ -21,12 +21,11 @@ const (
 	defaultInitialPopSize            = 800
 	defaultInitialEnergy             = 120.0
 	defaultMaxEnergy                 = 280.0
-	defaultReproThreshold            = 130.0
+	defaultReproThreshold            = 175.0
 	defaultVisionRange               = 28.0
 	defaultMaxSpeed                  = 2.0
 	defaultMutationRate              = 0.02
-	defaultInitialNeurons            = 35
-	defaultMaxNeurons                = 64
+	defaultInitialNeurons            = 23
 	defaultCheckpointIntervalSeconds = 300
 )
 
@@ -73,7 +72,6 @@ type BrainConfig struct {
 	InitialNeurons       int  `json:"initial_neurons"`
 	RecurrentConnections bool `json:"recurrent_connections"`
 	PlasticityEnabled    bool `json:"plasticity_enabled"`
-	MaxNeurons           int  `json:"max_neurons,omitempty"`
 }
 
 // PersistenceConfig defines checkpointing and backup settings.
@@ -143,9 +141,6 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Population.MaxSpeed <= 0 {
 		c.Population.MaxSpeed = defaultMaxSpeed
-	}
-	if c.Brain.MaxNeurons <= 0 {
-		c.Brain.MaxNeurons = defaultMaxNeurons
 	}
 }
 

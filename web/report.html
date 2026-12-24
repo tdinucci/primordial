@@ -113,7 +113,7 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Behaviour, Diapause, Clustering &amp; Swarming</span></div>
+          <div class="track-head"><span class="track-title">Behaviour, Cover, Clustering &amp; Swarming</span></div>
           <div id="track-evo" class="echart-track h-195"></div>
         </div>
 
@@ -182,7 +182,7 @@
       <section class="ref-section">
         <div class="ref-section-head">
           <h2>1. World, Climate &amp; Nutrient Loop</h2>
-          <span class="muted">Deterministic day/night &amp; seasonal cycles, stochastic weather, and terrain zones</span>
+          <span class="muted">Deterministic day/night &amp; seasonal cycles and circular terrain zones</span>
         </div>
 
         <div class="ref-grid-2">
@@ -191,16 +191,16 @@
               <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
               <span class="muted mono">0.30× Winter – 1.50× Summer</span>
             </div>
-            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress starts at ambient cold ≥ 0.18, making open nights costly from Summer through Winter.</p>
+            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly across the year. Cold stress starts at ambient cold ≥ 0.18, making exposed nights and freezing winters costly.</p>
             <div id="ref-chart-year" class="ref-chart h-250"></div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
               <h3>Day / Night Cycle (1 Day)</h3>
-              <span class="muted mono">Night vision: 8% Herb · 22% Scav · 30% Pred</span>
+              <span class="muted mono">Eyes dim to 0 in darkness</span>
             </div>
-            <p class="ref-desc">Herbivores go nearly blind at night (8% vision) while predators retain 30% night vision and scavengers 22% (plus long carrion scent). Midnight adds +0.35 cold, pushing exposed sleepers into heavy cold drain and nocturnal ambush risk.</p>
+            <p class="ref-desc">All organisms share the same diffraction-limited optics scaled directly by ambient light (0 at midnight, dimmed 65% inside cover). Midnight adds +0.35 cold, pushing exposed organisms into cold drain.</p>
             <div id="ref-chart-day" class="ref-chart h-250"></div>
           </div>
         </div>
@@ -217,11 +217,11 @@
             </div>
             <div class="ref-zone-card cover">
               <div class="ref-zone-title">36 Cover Patches</div>
-              <p>5 large, 11 medium, 20 small shelters (leaf litter/bark/burrows). Block sightlines, muffle scent by <span class="mono">85%</span>, shield from cold, calm metabolism (<span class="mono">0.60×</span>), and unlock ramping dormancy (shallow Summer rest → deep Winter diapause).</p>
+              <p>Circular shelters blocking sightlines, muffling scent by <span class="mono">85%</span>, shielding from cold, calming metabolism (<span class="mono">0.60×</span>), and conserving energy while resting still.</p>
             </div>
             <div class="ref-zone-card danger">
               <div class="ref-zone-title">5 Ephemeral Hazards</div>
-              <p>Active for <span class="mono">420–1,000t</span> with an <span class="mono">80t</span> fade warning, then relocate. Drain up to <span class="mono">3.0 energy/t</span> (scaled by vulnerability) at full core intensity.</p>
+              <p>Active for <span class="mono">420–1,000t</span> with an <span class="mono">80t</span> fade warning, then relocate. Drain up to <span class="mono">3.0 energy/t</span> at full core intensity.</p>
             </div>
             <div class="ref-zone-card obstacle">
               <div class="ref-zone-title">10 Solid Obstacles</div>
@@ -273,7 +273,7 @@
           <div class="panel">
             <div class="panel-header">
               <h3>Body Size Allometry &amp; Thermal Scaling</h3>
-              <span class="muted mono">0.75× – 1.45×</span>
+              <span class="muted mono">Uncapped (shown 0.5× – 2.0×)</span>
             </div>
             <p class="ref-desc">Larger insect bodies store more energy (<span class="mono">s^1.30</span>), live longer (<span class="mono">s^0.55</span>), and chill slower (<span class="mono">s^-0.80</span> cold loss), trading against higher upkeep (<span class="mono">s^1.35</span>) and slower turning (<span class="mono">s^-0.35</span>).</p>
             <div id="ref-chart-size" class="ref-chart h-230"></div>
@@ -301,7 +301,7 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Evolvable Genome Traits</h3>
-            <span class="muted">All genes mutate continuously; sexual crossover blends compatible mates (genome distance ≤ 0.36)</span>
+            <span class="muted">All genes mutate continuously through asexual reproduction</span>
           </div>
           <div class="table-scroll">
             <table class="report-table">
@@ -324,23 +324,22 @@
       <section class="ref-section">
         <div class="ref-section-head">
           <h2>3. Neural Brains &amp; Two Timescales of Memory</h2>
-          <span class="muted">Synchronous 1-tick recurrent networks with reward-modulated Hebbian plasticity</span>
+          <span class="muted">Synchronous discrete-time recurrent networks with reward-modulated Hebbian plasticity</span>
         </div>
 
         <div class="panel">
           <div class="panel-header">
             <h3>Brain Architecture &amp; Signal Flow</h3>
-            <span class="muted mono">31 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 4 Motor Outputs</span>
+            <span class="muted mono">20 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 3 Motor Outputs</span>
           </div>
           <div class="brain-arch">
             <div class="brain-col">
-              <div class="brain-col-title">31 Raw Sensory Inputs <span class="mono muted">[0..30]</span></div>
-              <div class="channel-card"><span class="ch-idx mono">0–4</span><div><strong>Compound Eye — Red</strong><span>5 FOV sectors (far-left .. far-right); nearest visible object's red light × proximity</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">5–9</span><div><strong>Compound Eye — Green</strong><span>5 FOV sectors; nearest visible object's green light × proximity</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">10–14</span><div><strong>Compound Eye — Blue</strong><span>5 FOV sectors; nearest visible object's blue light × proximity</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">15–24</span><div><strong>Left &amp; Right Antennae — Chem A..E</strong><span>5 unlabeled volatiles: A plant, B decay, C hazard, D &amp; E genome-blended insect cuticular odors</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">25–28</span><div><strong>Energy, Stamina, Light, Temp</strong><span>Internal fuel, fatigue, local brightness (dims in shade), felt temperature</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">29–30</span><div><strong>Touch &amp; Pain</strong><span>Neutral tactile contact (cover/rocks) and recent tissue damage (bites/hazards)</span></div></div>
+              <div class="brain-col-title">20 Raw Sensory Inputs <span class="mono muted">[0..19]</span></div>
+              <div class="channel-card"><span class="ch-idx mono">0–2</span><div><strong>Compound Eye — Red</strong><span>3 FOV sectors (left, ahead, right); red light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">3–5</span><div><strong>Compound Eye — Green</strong><span>3 FOV sectors; green light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">6–8</span><div><strong>Compound Eye — Blue</strong><span>3 FOV sectors; blue light × proximity × local brightness</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">9–16</span><div><strong>Left &amp; Right Antennae — 4 Scents</strong><span>Plant (A), Decay (B), and Phero 1 &amp; 2 (C/D passive body odors blended by ScentProfile)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">17–19</span><div><strong>Energy, Temperature, Pain</strong><span>Internal energy reserve, felt temperature, and recent tissue damage</span></div></div>
             </div>
 
             <div class="brain-arrow">→</div>
@@ -349,12 +348,12 @@
               <div class="brain-col-title">Hidden &amp; Recurrent Core</div>
               <div class="brain-core-box">
                 <div class="core-badge mono">tanh(bias + Σ w · src)</div>
-                <p><strong>Synchronous 1-tick recurrence:</strong> Inputs read current tick <span class="mono">State[t]</span>; synapses from hidden or output neurons read <span class="mono">PreviousState[t-1]</span>.</p>
+                <p><strong>Synchronous discrete-time RNN:</strong> Sensory synapses read current-tick inputs for immediate reflexes; all internal synapses read <span class="mono">PreviousState[t-1]</span> for natural 1-tick synaptic delay and working memory.</p>
                 <p><strong>Evolvable biases &amp; topology:</strong> Evolution adds/prunes hidden neurons, biases, and directed or self-recurrent synapses.</p>
                 <div class="core-costs mono">
-                  <span>+0.0006 energy/t per hidden neuron</span>
-                  <span>+0.0005 energy/t per synapse (1:1 add/prune)</span>
-                  <span>Weights clamped to [−4, +4]</span>
+                  <span>Super-linear hidden &amp; synapse upkeep</span>
+                  <span>Activity-dependent firing cost</span>
+                  <span>Unbounded weights (tanh saturates)</span>
                 </div>
                 <div class="recurrent-loop-pill mono">↺ Feedback Loop: State[t-1] → State[t]</div>
               </div>
@@ -363,11 +362,10 @@
             <div class="brain-arrow">→</div>
 
             <div class="brain-col">
-              <div class="brain-col-title">4 Motor Outputs <span class="mono muted">[31..34]</span></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Thrust</strong><span>[−1, +1] mapped smoothly to 0..100% speed</span></div></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35</span></div></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Sprint</strong><span>[0, 1] up to 1.65× speed; drains stamina &amp; +0.32/t</span></div></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 3</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 22t cooldown, damage ∝ Carnivory</span></div></div>
+              <div class="brain-col-title">3 Motor Outputs <span class="mono muted">[20..22]</span></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Move</strong><span>[−1, +1]: −1 stop/rest → +1 full speed (convex speed^2.5 energy cost)</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35 (− left, + right)</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 22t cooldown, damage ∝ Carnivory × BodySize</span></div></div>
             </div>
           </div>
         </div>

@@ -54,17 +54,8 @@ const (
 	plasticityRewardDivisor  = 10.0
 	offspringSpawnRadiusMult = 2.05
 
-	// Palatability and kin-protection parameters.
-	palatabilityCarrionPenalty   = 0.50
-	palatabilityCarnivoryPenalty = 0.40
-	palatabilityMinFloor         = 0.35
-	kinProtectionMinCarnivory    = 0.45
-	tieBreakEpsilon              = 1e-9
-
 	// Body-separation collision solver parameters.
 	collisionIterations    = 3
-	maxDietRadiusMult      = 1.35
-	maxBodySize            = 1.45
 	collisionOverlapEpsSq  = 1e-12
 	collisionHalfPushScale = 0.52
 	overlapFallbackAngles  = 16
@@ -176,7 +167,6 @@ func (e *Engine) seedPrimordialPopulation() {
 		genome.Carnivory = primordialCarnivory + jitter(primordialCarnJitter)
 		genome.NormalizeDiet()
 
-		initEnergy := cfg.Population.InitialEnergy * organism.EnergyMultiplier(genome)
 		x := e.rng.Float64() * cfg.World.Width
 		y := e.rng.Float64() * cfg.World.Height
 		heading := (e.rng.Float64()*2.0 - 1.0) * math.Pi
@@ -188,9 +178,8 @@ func (e *Engine) seedPrimordialPopulation() {
 			0,
 			x, y,
 			heading,
-			initEnergy,
+			cfg.Population.InitialEnergy,
 			cfg.Population.MaxEnergy,
-			1.0, // Initial founders start mature; all offspring begin as nymphs.
 			genome,
 		)
 		org.Brain.PlasticityEnabled = cfg.Brain.PlasticityEnabled
@@ -257,8 +246,8 @@ func (e *Engine) Step() {
 	maxSpeed := e.cfg.Population.MaxSpeed
 	_, _, daylight, isNight, _, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
 
-	// 1. Rebuild organism spatial index and count living population per derived niche.
-	nichePop := e.rebuildOrganismGrid()
+	// 1. Rebuild organism spatial index.
+	e.rebuildOrganismGrid()
 
 	// 2. Sense, think, move, forage/hunt, learn, and reproduce.
 	e.newborns = e.newborns[:0]
@@ -286,7 +275,7 @@ func (e *Engine) Step() {
 			postCover := e.world.CoverFactor(o.X, o.Y)
 			e.depositOrganismScent(o, maxSpeed, postCover)
 			if intensity := e.world.DangerIntensity(o.X, o.Y); intensity > 0 {
-				o.DrainEnergy(organism.DangerDrainPerTick * intensity * o.Vulnerability())
+				o.DrainEnergy(organism.DangerDrainPerTick * intensity)
 			}
 		}
 		if !o.Alive {
@@ -296,7 +285,7 @@ func (e *Engine) Step() {
 		e.handleForaging(o)
 		e.handlePredation(i, o)
 		e.applyLifetimePlasticity(o, coverFactor)
-		e.handleReproduction(i, o, nichePop)
+		e.handleReproduction(o)
 	}
 
 	// 3. Remove dead organisms (dropping corpses), record death causes, and add newborns.
@@ -312,16 +301,13 @@ func (e *Engine) Step() {
 	e.tick++
 }
 
-func (e *Engine) rebuildOrganismGrid() [numNiches]int {
+func (e *Engine) rebuildOrganismGrid() {
 	e.orgGrid.Clear()
-	var nichePop [numNiches]int
 	for i, o := range e.organisms {
 		if o.Alive {
 			e.orgGrid.Insert(i, o.X, o.Y)
-			nichePop[int(o.Niche())]++
 		}
 	}
-	return nichePop
 }
 
 // clusterWarmthAt computes smooth social warmth [0, ClusterWarmthMax) from nearby living neighbors.
@@ -368,15 +354,16 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFacto
 }
 
 func (e *Engine) handleForaging(o *organism.Organism) {
+	eatRange := math.Max(organism.EatRadius, o.Radius()+1.6)
 	if plantEff := o.PlantEfficiency(); plantEff > 0 {
-		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, organism.EatRadius, false); eatIdx >= 0 {
+		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, false); eatIdx >= 0 {
 			if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
 				o.Feed(raw * plantEff)
 			}
 		}
 	}
 	if corpseEff := o.CorpseEfficiency(); corpseEff > 0 {
-		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, organism.EatRadius, true); eatIdx >= 0 {
+		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, true); eatIdx >= 0 {
 			if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
 				o.Feed(raw * corpseEff)
 			}
@@ -396,16 +383,15 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 
 	target := e.organisms[targetIdx]
 	effort := o.BiteEffort
-	damage := o.BiteDamage() * effort * target.Vulnerability()
+	damage := o.BiteDamage() * effort
 	o.PayBiteCost(effort)
 	killed, drained := target.TakeBiteDamage(damage)
 
-	palatability := targetPalatability(target.Genome)
 	killBonus := 0.0
 	if killed {
 		killBonus = killBonusPerBodySize * target.Genome.BodySize
 	}
-	gain := (drained*biteDrainYieldFrac + killBonus) * o.MeatEfficiency() * palatability
+	gain := (drained*biteDrainYieldFrac + killBonus) * o.MeatEfficiency()
 	o.Feed(gain)
 }
 
@@ -415,74 +401,38 @@ func (e *Engine) applyLifetimePlasticity(o *organism.Organism, coverFactor float
 	}
 	delta := o.Energy - o.PrevEnergy
 	if delta < 0 && coverFactor > 0 {
-		// Calm resting/dormancy in cover should not negatively reinforce resting circuits;
-		// heavy damage (combat or danger zones) still yields negative reward.
 		delta = math.Min(0, delta+coverFactor*plasticityCoverOffset)
 	}
 	o.Brain.ApplyPlasticity(delta / plasticityRewardDivisor)
 }
 
-func (e *Engine) handleReproduction(selfIdx int, o *organism.Organism, nichePop [numNiches]int) {
+func (e *Engine) handleReproduction(o *organism.Organism) {
 	maxPop := e.cfg.Population.MaximumSize
-	if (maxPop > 0 && len(e.organisms)+len(e.newborns) >= maxPop) || !o.CanInitiateMating() {
+	if (maxPop > 0 && len(e.organisms)+len(e.newborns) >= maxPop) || !o.CanReproduce() {
 		return
 	}
-
-	if mateIdx, foundMate := e.findCompatibleMate(selfIdx, o, organism.MateRadius); foundMate {
-		mate := e.organisms[mateIdx]
-		child := e.spawnOffspring(o, mate)
-		ni := int(child.Niche())
-		e.nicheCounters[ni].TotalBirths++
-		e.nicheCounters[ni].SexualBirths++
-		return
-	}
-
-	if !o.CanReproduceAsexual() {
-		return
-	}
-	pop := nichePop[int(o.Niche())]
-	taperSpan := float64(organism.AsexualFallbackZeroPop - organism.AsexualFallbackFullPop)
-	asexualChance := clamp01(float64(organism.AsexualFallbackZeroPop-pop) / taperSpan)
-	if asexualChance > 0 && (asexualChance >= 1.0 || e.rng.Float64() < asexualChance) {
-		child := e.spawnOffspring(o, nil)
-		ni := int(child.Niche())
-		e.nicheCounters[ni].TotalBirths++
-	}
+	child := e.spawnOffspring(o)
+	e.nicheCounters[int(child.Niche())].TotalBirths++
 }
 
-func (e *Engine) spawnOffspring(parentA, parentB *organism.Organism) *organism.Organism {
+func (e *Engine) spawnOffspring(parent *organism.Organism) *organism.Organism {
 	childID := e.nextOrgID
 	e.nextOrgID++
 
 	offsetAngle := (e.rng.Float64()*2.0 - 1.0) * math.Pi
-	spawnDist := parentA.Radius() * offspringSpawnRadiusMult
+	spawnDist := parent.Radius() * offspringSpawnRadiusMult
 	cx, cy := e.world.Wrap(
-		parentA.X+math.Cos(offsetAngle)*spawnDist,
-		parentA.Y+math.Sin(offsetAngle)*spawnDist,
+		parent.X+math.Cos(offsetAngle)*spawnDist,
+		parent.Y+math.Sin(offsetAngle)*spawnDist,
 	)
 
-	var child *organism.Organism
-	if parentB != nil {
-		child = parentA.ReproduceSexual(
-			parentB,
-			childID, childID,
-			cx, cy,
-			e.cfg.Population.MaxEnergy,
-			e.cfg.Brain.MaxNeurons,
-			e.cfg.Brain.RecurrentConnections,
-			e.rng,
-		)
-	} else {
-		child = parentA.Reproduce(
-			childID, childID,
-			cx, cy,
-			e.cfg.Population.MaxEnergy,
-			e.cfg.Brain.MaxNeurons,
-			e.cfg.Brain.RecurrentConnections,
-			e.rng,
-		)
-	}
-
+	child := parent.Reproduce(
+		childID, childID,
+		cx, cy,
+		e.cfg.Population.MaxEnergy,
+		e.cfg.Brain.RecurrentConnections,
+		e.rng,
+	)
 	child.Brain.PlasticityEnabled = e.cfg.Brain.PlasticityEnabled
 	child.X, child.Y = e.world.ResolveObstacles(child.X, child.Y, child.Radius())
 	e.maybeForkLineage(child)
@@ -515,14 +465,10 @@ func (e *Engine) reapDeadOrganisms() {
 	e.organisms = append(alive, e.newborns...)
 }
 
-func targetPalatability(g genetics.Genome) float64 {
-	p := 1.0 - palatabilityCarrionPenalty*g.Carrion - palatabilityCarnivoryPenalty*g.Carnivory
-	return math.Max(palatabilityMinFloor, p)
-}
-
+// nearestBiteTarget finds the closest living organism within maxRange (no hardcoded
+// palatability or kin-protection rules — prey selection must emerge from evolution).
 func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism, maxRange float64) (bestIdx int, found bool) {
 	bestIdx = -1
-	bestPal := -1.0
 	bestDistSq := maxRange * maxRange
 	bestID := uint64(0)
 
@@ -534,56 +480,13 @@ func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism, maxRang
 		if !other.Alive {
 			return
 		}
-		// Avoid attacking close kin carnivores if an easier target exists.
-		if other.LineageID == self.LineageID && other.Genome.Carnivory >= kinProtectionMinCarnivory {
-			return
-		}
 		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
 		d2 := odx*odx + ody*ody
-		if d2 > maxRange*maxRange {
-			return
-		}
-		pal := targetPalatability(other.Genome)
-		betterPal := pal > bestPal+tieBreakEpsilon
-		samePal := math.Abs(pal-bestPal) <= tieBreakEpsilon
-		if !found || betterPal || (samePal && d2 < bestDistSq) || (samePal && d2 == bestDistSq && other.ID < bestID) {
+		if d2 <= bestDistSq && (!found || d2 < bestDistSq || other.ID < bestID) {
 			found = true
 			bestIdx = otherIdx
-			bestPal = pal
 			bestDistSq = d2
 			bestID = other.ID
-		}
-	})
-	return bestIdx, found
-}
-
-// findCompatibleMate enables emergent speciation: two adults can mate when their combined
-// ecological and morphological genome distance is within MateGenomeDistance.
-func (e *Engine) findCompatibleMate(selfIdx int, self *organism.Organism, maxRange float64) (bestIdx int, found bool) {
-	bestIdx = -1
-	bestDistSq := maxRange * maxRange
-	bestID := uint64(0)
-
-	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
-		if otherIdx == selfIdx {
-			return
-		}
-		other := e.organisms[otherIdx]
-		if !other.CanBeMate() {
-			return
-		}
-		if self.Genome.GenomeDistance(other.Genome) > organism.MateGenomeDistance {
-			return
-		}
-		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
-		d2 := odx*odx + ody*ody
-		if d2 <= bestDistSq {
-			if !found || d2 < bestDistSq || (d2 == bestDistSq && other.ID < bestID) {
-				found = true
-				bestIdx = otherIdx
-				bestDistSq = d2
-				bestID = other.ID
-			}
 		}
 	})
 	return bestIdx, found
@@ -603,7 +506,15 @@ func (e *Engine) resolveCollisions() {
 		e.pushY = e.pushY[:n]
 	}
 
-	const maxPairContact = organism.BaseBodyRadius * maxDietRadiusMult * maxBodySize * 2.0
+	maxRadius := 0.0
+	for _, o := range e.organisms {
+		if r := o.Radius(); r > maxRadius {
+			maxRadius = r
+		}
+	}
+	if maxRadius <= 0 {
+		return
+	}
 
 	for iter := 0; iter < collisionIterations; iter++ {
 		e.orgGrid.Clear()
@@ -617,7 +528,8 @@ func (e *Engine) resolveCollisions() {
 		for i := 0; i < n; i++ {
 			a := e.organisms[i]
 			ra := a.Radius()
-			e.orgGrid.VisitRange(a.X, a.Y, maxPairContact, func(j int) {
+			searchR := ra + maxRadius
+			e.orgGrid.VisitRange(a.X, a.Y, searchR, func(j int) {
 				if j <= i {
 					return
 				}
@@ -708,11 +620,5 @@ func wrapAngle(a float64) float64 {
 }
 
 func clamp01(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
+	return max(0.0, min(1.0, v))
 }

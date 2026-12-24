@@ -17,20 +17,19 @@ const (
 	scannerInitBufBytes       = 64 * 1024
 	scannerMaxLineBytes       = 4 * 1024 * 1024
 	minInsightSamples         = 6
-	seasonalTorporDiffMin     = 0.06 // >= 6 percentage points higher Winter torpor -> seasonal hibernation insight
-	seasonalSpeedRatioMax     = 0.85 // Winter speed <= 85% of Summer speed -> winter slowdown insight
-	diurnalCoverDiffMin       = 0.08 // >= 8 percentage points higher Midnight cover -> nightly sheltering insight
-	diurnalSpeedRatioDiff     = 0.15 // >= 15% Noon vs Midnight speed difference -> diurnal/nocturnal insight
+	seasonalSpeedRatioMax     = 0.85
+	diurnalCoverDiffMin       = 0.08
+	diurnalSpeedRatioDiff     = 0.15
 	herdingClusterMin         = 2.2
 	swarmingClusterMin        = 5.0
-	meaningfulHuddleWarmth    = 0.08 // >= 8% average thermal savings from social huddling
-	seasonalHuddleDiffMin     = 0.04 // >= 4 percentage points higher Winter huddle warmth
+	meaningfulHuddleWarmth    = 0.08
+	seasonalHuddleDiffMin     = 0.04
 	meaningfulHiddenGain      = 0.35
 	meaningfulMetabDrift      = 0.025
 	meaningfulVisionDriftDeg  = 18.0
 	meaningfulPlasticActivity = 0.08
 	meaningfulRecurrentShare  = 0.25
-	collapseLookbackRows      = 25 // ~5,000 ticks before the collapse point for accurate diagnosis
+	collapseLookbackRows      = 25
 )
 
 // CheckpointInfo describes one saved checkpoint file inside a run directory.
@@ -96,21 +95,16 @@ type RunAnalysis struct {
 	MinPop           int               `json:"min_pop"`
 	MinPopTick       uint64            `json:"min_pop_tick"`
 	MinPopSeason     string            `json:"min_pop_season"`
-	MinPopWeather    string            `json:"min_pop_weather"`
 	FinalPop         int               `json:"final_pop"`
 	FinalTick        uint64            `json:"final_tick"`
 	FinalDay         uint64            `json:"final_day"`
 	FinalSeason      string            `json:"final_season"`
-	FinalWeather     string            `json:"final_weather"`
 	YearsElapsed     float64           `json:"years_elapsed"`
 	MaxGen           uint32            `json:"max_gen"`
 	OldestAge        uint64            `json:"oldest_age"`
 	PeakHidden       float64           `json:"peak_hidden"`
-	PeakTorporShare  float64           `json:"peak_torpor_share"`
 	PeakHuddleWarmth float64           `json:"peak_huddle_warmth"`
 	PeakClusterIndex float64           `json:"peak_cluster_index"`
-	WinterTorporAvg  float64           `json:"winter_torpor_avg"`
-	SummerTorporAvg  float64           `json:"summer_torpor_avg"`
 	WinterHuddleAvg  float64           `json:"winter_huddle_avg"`
 	SummerHuddleAvg  float64           `json:"summer_huddle_avg"`
 	NoonCoverAvg     float64           `json:"noon_cover_avg"`
@@ -181,7 +175,6 @@ func ListRuns(baseDir, activeRunDir string) ([]RunSummary, error) {
 }
 
 // LoadRunDetail reads full run metadata, events, analysis, checkpoints, and chart-ready telemetry.
-// Optional fromTick/toTick bounds filter telemetry before downsampling so zoomed views return full resolution.
 func LoadRunDetail(baseDir, runID, activeRunDir string, maxPoints int, fromTick, toTick uint64) (RunDetail, error) {
 	if runID == "" || strings.Contains(runID, "/") || strings.Contains(runID, "\\") || strings.Contains(runID, "..") {
 		return RunDetail{}, fmt.Errorf("invalid run id %q", runID)
@@ -233,7 +226,6 @@ func filterTelemetryRange(rows []TelemetryRow, fromTick, toTick uint64) []Teleme
 		for start < len(rows) && rows[start].Tick < fromTick {
 			start++
 		}
-		// Include one anchor point just before fromTick so lines connect cleanly to the left edge.
 		if start > 0 {
 			start--
 		}
@@ -244,7 +236,6 @@ func filterTelemetryRange(rows []TelemetryRow, fromTick, toTick uint64) []Teleme
 		for end < len(rows) && rows[end].Tick <= toTick {
 			end++
 		}
-		// Include one anchor point just past toTick so lines connect cleanly to the right edge.
 		if end < len(rows) {
 			end++
 		}
@@ -298,12 +289,10 @@ func buildRunSummary(id, runDir string, meta RunMeta, rows []TelemetryRow, event
 	switch {
 	case extinct:
 		status = "extinct"
-	case stagnant && isActive:
+	case stagnant:
 		status = "stagnant"
 	case isActive:
 		status = "running"
-	case stagnant:
-		status = "stagnant"
 	}
 
 	cfgPath := filepath.Join(runDir, configFileName)
@@ -353,7 +342,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	}
 
 	a.MinPop = math.MaxInt
-	var winterTorporSum, winterSpeedSum, summerTorporSum, summerSpeedSum float64
+	var winterSpeedSum, summerSpeedSum float64
 	var winterHuddleSum, summerHuddleSum float64
 	var winterCount, summerCount int
 	var noonCoverSum, noonSpeedSum, nightCoverSum, nightSpeedSum float64
@@ -376,7 +365,6 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 			a.MinPop = r.Pop
 			a.MinPopTick = r.Tick
 			a.MinPopSeason = r.Season
-			a.MinPopWeather = r.Weather
 		}
 		if r.MaxGen > a.MaxGen {
 			a.MaxGen = r.MaxGen
@@ -402,11 +390,7 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		}
 		livingRows++
 		popF := float64(r.Pop)
-		torporShare := float64(r.InTorpor) / popF
 		coverShare := float64(r.InCover) / popF
-		if torporShare > a.PeakTorporShare {
-			a.PeakTorporShare = torporShare
-		}
 		clusterSum += r.ClusterIndex
 		huddleSum += r.AvgHuddleWarmth
 
@@ -424,12 +408,10 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		}
 
 		if r.Season == "Winter" {
-			winterTorporSum += torporShare
 			winterHuddleSum += r.AvgHuddleWarmth
 			winterSpeedSum += r.AvgSpeed
 			winterCount++
 		} else if r.Season == "Summer" {
-			summerTorporSum += torporShare
 			summerHuddleSum += r.AvgHuddleWarmth
 			summerSpeedSum += r.AvgSpeed
 			summerCount++
@@ -458,7 +440,6 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	a.FinalTick = last.Tick
 	a.FinalDay = last.Day
 	a.FinalSeason = last.Season
-	a.FinalWeather = last.Weather
 	a.YearsElapsed = roundFloat(float64(last.Tick)/float64(seasonCycle), 2)
 	if last.Pop == 0 {
 		a.CollapseSeason, a.CollapseDeaths, _, _ = computeCollapseWindow(rows)
@@ -469,11 +450,9 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	a.Niches[3].FinalCount = last.Omnivores
 
 	if winterCount > 0 {
-		a.WinterTorporAvg = winterTorporSum / float64(winterCount)
 		a.WinterHuddleAvg = winterHuddleSum / float64(winterCount)
 	}
 	if summerCount > 0 {
-		a.SummerTorporAvg = summerTorporSum / float64(summerCount)
 		a.SummerHuddleAvg = summerHuddleSum / float64(summerCount)
 	}
 	if noonCount > 0 {
@@ -524,7 +503,7 @@ func buildBehaviorInsights(
 		topCause, topPct := dominantDeathCause(winDeaths.Starvation, winDeaths.Predation, winDeaths.Danger, winDeaths.OldAge)
 		insights = append(insights, BehaviorInsight{
 			Category: "outcome",
-			Title:    fmt.Sprintf("Extinction at tick %d (%s, %s)", last.Tick, last.Season, last.Weather),
+			Title:    fmt.Sprintf("Extinction at tick %d (%s)", last.Tick, last.Season),
 			Detail: fmt.Sprintf("Collapse began in %s from %d down to 0 over %d ticks; %d%% of collapse deaths were %s (plants left: %d).",
 				collapseSeason, peakBefore, last.Tick-rows[startIdx].Tick, topPct, topCause, last.Food),
 		})
@@ -532,8 +511,8 @@ func buildBehaviorInsights(
 		insights = append(insights, BehaviorInsight{
 			Category: "outcome",
 			Title:    fmt.Sprintf("Survived %.2f years (%d ticks)", a.YearsElapsed, last.Tick),
-			Detail: fmt.Sprintf("Population ranged from a bottleneck of %d (%s/%s, tick %d) up to %d, currently %d across %d lineages.",
-				a.MinPop, a.MinPopSeason, a.MinPopWeather, a.MinPopTick, a.PeakPop, last.Pop, last.Lineages),
+			Detail: fmt.Sprintf("Population ranged from a bottleneck of %d (%s, tick %d) up to %d, currently %d across %d lineages.",
+				a.MinPop, a.MinPopSeason, a.MinPopTick, a.PeakPop, last.Pop, last.Lineages),
 		})
 	}
 
@@ -542,13 +521,13 @@ func buildBehaviorInsights(
 			insights = append(insights, BehaviorInsight{
 				Category: "outcome",
 				Title:    fmt.Sprintf("Stagnation flagged at tick %d", ev.Tick),
-				Detail:   "A single niche dominated with minimal brain, trait, or behavioral drift for 4 consecutive years — good candidate for a fresh seed or parameter tweak.",
+				Detail:   "A single niche dominated with minimal brain, trait, or behavioral drift for 3 consecutive years.",
 			})
 			break
 		}
 	}
 
-	// 2. Emergent niches (predators, scavengers, omnivores).
+	// 2. Emergent niches.
 	var emerged []string
 	for _, n := range a.Niches[1:] {
 		if n.PeakCount >= nicheEmergeMinPop {
@@ -569,37 +548,21 @@ func buildBehaviorInsights(
 		insights = append(insights, BehaviorInsight{
 			Category: "niches",
 			Title:    "Herbivore-only ecosystem",
-			Detail:   "No secondary niche (scavenger, predator, or omnivore) reached 5+ simultaneous organisms during this run.",
+			Detail:   "No other ecological niche (scavenger, predator, or omnivore) reached 5+ simultaneous organisms during this run.",
 		})
 	}
 
-	// 3. Seasonal behavior (winter diapause / dormancy or slowing).
-	if winterCount >= minInsightSamples && summerCount >= minInsightSamples {
-		if a.WinterTorporAvg-a.SummerTorporAvg >= seasonalTorporDiffMin {
-			insights = append(insights, BehaviorInsight{
-				Category: "seasonal",
-				Title:    "Seasonal winter diapause emerged",
-				Detail: fmt.Sprintf("Average deep dormancy rose to %.1f%% in Winter vs. %.1f%% in Summer (peaked at %.1f%%).",
-					a.WinterTorporAvg*100, a.SummerTorporAvg*100, a.PeakTorporShare*100),
-			})
-		} else if summerSpeedAvg > 0 && winterSpeedAvg/summerSpeedAvg <= seasonalSpeedRatioMax {
-			insights = append(insights, BehaviorInsight{
-				Category: "seasonal",
-				Title:    "Winter activity slowdown",
-				Detail: fmt.Sprintf("Insects moved %.0f%% slower in Winter (%.2f vs. %.2f in Summer) to conserve energy.",
-					(1.0-winterSpeedAvg/summerSpeedAvg)*100, winterSpeedAvg, summerSpeedAvg),
-			})
-		} else {
-			insights = append(insights, BehaviorInsight{
-				Category: "seasonal",
-				Title:    "No strong Winter diapause yet",
-				Detail: fmt.Sprintf("Winter dormancy averaged %.1f%% vs. %.1f%% in Summer (peak %.1f%%).",
-					a.WinterTorporAvg*100, a.SummerTorporAvg*100, a.PeakTorporShare*100),
-			})
-		}
+	// 3. Seasonal behavior.
+	if winterCount >= minInsightSamples && summerCount >= minInsightSamples && summerSpeedAvg > 0 && winterSpeedAvg/summerSpeedAvg <= seasonalSpeedRatioMax {
+		insights = append(insights, BehaviorInsight{
+			Category: "seasonal",
+			Title:    "Winter activity slowdown",
+			Detail: fmt.Sprintf("Organisms moved %.0f%% slower in Winter (%.2f vs. %.2f in Summer) to conserve energy.",
+				(1.0-winterSpeedAvg/summerSpeedAvg)*100, winterSpeedAvg, summerSpeedAvg),
+		})
 	}
 
-	// 4. Day / Night rhythm (sheltering & diurnal vs. nocturnal speed).
+	// 4. Day / Night rhythm.
 	if noonCount >= minInsightSamples && nightCount >= minInsightSamples {
 		if a.NightCoverAvg-a.NoonCoverAvg >= diurnalCoverDiffMin {
 			insights = append(insights, BehaviorInsight{
@@ -636,7 +599,7 @@ func buildBehaviorInsights(
 			insights = append(insights, BehaviorInsight{
 				Category: "social",
 				Title:    fmt.Sprintf("Tight swarming (%.1fx density)", avgCluster),
-				Detail:   fmt.Sprintf("Organisms clustered tightly together (average %.1fx uniform density, peak %.1fx), likely packing into rich oases or shared cover.", avgCluster, a.PeakClusterIndex),
+				Detail:   fmt.Sprintf("Organisms clustered tightly together (average %.1fx uniform density, peak %.1fx).", avgCluster, a.PeakClusterIndex),
 			})
 		case avgCluster >= herdingClusterMin:
 			insights = append(insights, BehaviorInsight{
@@ -656,7 +619,7 @@ func buildBehaviorInsights(
 			insights = append(insights, BehaviorInsight{
 				Category: "social",
 				Title:    "Seasonal social clustering",
-				Detail: fmt.Sprintf("Insects clustered tighter in Winter, cutting exposed chill drain by %.1f%% on average vs. %.1f%% in Summer (peak %.1f%%).",
+				Detail: fmt.Sprintf("Organisms clustered tighter in Winter, cutting exposed chill drain by %.1f%% on average vs. %.1f%% in Summer (peak %.1f%%).",
 					a.WinterHuddleAvg*100, a.SummerHuddleAvg*100, a.PeakHuddleWarmth*100),
 			})
 		} else if avgHuddle >= meaningfulHuddleWarmth {
@@ -711,9 +674,6 @@ func buildBehaviorInsights(
 	return insights
 }
 
-// computeCollapseWindow locates the actual ecological collapse point before extinction,
-// skipping past any long tail of lingering dormant survivors (e.g. predators slowly starving
-// after herbivores already hit 0), and sums deaths over the preceding lookback window.
 func computeCollapseWindow(rows []TelemetryRow) (season string, deaths DeathTotals, startIdx, peakBefore int) {
 	if len(rows) == 0 {
 		return "", DeathTotals{}, 0, 0

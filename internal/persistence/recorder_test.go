@@ -202,7 +202,6 @@ func TestStagnationWindowDetection(t *testing.T) {
 		dietH:       0.92,
 		dietC:       0.04,
 		dietP:       0.04,
-		torporShare: 0.02,
 		coverShare:  0.15,
 	}
 	flat4 := []yearSummary{flatYear, flatYear, flatYear, flatYear}
@@ -219,10 +218,10 @@ func TestStagnationWindowDetection(t *testing.T) {
 		t.Fatal("expected brain growth >= 0.25 to prevent stagnation flag")
 	}
 
-	evolvingTorpor := []yearSummary{flatYear, flatYear, flatYear, flatYear}
-	evolvingTorpor[3].torporShare = 0.12
-	if isWindowStagnant(evolvingTorpor, 4) {
-		t.Fatal("expected emergent torpor growth to prevent stagnation flag")
+	evolvingCover := []yearSummary{flatYear, flatYear, flatYear, flatYear}
+	evolvingCover[3].coverShare = 0.25
+	if isWindowStagnant(evolvingCover, 4) {
+		t.Fatal("expected emergent cover-seeking growth to prevent stagnation flag")
 	}
 
 	multiNiche := []yearSummary{flatYear, flatYear, flatYear, flatYear}

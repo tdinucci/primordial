@@ -8,18 +8,10 @@ import (
 )
 
 const (
-	minPlasticityReward = -1.0
-	maxPlasticityReward = 1.0
-	minSynapseWeight    = -4.0
-	maxSynapseWeight    = 4.0
+	minPlasticityReward      = -1.0
+	maxPlasticityReward      = 1.0
+	synapticHomeostasisScale = 0.05 // Smooth biological synaptic saturation (replaces hard weight clamp)
 )
-
-// Neuron holds a single neuron's pre-activation value, bias, and output activation.
-type Neuron struct {
-	Value      float64
-	Bias       float64
-	Activation float64
-}
 
 // Connection is a directed weighted synapse between two neuron indices.
 type Connection struct {
@@ -28,16 +20,18 @@ type Connection struct {
 	Weight float64
 }
 
-// Brain is the live neural network instantiated from an organism's Genome.
+// Brain is the live discrete-time recurrent neural network instantiated from an organism's Genome.
 //
-// Execution semantics (synchronous one-step-delayed recurrence):
+// Execution semantics (synchronous discrete-time RNN):
 //   - Neurons [0 .. numInputs-1] receive the current tick's sensory inputs.
 //   - Neurons [numInputs .. numInputs+numOutputs-1] are motor outputs.
-//   - Neurons [numInputs+numOutputs .. len(Neurons)-1] are hidden neurons.
-//   - On each Step, connections from input neurons read the current tick's State,
-//     while connections from hidden/output neurons read PreviousState (tick t-1).
+//   - Neurons [numInputs+numOutputs .. len(Biases)-1] are hidden neurons.
+//   - On each Step, sensory synapses (From < numInputs) read current-tick State so direct
+//     reflexes react immediately, while internal synapses (From >= numInputs) read
+//     PreviousState (tick t-1), giving natural 1-tick synaptic delay and working memory
+//     without any cycle detection or topological sorting.
 type Brain struct {
-	Neurons           []Neuron
+	Biases            []float64
 	Connections       []Connection
 	BaseWeights       []float64 // Inherited genome weights (never mutated by lifetime learning)
 	State             []float64
@@ -48,6 +42,8 @@ type Brain struct {
 
 	numInputs  int
 	numOutputs int
+	inOffsets  []int // CSR offsets into inConns (len = len(Biases)+1)
+	inConns    []int // Indices into Connections grouped by target neuron
 }
 
 // NewFromGenome builds a fresh Brain with zeroed State, PreviousState, and learned deltas.
@@ -62,12 +58,15 @@ func NewFromGenome(g genetics.Genome, numInputs, numOutputs int) *Brain {
 		}
 		baseW[i] = c.Weight
 	}
-	neurons := make([]Neuron, g.NeuronCount)
+	biases := make([]float64, g.NeuronCount)
 	for i := numInputs; i < g.NeuronCount && i < len(g.Biases); i++ {
-		neurons[i].Bias = g.Biases[i]
+		biases[i] = g.Biases[i]
 	}
+
+	inOffsets, inConns := buildIncomingCSR(conns, g.NeuronCount, numInputs)
+
 	return &Brain{
-		Neurons:       neurons,
+		Biases:        biases,
 		Connections:   conns,
 		BaseWeights:   baseW,
 		State:         make([]float64, g.NeuronCount),
@@ -76,10 +75,37 @@ func NewFromGenome(g genetics.Genome, numInputs, numOutputs int) *Brain {
 		ForgetRate:    g.ForgetRate,
 		numInputs:     numInputs,
 		numOutputs:    numOutputs,
+		inOffsets:     inOffsets,
+		inConns:       inConns,
 	}
 }
 
+// buildIncomingCSR indexes Connections by target neuron into contiguous CSR slices.
+func buildIncomingCSR(conns []Connection, neuronCount, numInputs int) (offsets, indices []int) {
+	offsets = make([]int, neuronCount+1)
+	for _, c := range conns {
+		if c.To >= numInputs && c.To < neuronCount {
+			offsets[c.To+1]++
+		}
+	}
+	for i := 1; i <= neuronCount; i++ {
+		offsets[i] += offsets[i-1]
+	}
+	indices = make([]int, offsets[neuronCount])
+	cursor := make([]int, neuronCount)
+	copy(cursor, offsets[:neuronCount])
+	for ci, c := range conns {
+		if c.To >= numInputs && c.To < neuronCount {
+			indices[cursor[c.To]] = ci
+			cursor[c.To]++
+		}
+	}
+	return offsets, indices
+}
+
 // Step advances the brain by one tick and returns a slice view of the output activations.
+// Sensory inputs (From < numInputs) read current-tick State; internal synapses (From >= numInputs)
+// read PreviousState (tick t-1).
 func (b *Brain) Step(inputs []float64) []float64 {
 	copy(b.PreviousState, b.State)
 
@@ -89,70 +115,53 @@ func (b *Brain) Step(inputs []float64) []float64 {
 		if i < len(inputs) {
 			v = inputs[i]
 		}
-		b.Neurons[i].Value = v
-		b.Neurons[i].Activation = v
 		b.State[i] = v
 	}
 
-	// Reset non-input pre-activation sums to bias.
-	for i := b.numInputs; i < len(b.Neurons); i++ {
-		b.Neurons[i].Value = b.Neurons[i].Bias
-	}
-
-	// Accumulate weighted signals.
-	for _, c := range b.Connections {
-		var src float64
-		if c.From < b.numInputs {
-			src = b.State[c.From]
-		} else {
-			src = b.PreviousState[c.From]
+	// Evaluate all output and hidden neurons synchronously.
+	n := len(b.Biases)
+	for idx := b.numInputs; idx < n; idx++ {
+		sum := b.Biases[idx]
+		start, end := b.inOffsets[idx], b.inOffsets[idx+1]
+		for k := start; k < end; k++ {
+			c := &b.Connections[b.inConns[k]]
+			var src float64
+			if c.From < b.numInputs {
+				src = b.State[c.From]
+			} else {
+				src = b.PreviousState[c.From]
+			}
+			sum += src * c.Weight
 		}
-		b.Neurons[c.To].Value += src * c.Weight
-	}
-
-	// Apply activation function to hidden and output neurons.
-	for i := b.numInputs; i < len(b.Neurons); i++ {
-		act := math.Tanh(b.Neurons[i].Value)
-		b.Neurons[i].Activation = act
-		b.State[i] = act
+		b.State[idx] = math.Tanh(sum)
 	}
 
 	return b.State[b.numInputs : b.numInputs+b.numOutputs]
 }
 
 // ApplyPlasticity updates live synaptic weights using reward-modulated Hebbian learning
-// with gentle decay back toward inherited BaseWeights (never altering the Genome).
+// with smooth homeostatic saturation and gentle decay back toward inherited BaseWeights
+// (never altering the Genome).
 func (b *Brain) ApplyPlasticity(reward float64) {
 	if !b.PlasticityEnabled || (b.LearningRate <= 0 && b.ForgetRate <= 0) {
 		return
 	}
-	reward = clamp(reward, minPlasticityReward, maxPlasticityReward)
+	reward = max(minPlasticityReward, min(maxPlasticityReward, reward))
 	lr := b.LearningRate * reward
 	fr := b.ForgetRate
 	for i := range b.Connections {
 		c := &b.Connections[i]
-		pre := b.presynapticActivation(c.From)
+		var pre float64
+		if c.From < b.numInputs {
+			pre = b.State[c.From]
+		} else {
+			pre = b.PreviousState[c.From]
+		}
 		post := b.State[c.To]
-		dw := lr*pre*post - fr*(c.Weight-b.BaseWeights[i])
-		c.Weight = clamp(c.Weight+dw, minSynapseWeight, maxSynapseWeight)
+		homeostasis := 1.0 / (1.0 + synapticHomeostasisScale*c.Weight*c.Weight)
+		dw := lr*pre*post*homeostasis - fr*(c.Weight-b.BaseWeights[i])
+		c.Weight += dw
 	}
-}
-
-func (b *Brain) presynapticActivation(neuronIdx int) float64 {
-	if neuronIdx < b.numInputs {
-		return b.State[neuronIdx]
-	}
-	return b.PreviousState[neuronIdx]
-}
-
-func clamp(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
 }
 
 // MeanWeightDelta returns the average |weight - inheritedWeight| across all synapses.
@@ -171,10 +180,6 @@ func (b *Brain) MeanWeightDelta() float64 {
 func (b *Brain) ResetState() {
 	clear(b.State)
 	clear(b.PreviousState)
-	for i := range b.Neurons {
-		b.Neurons[i].Value = 0
-		b.Neurons[i].Activation = 0
-	}
 }
 
 // SetState restores saved neuron state (e.g. when loading a snapshot).
@@ -184,9 +189,6 @@ func (b *Brain) SetState(state []float64) error {
 	}
 	copy(b.State, state)
 	copy(b.PreviousState, state)
-	for i, v := range state {
-		b.Neurons[i].Activation = v
-	}
 	return nil
 }
 
@@ -201,22 +203,37 @@ func (b *Brain) SetWeights(weights []float64) error {
 	return nil
 }
 
-// NumHidden returns the number of hidden neurons.
-func (b *Brain) NumHidden() int {
-	h := len(b.Neurons) - b.numInputs - b.numOutputs
-	if h < 0 {
-		return 0
-	}
-	return h
+// NumNeurons returns the total neuron count (inputs + outputs + hidden).
+func (b *Brain) NumNeurons() int {
+	return len(b.Biases)
 }
 
-// NumRecurrent returns the number of recurrent synapses (reading PreviousState from a non-input neuron).
+// NumHidden returns the number of hidden neurons.
+func (b *Brain) NumHidden() int {
+	return max(0, len(b.Biases)-b.numInputs-b.numOutputs)
+}
+
+// NumRecurrent returns the number of feedback/self-loop synapses (self-loops,
+// output feedback, and hidden-to-hidden back-edges).
 func (b *Brain) NumRecurrent() int {
+	hiddenStart := b.numInputs + b.numOutputs
 	count := 0
 	for _, c := range b.Connections {
-		if c.From >= b.numInputs {
+		if c.From == c.To ||
+			(c.From >= b.numInputs && c.From < hiddenStart) ||
+			(c.From >= hiddenStart && c.To >= hiddenStart && c.From > c.To) {
 			count++
 		}
 	}
 	return count
+}
+
+// ActiveNeuralLoad returns the sum of |activation| across all hidden and output neurons
+// on the current tick, used for activity-dependent metabolic firing cost.
+func (b *Brain) ActiveNeuralLoad() float64 {
+	sum := 0.0
+	for i := b.numInputs; i < len(b.State); i++ {
+		sum += math.Abs(b.State[i])
+	}
+	return sum
 }

@@ -21,15 +21,12 @@ type TelemetrySample struct {
 	Day               uint64  `json:"day"`
 	IsNight           bool    `json:"is_night"`
 	Season            string  `json:"season"`
-	Weather           string  `json:"weather"`
 	SeasonGrowth      float64 `json:"season_growth"`
 	Food              int     `json:"food"`
 	Corpses           int     `json:"corpses"`
 	AvgOasisFertility float64 `json:"avg_oasis_fertility"`
 	Pop               int     `json:"pop"`
-	Juveniles         int     `json:"juveniles"`
 	InCover           int     `json:"in_cover"`
-	InTorpor          int     `json:"in_torpor"`
 	Herbivores        int     `json:"herbivores"`
 	Scavengers        int     `json:"scavengers"`
 	Predators         int     `json:"predators"`
@@ -57,7 +54,6 @@ type TelemetrySample struct {
 	AvgCarrion        float64 `json:"diet_c"`
 	AvgCarnivory      float64 `json:"diet_p"`
 	TotalBirths       uint64  `json:"-"`
-	SexualBirths      uint64  `json:"-"`
 	DeathsStarvation  uint64  `json:"-"`
 	DeathsOldAge      uint64  `json:"-"`
 	DeathsPredation   uint64  `json:"-"`
@@ -97,7 +93,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		Day:               dayNum,
 		IsNight:           isNight,
 		Season:            seasonName,
-		Weather:           e.world.Weather.String(),
 		SeasonGrowth:      seasonGrowth,
 		Food:              foodCount,
 		Corpses:           corpseCount,
@@ -108,7 +103,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	for i := 0; i < numNiches; i++ {
 		nc := e.nicheCounters[i]
 		sample.TotalBirths += nc.TotalBirths
-		sample.SexualBirths += nc.SexualBirths
 		sample.DeathsStarvation += nc.Deaths.Starvation
 		sample.DeathsOldAge += nc.Deaths.OldAge
 		sample.DeathsPredation += nc.Deaths.Predation
@@ -129,9 +123,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	for i, o := range e.organisms {
 		e.orgGrid.Insert(i, o.X, o.Y)
 		lineages[o.LineageID] = struct{}{}
-		if !o.IsAdult() {
-			sample.Juveniles++
-		}
 		if o.Generation > sample.MaxGen {
 			sample.MaxGen = o.Generation
 		}
@@ -151,9 +142,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 
 		if e.world.CoverFactor(o.X, o.Y) > 0 {
 			sample.InCover++
-		}
-		if o.Dormancy >= organism.DormancyDeepThreshold {
-			sample.InTorpor++
 		}
 
 		sumAge += float64(o.Age)
@@ -271,11 +259,6 @@ type OrganismSnapshot struct {
 	EnergySpent  float64 `json:"energy_spent"`
 	BioAge       float64 `json:"bio_age"`
 	MaxBioAge    float64 `json:"max_bio_age"`
-	Vitality     float64 `json:"vitality"`
-	Stamina      float64 `json:"stamina"`
-	Sprinting    bool    `json:"sprinting,omitempty"`
-	Dormancy     float64 `json:"dormancy,omitempty"`
-	Maturity     float64 `json:"maturity"`
 	BodySize     float64 `json:"body_size"`
 	Age          uint64  `json:"age"`
 	FoodEaten    uint32  `json:"food_eaten"`
@@ -285,7 +268,6 @@ type OrganismSnapshot struct {
 	Connections  int     `json:"connections"`
 	VisionAngle  float64 `json:"vision_angle"`
 	VisionRange  float64 `json:"vision_range"`
-	ScentRange   float64 `json:"scent_range"`
 	BiteDamage   float64 `json:"bite_damage"`
 	PlasticDelta float64 `json:"plastic_delta"`
 }
@@ -314,8 +296,6 @@ type WorldSnapshot struct {
 	AmbientCold       float64            `json:"ambient_cold"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
-	Weather           string             `json:"weather"`
-	WeatherFactor     float64            `json:"weather_factor"`
 	Width             float64            `json:"width"`
 	Height            float64            `json:"height"`
 	Stats             evolution.Stats    `json:"stats"`
@@ -323,11 +303,11 @@ type WorldSnapshot struct {
 	DangerZones       []world.Zone       `json:"danger_zones"`
 	SafeZones         []world.Zone       `json:"safe_zones"`
 	Obstacles         []world.Zone       `json:"obstacles"`
-	ScentCols         int                `json:"scent_cols"`
-	ScentRows         int                `json:"scent_rows"`
-	ScentHerb         []float32          `json:"scent_herb"`
-	ScentCarr         []float32          `json:"scent_carr"`
-	ScentCarn         []float32          `json:"scent_carn"`
+	ScentCols     int       `json:"scent_cols"`
+	ScentRows     int       `json:"scent_rows"`
+	ScentCuticle1 []float32 `json:"scent_cuticle1"`
+	ScentDecay    []float32 `json:"scent_decay"`
+	ScentCuticle2 []float32 `json:"scent_cuticle2"`
 	Organisms         []OrganismSnapshot `json:"organisms"`
 	Foods             []FoodSnapshot     `json:"foods"`
 }
@@ -335,16 +315,15 @@ type WorldSnapshot struct {
 // OrganismDetail provides full inspectable genome and live activation state for one organism.
 type OrganismDetail struct {
 	OrganismSnapshot
-	NumInputs        int             `json:"num_inputs"`
-	NumOutputs       int             `json:"num_outputs"`
-	NightVisionFloor float64         `json:"night_vision_floor"`
-	CoverFactor      float64         `json:"cover_factor"`
-	HuddleWarmth     float64         `json:"huddle_warmth"`
-	InputNames       []string        `json:"input_names"`
-	OutputNames      []string        `json:"output_names"`
-	Genome           genetics.Genome `json:"genome"`
-	BrainState       []float64       `json:"brain_state"`
-	LearnedWeights   []float64       `json:"learned_weights,omitempty"`
+	NumInputs      int             `json:"num_inputs"`
+	NumOutputs     int             `json:"num_outputs"`
+	CoverFactor    float64         `json:"cover_factor"`
+	HuddleWarmth   float64         `json:"huddle_warmth"`
+	InputNames     []string        `json:"input_names"`
+	OutputNames    []string        `json:"output_names"`
+	Genome         genetics.Genome `json:"genome"`
+	BrainState     []float64       `json:"brain_state"`
+	LearnedWeights []float64       `json:"learned_weights,omitempty"`
 }
 
 // Snapshot builds an immutable view of the current world state.
@@ -406,8 +385,6 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		AmbientCold:       ambientCold,
 		AvgOasisFertility: avgFert,
 		AvgHuddleWarmth:   avgHuddle,
-		Weather:           e.world.Weather.String(),
-		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		Width:             e.world.Width,
 		Height:            e.world.Height,
 		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
@@ -417,9 +394,9 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		Obstacles:         cloneSlice(e.world.Obstacles),
 		ScentCols:         world.ScentCols,
 		ScentRows:         world.ScentRows,
-		ScentHerb:         cloneSlice(e.world.Chemicals[world.ChemCuticle1]),
-		ScentCarr:         cloneSlice(e.world.Chemicals[world.ChemDecay]),
-		ScentCarn:         cloneSlice(e.world.Chemicals[world.ChemCuticle2]),
+		ScentCuticle1:     cloneSlice(e.world.Chemicals[world.ChemCuticle1]),
+		ScentDecay:        cloneSlice(e.world.Chemicals[world.ChemDecay]),
+		ScentCuticle2:     cloneSlice(e.world.Chemicals[world.ChemCuticle2]),
 		Organisms:         orgs,
 		Foods:             foods,
 	}
@@ -442,7 +419,6 @@ func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 				OrganismSnapshot: e.organismToSnapshot(o, daylight),
 				NumInputs:        organism.NumInputs,
 				NumOutputs:       organism.NumOutputs,
-				NightVisionFloor: o.NightVisionFloor(),
 				CoverFactor:      e.world.CoverFactor(o.X, o.Y),
 				HuddleWarmth:     e.clusterWarmthAt(idx, o.X, o.Y),
 				InputNames:       organism.InputNames[:],
@@ -475,21 +451,15 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		EnergySpent:  o.EnergySpent,
 		BioAge:       o.BioAge,
 		MaxBioAge:    o.MaxBioAge,
-		Vitality:     o.Vitality(),
-		Stamina:      o.Stamina,
-		Sprinting:    o.Sprinting,
-		Dormancy:     o.Dormancy,
-		Maturity:     o.Maturity,
 		BodySize:     o.Genome.BodySize,
 		Age:          o.Age,
 		FoodEaten:    o.FoodEaten,
 		Offspring:    o.Offspring,
-		Neurons:      len(o.Brain.Neurons),
+		Neurons:      o.Brain.NumNeurons(),
 		Hidden:       o.Brain.NumHidden(),
 		Connections:  len(o.Brain.Connections),
 		VisionAngle:  o.Genome.VisionAngle,
 		VisionRange:  o.VisionRange(e.cfg.Population.VisionRange, daylight),
-		ScentRange:   o.ScentRange(e.cfg.Population.VisionRange),
 		BiteDamage:   o.BiteDamage(),
 		PlasticDelta: o.Brain.MeanWeightDelta(),
 	}

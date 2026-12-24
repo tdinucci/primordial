@@ -101,7 +101,7 @@ func TestOffspringDoesNotInheritLiveBrainState(t *testing.T) {
 	}
 
 	parent := eng.organisms[0]
-	child := parent.Reproduce(999, 999, parent.X, parent.Y, cfg.Population.MaxEnergy, 32, true, eng.rng)
+	child := parent.Reproduce(999, 999, parent.X, parent.Y, cfg.Population.MaxEnergy, true, eng.rng)
 	for i, v := range child.Brain.State {
 		if v != 0 {
 			t.Fatalf("child brain neuron %d inherited non-zero state %v", i, v)
@@ -109,7 +109,7 @@ func TestOffspringDoesNotInheritLiveBrainState(t *testing.T) {
 	}
 }
 
-// Verifies raw physical compound-eye RGB vision, nearest-object occlusion, shade/touch, and pain.
+// Verifies raw physical compound-eye RGB vision (3 sectors), nearest-object occlusion, shade, pain, and pheromones.
 func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	cfg := experiment.DefaultConfig()
 	cfg.Population.InitialSize = 1
@@ -129,15 +129,15 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	o.X, o.Y, o.Heading = 50, 50, 0
 	o.Genome.VisionAngle = 1.6
 
-	// 1. A green plant straight ahead lights up Eye Green ahead (sector 2).
+	// 1. A green plant straight ahead lights up Eye Green ahead (sector 1 of 3).
 	eng.world.AddFood(60, 50, 12, false)
 	eng.world.RebuildFoodIndex()
 	eng.rebuildOrganismGrid()
 
 	inp := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	rAhead := inp[organism.InputEyeRedStart+2]
-	gAhead := inp[organism.InputEyeGreenStart+2]
-	bAhead := inp[organism.InputEyeBlueStart+2]
+	rAhead := inp[organism.InputEyeRedStart+1]
+	gAhead := inp[organism.InputEyeGreenStart+1]
+	bAhead := inp[organism.InputEyeBlueStart+1]
 	if !(gAhead > 0.4 && gAhead > rAhead*3 && gAhead > bAhead*2) {
 		t.Fatalf("expected plant ahead to read strongly green, got R=%.2f G=%.2f B=%.2f", rAhead, gAhead, bAhead)
 	}
@@ -145,19 +145,24 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	// 2. Placing a closer crimson hazard ahead occludes the plant behind it (Eye Red > Eye Green).
 	eng.world.DangerZones = []world.Zone{{X: 56, Y: 50, Radius: 2.0, MaxLife: 500, LifeTicks: 250}}
 	inpHaz := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	if !(inpHaz[organism.InputEyeRedStart+2] > inpHaz[organism.InputEyeGreenStart+2]*2) {
+	if !(inpHaz[organism.InputEyeRedStart+1] > inpHaz[organism.InputEyeGreenStart+1]*2) {
 		t.Fatalf("expected closer hazard to read strongly red, got R=%.2f G=%.2f B=%.2f",
-			inpHaz[organism.InputEyeRedStart+2], inpHaz[organism.InputEyeGreenStart+2], inpHaz[organism.InputEyeBlueStart+2])
+			inpHaz[organism.InputEyeRedStart+1], inpHaz[organism.InputEyeGreenStart+1], inpHaz[organism.InputEyeBlueStart+1])
 	}
 
-	// 3. Stepping inside cover dims Light, warms Temperature, and registers neutral Touch.
+	// 3. Darkness strongly dims eye RGB (to NightLightFloor); cover dims it further and warms Temperature.
 	inpOpen := eng.buildInputs(0, o, 30, 1.0, 1.0, 0.0, 0.0)
+	inpDark := eng.buildInputs(0, o, 30, 0.0, 1.0, 0.0, 0.0)
+	if inpDark[organism.InputEyeRedStart+1] >= inpOpen[organism.InputEyeRedStart+1]*0.25 {
+		t.Fatalf("expected midnight eye RGB (%.3f) << daylight eye RGB (%.3f)",
+			inpDark[organism.InputEyeRedStart+1], inpOpen[organism.InputEyeRedStart+1])
+	}
 	inpCover := eng.buildInputs(0, o, 30, 1.0, 1.0, 1.0, 0.0)
-	if !(inpCover[organism.InputLight] < inpOpen[organism.InputLight] &&
-		inpCover[organism.InputTemperature] > inpOpen[organism.InputTemperature] &&
-		inpCover[organism.InputTouch] > 0.9) {
-		t.Fatalf("expected cover to dim light, warm felt temp, and register touch: open=%v cover=%v",
-			inpOpen[organism.InputLight:organism.InputPain], inpCover[organism.InputLight:organism.InputPain])
+	if !(inpCover[organism.InputEyeRedStart+1] < inpOpen[organism.InputEyeRedStart+1] &&
+		inpCover[organism.InputTemperature] > inpOpen[organism.InputTemperature]) {
+		t.Fatalf("expected cover to dim eye brightness and warm felt temp: open=(%.2f,%.2f) cover=(%.2f,%.2f)",
+			inpOpen[organism.InputEyeRedStart+1], inpOpen[organism.InputTemperature],
+			inpCover[organism.InputEyeRedStart+1], inpCover[organism.InputTemperature])
 	}
 
 	// 4. Hazard drain registers acute Pain, which fades on subsequent ticks.
@@ -171,7 +176,7 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 		t.Fatalf("expected Pain to decay after Step: before=%.2f after=%.2f", inpPain[organism.InputPain], o.Pain)
 	}
 
-	// 5. Cuticular odor blend follows genome ScentProfile (D = 1-p, E = p) on left/right antennae.
+	// 5. Passive body odor blend follows genome ScentProfile (C = 1-p, D = p) on left/right antennae.
 	o.X, o.Y, o.Heading = 50, 50, 0
 	for c := 0; c < world.NumChemicals; c++ {
 		clear(eng.world.Chemicals[c])
@@ -182,10 +187,10 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 		Genome: o.Genome,
 	}, 2.0, 0.0)
 	inpChem := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	if !(inpChem[organism.InputChemERight] > inpChem[organism.InputChemDRight]*4 &&
-		inpChem[organism.InputChemELeft] == 0) {
-		t.Fatalf("expected right antenna to read ~85%% Chem E vs Chem D, got L=(%.3f,%.3f) R=(%.3f,%.3f)",
-			inpChem[organism.InputChemDLeft], inpChem[organism.InputChemELeft],
-			inpChem[organism.InputChemDRight], inpChem[organism.InputChemERight])
+	if !(inpChem[organism.InputChemDRight] > inpChem[organism.InputChemCRight]*4 &&
+		inpChem[organism.InputChemCLeft] == 0 && inpChem[organism.InputChemDLeft] == 0) {
+		t.Fatalf("expected right antenna to read ~85%% Chem D vs Chem C, got L=(%.3f,%.3f) R=(%.3f,%.3f)",
+			inpChem[organism.InputChemCLeft], inpChem[organism.InputChemDLeft],
+			inpChem[organism.InputChemCRight], inpChem[organism.InputChemDRight])
 	}
 }

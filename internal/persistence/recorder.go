@@ -18,15 +18,12 @@ const (
 	// Default recording cadence and retention bounds.
 	DefaultTelemetryInterval  = 200  // Sample twice per 400-tick day (exact Noon & Midnight)
 	DefaultCheckpointInterval = 5000 // Save 1 gzipped checkpoint every 5,000 ticks
-	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints (~2-3 MB max)
+	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints
 	DefaultBottleneckPop      = 30   // Log a bottleneck event below this population
-	DefaultStagnationYears    = 4    // Flag stagnation after 4 consecutive flat single-niche years
+	DefaultStagnationYears    = 3    // Flag stagnation after 3 consecutive flat single-niche years
 
-	bottleneckRecoveryMult  = 2    // Clear bottleneck state once pop reaches 2x threshold
-	nicheEmergeMinPop       = 5    // Minority niche counts as emerged at >= 5 organisms
-	torporSurgeMinPop       = 10   // Minimum population to evaluate torpor surge
-	torporSurgeEnterFrac    = 0.10 // Trigger torpor_surge when >= 10% are in torpor
-	torporSurgeClearFrac    = 0.05 // Clear torpor_surge when < 5% are in torpor
+	bottleneckRecoveryMult  = 2
+	nicheEmergeMinPop       = 5
 	fallbackDayCycle        = 400
 	fallbackSeasonCycle     = 32000
 	maxRunDirSuffixAttempts = 100
@@ -96,7 +93,6 @@ type RunMeta struct {
 type TelemetryRow struct {
 	simulation.TelemetrySample
 	BirthsDelta       uint64 `json:"births"`
-	SexualBirthsDelta uint64 `json:"sexual_births"`
 	DeathsStarveDelta uint64 `json:"deaths_starve"`
 	DeathsOldAgeDelta uint64 `json:"deaths_old_age"`
 	DeathsPredDelta   uint64 `json:"deaths_predation"`
@@ -108,7 +104,6 @@ type RunEvent struct {
 	Tick    uint64         `json:"tick"`
 	Day     uint64         `json:"day"`
 	Season  string         `json:"season"`
-	Weather string         `json:"weather"`
 	Type    string         `json:"type"`
 	Pop     int            `json:"pop"`
 	Details map[string]any `json:"details,omitempty"`
@@ -124,7 +119,6 @@ type yearDigest struct {
 	sumDietH       float64
 	sumDietC       float64
 	sumDietP       float64
-	sumTorporShare float64
 	sumCoverShare  float64
 }
 
@@ -148,7 +142,6 @@ func (y *yearDigest) add(s simulation.TelemetrySample) {
 	y.sumDietH += s.AvgHerbivory
 	y.sumDietC += s.AvgCarrion
 	y.sumDietP += s.AvgCarnivory
-	y.sumTorporShare += float64(s.InTorpor) / popF
 	y.sumCoverShare += float64(s.InCover) / popF
 }
 
@@ -160,7 +153,6 @@ type yearSummary struct {
 	dietH       float64
 	dietC       float64
 	dietP       float64
-	torporShare float64
 	coverShare  float64
 }
 
@@ -177,7 +169,6 @@ func (y yearDigest) finish() yearSummary {
 		dietH:       y.sumDietH / n,
 		dietC:       y.sumDietC / n,
 		dietP:       y.sumDietP / n,
-		torporShare: y.sumTorporShare / n,
 		coverShare:  y.sumCoverShare / n,
 	}
 }
@@ -194,14 +185,13 @@ type Recorder struct {
 	telemetryFile *os.File
 	eventsFile    *os.File
 
-	stopped       bool
-	stagnant      bool
-	inBottleneck  bool
-	inTorporSurge bool
-	lastYear      uint64
-	activeNiches  map[string]bool
-	currentYear   yearDigest
-	yearHistory   []yearSummary
+	stopped      bool
+	stagnant     bool
+	inBottleneck bool
+	lastYear     uint64
+	activeNiches map[string]bool
+	currentYear  yearDigest
+	yearHistory  []yearSummary
 
 	prevSample   simulation.TelemetrySample
 	hasPrev      bool
@@ -222,7 +212,6 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		}
 	}
 
-	// Standalone config.json lets users re-run any recorded simulation with a single -config flag.
 	cfgBytes, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal run config: %w", err)
@@ -267,8 +256,6 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		seasonCycle = fallbackSeasonCycle
 	}
 
-	// When sampling twice per day (e.g. every 200 ticks on a 400-tick day), offset by quarter-day
-	// so rows land cleanly on Noon (dayPhase=0.25) and Midnight (dayPhase=0.75) instead of dawn/dusk.
 	sampleOffset := uint64(0)
 	if opts.TelemetryInterval*2 == dayCycle {
 		sampleOffset = opts.TelemetryInterval / 2
@@ -303,7 +290,6 @@ func (r *Recorder) Stagnant() bool {
 }
 
 // Observe inspects the engine after a tick, logging telemetry/events/checkpoints on schedule.
-// It is a fast no-op on non-sample ticks and stops completely once total extinction is recorded.
 func (r *Recorder) Observe(eng *simulation.Engine) error {
 	if r == nil || r.stopped {
 		return nil
@@ -365,7 +351,6 @@ func (r *Recorder) recordSample(eng *simulation.Engine) error {
 	row := TelemetryRow{TelemetrySample: sample}
 	if r.hasPrev {
 		row.BirthsDelta = subSat(sample.TotalBirths, r.prevSample.TotalBirths)
-		row.SexualBirthsDelta = subSat(sample.SexualBirths, r.prevSample.SexualBirths)
 		row.DeathsStarveDelta = subSat(sample.DeathsStarvation, r.prevSample.DeathsStarvation)
 		row.DeathsOldAgeDelta = subSat(sample.DeathsOldAge, r.prevSample.DeathsOldAge)
 		row.DeathsPredDelta = subSat(sample.DeathsPredation, r.prevSample.DeathsPredation)
@@ -416,47 +401,40 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 		r.inBottleneck = false
 	}
 
-	nicheCounts := [3]struct {
+	nicheCounts := [4]struct {
 		name  string
 		count int
 	}{
+		{"herbivore", s.Herbivores},
 		{"scavenger", s.Scavengers},
 		{"predator", s.Predators},
 		{"omnivore", s.Omnivores},
 	}
-	for _, nc := range nicheCounts {
-		wasActive := r.activeNiches[nc.name]
-		if !wasActive && nc.count >= nicheEmergeMinPop {
-			r.activeNiches[nc.name] = true
-			if err := r.writeEvent(s, "niche_emerged", map[string]any{
-				"niche": nc.name,
-				"count": nc.count,
-			}); err != nil {
-				return err
-			}
-		} else if wasActive && nc.count == 0 {
-			r.activeNiches[nc.name] = false
-			if err := r.writeEvent(s, "niche_extinct", map[string]any{
-				"niche": nc.name,
-			}); err != nil {
-				return err
+	if !r.hasPrev {
+		for _, nc := range nicheCounts {
+			if nc.count >= nicheEmergeMinPop {
+				r.activeNiches[nc.name] = true
 			}
 		}
-	}
-
-	if s.Pop >= torporSurgeMinPop {
-		torporFrac := float64(s.InTorpor) / float64(s.Pop)
-		if !r.inTorporSurge && torporFrac >= torporSurgeEnterFrac {
-			r.inTorporSurge = true
-			if err := r.writeEvent(s, "torpor_surge", map[string]any{
-				"in_torpor": s.InTorpor,
-				"in_cover":  s.InCover,
-				"share":     torporFrac,
-			}); err != nil {
-				return err
+	} else {
+		for _, nc := range nicheCounts {
+			wasActive := r.activeNiches[nc.name]
+			if !wasActive && nc.count >= nicheEmergeMinPop {
+				r.activeNiches[nc.name] = true
+				if err := r.writeEvent(s, "niche_emerged", map[string]any{
+					"niche": nc.name,
+					"count": nc.count,
+				}); err != nil {
+					return err
+				}
+			} else if wasActive && nc.count == 0 {
+				r.activeNiches[nc.name] = false
+				if err := r.writeEvent(s, "niche_extinct", map[string]any{
+					"niche": nc.name,
+				}); err != nil {
+					return err
+				}
 			}
-		} else if r.inTorporSurge && torporFrac < torporSurgeClearFrac {
-			r.inTorporSurge = false
 		}
 	}
 
@@ -471,7 +449,6 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 			"max_gen":    s.MaxGen,
 			"lineages":   s.Lineages,
 			"avg_hidden": s.AvgHidden,
-			"in_torpor":  s.InTorpor,
 		}); err != nil {
 			return err
 		}
@@ -526,8 +503,7 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 		spread(func(y yearSummary) float64 { return y.dietP }) >= stagnantMaxTraitDrift {
 		return false
 	}
-	if spread(func(y yearSummary) float64 { return y.torporShare }) >= stagnantMaxBehaviorDrift ||
-		spread(func(y yearSummary) float64 { return y.coverShare }) >= stagnantMaxBehaviorDrift {
+	if spread(func(y yearSummary) float64 { return y.coverShare }) >= stagnantMaxBehaviorDrift {
 		return false
 	}
 	return true
@@ -538,7 +514,6 @@ func (r *Recorder) writeEvent(s simulation.TelemetrySample, eventType string, de
 		Tick:    s.Tick,
 		Day:     s.Day,
 		Season:  s.Season,
-		Weather: s.Weather,
 		Type:    eventType,
 		Pop:     s.Pop,
 		Details: details,
@@ -645,7 +620,6 @@ func subSat(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// roundFloat avoids ugly floating-point noise in generated report insights.
 func roundFloat(v float64, decimals int) float64 {
 	p := math.Pow10(decimals)
 	return math.Round(v*p) / p

@@ -50,7 +50,6 @@ type observerState struct {
 	paused           bool
 	autoRestart      bool
 	autoRestartCount int
-	bestAnchor       *experiment.Config
 	targetTPS        int
 	actualTPS        float64
 }
@@ -112,12 +111,7 @@ func (s *observerState) autoRestartRunLocked(trigger string) {
 		}
 	}
 
-	if analysis.YearsElapsed >= persistence.BestAnchorYears {
-		anchorCopy := s.cfg
-		s.bestAnchor = &anchorCopy
-	}
-
-	nextCfg, tweakInfo := persistence.ProposeNextConfig(s.cfg, prevRunID, trigger, analysis, s.bestAnchor)
+	nextCfg, tweakInfo := persistence.ProposeNextConfig(s.cfg, prevRunID, trigger, analysis)
 	nextEngine, err := simulation.New(nextCfg)
 	if err != nil {
 		log.Printf("warning: auto-restart failed to build next simulation: %v", err)
@@ -181,7 +175,7 @@ func main() {
 	addr := flag.String("addr", defaultListenAddr, "HTTP listen address")
 	webDir := flag.String("web", defaultWebDir, "Directory containing static web UI files")
 	runsDir := flag.String("runs-dir", defaultRunsDir, "Directory for automatic run telemetry & checkpoints (empty to disable)")
-	autoRestart := flag.Bool("auto-restart", defaultAutoRestart, "Automatically diagnose, tweak parameters, and restart on extinction or 4-year single-niche stagnation")
+	autoRestart := flag.Bool("auto-restart", defaultAutoRestart, "Automatically diagnose, tweak parameters, and restart on extinction or 3-year single-niche stagnation")
 	tps := flag.Int("tps", defaultTargetTPS, "Initial target simulation ticks per second")
 	paused := flag.Bool("paused", false, "Start simulation paused")
 	flag.Parse()

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	stateFormatVersion = 13
+	stateFormatVersion = 17
 	loadTempPRNGSeed   = 1
 	stateFileMode      = 0o644
 )
@@ -32,8 +32,6 @@ type engineState struct {
 	NicheCounters    [numNiches]evolution.NicheCounters `json:"niche_counters"`
 	NextFoodID       uint64                             `json:"next_food_id"`
 	RegrowthAccum    float64                            `json:"regrowth_accum"`
-	Weather          world.WeatherKind                  `json:"weather"`
-	WeatherTicks     uint64                             `json:"weather_ticks"`
 	DangerSpawnTicks uint64                             `json:"danger_spawn_ticks"`
 	FoodZones        []world.Zone                       `json:"food_zones"`
 	DangerZones      []world.Zone                       `json:"danger_zones"`
@@ -60,10 +58,7 @@ type savedOrganism struct {
 	BioAge         float64         `json:"bio_age"`
 	MaxBioAge      float64         `json:"max_bio_age"`
 	PrevEnergy     float64         `json:"prev_energy"`
-	Stamina        float64         `json:"stamina"`
-	Dormancy       float64         `json:"dormancy,omitempty"`
 	Pain           float64         `json:"pain,omitempty"`
-	Maturity       float64         `json:"maturity"`
 	Age            uint64          `json:"age"`
 	AttackCooldown uint16          `json:"attack_cooldown,omitempty"`
 	FoodEaten      uint32          `json:"food_eaten"`
@@ -73,7 +68,7 @@ type savedOrganism struct {
 	LearnedWeights []float64       `json:"learned_weights,omitempty"`
 }
 
-// Save writes the complete deterministic simulation state to path as JSON.
+// Save writes the complete deterministic simulation state to path as JSON (.json or .json.gz).
 func (e *Engine) Save(path string) error {
 	prngBytes, err := e.pcg.MarshalBinary()
 	if err != nil {
@@ -105,10 +100,7 @@ func (e *Engine) Save(path string) error {
 			BioAge:         o.BioAge,
 			MaxBioAge:      o.MaxBioAge,
 			PrevEnergy:     o.PrevEnergy,
-			Stamina:        o.Stamina,
-			Dormancy:       o.Dormancy,
 			Pain:           o.Pain,
-			Maturity:       o.Maturity,
 			Age:            o.Age,
 			AttackCooldown: o.AttackCooldown,
 			FoodEaten:      o.FoodEaten,
@@ -133,8 +125,6 @@ func (e *Engine) Save(path string) error {
 		NicheCounters:    e.nicheCounters,
 		NextFoodID:       e.world.NextFoodID,
 		RegrowthAccum:    e.world.RegrowthAccum,
-		Weather:          e.world.Weather,
-		WeatherTicks:     e.world.WeatherTicks,
 		DangerSpawnTicks: e.world.DangerSpawnTicks,
 		FoodZones:        cloneSlice(e.world.FoodZones),
 		DangerZones:      cloneSlice(e.world.DangerZones),
@@ -235,8 +225,6 @@ func (e *Engine) Load(path string) error {
 	w.Foods = st.Foods
 	w.NextFoodID = st.NextFoodID
 	w.RegrowthAccum = st.RegrowthAccum
-	w.Weather = st.Weather
-	w.WeatherTicks = st.WeatherTicks
 	w.DangerSpawnTicks = st.DangerSpawnTicks
 	w.RebuildFoodIndex()
 
@@ -251,7 +239,6 @@ func (e *Engine) Load(path string) error {
 			so.Heading,
 			so.Energy,
 			st.Config.Population.MaxEnergy,
-			so.Maturity,
 			so.Genome,
 		)
 		o.MaxEnergy = so.MaxEnergy
@@ -263,8 +250,6 @@ func (e *Engine) Load(path string) error {
 		o.PrevEnergy = so.PrevEnergy
 		o.Brain.PlasticityEnabled = st.Config.Brain.PlasticityEnabled
 		o.Speed = so.Speed
-		o.Stamina = so.Stamina
-		o.Dormancy = so.Dormancy
 		o.Pain = so.Pain
 		o.Age = so.Age
 		o.AttackCooldown = so.AttackCooldown

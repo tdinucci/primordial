@@ -1,11 +1,11 @@
 # Primordial
 
-**Primordial** is a pure-Go, zero-dependency artificial-life simulation modeled roughly on an **insect/arthropod micro-ecosystem** for studying open-ended evolution, evolvable neural networks, memory/plasticity, and emergent behaviors like swarming, ambush predation, social clustering, and winter diapause.
+**Primordial** is a pure-Go, zero-dependency artificial-life simulation built from minimal biological ingredients for studying open-ended evolution, evolvable neural networks, memory/plasticity, and emergent ecological behaviors.
 
 ## Core Principles
-- **Zero Go dependencies:** Pure Go standard library for the engine and server (frontend JS libraries are optional when useful).
+- **Minimal ingredients:** No hard-coded species castes, stamina/sprint splits, stateful dormancy machines, pathogen subsystems, or predation guardrails — ecological roles and survival behaviors emerge from simple continuous physics and evolvable brains.
+- **Zero Go dependencies:** Pure Go standard library for the engine and server.
 - **Deterministic & reproducible:** Every run is driven by a JSON config, a PRNG seed, and a tick clock (independent of wall-clock speed).
-- **Smooth, open-ended evolution:** No hard-coded species castes and no sharp behavioral cliffs — diets, morphology, compound-eye FOV, pheromones/scents, movement, and dormancy all evolve along continuous gradients.
 - **Laptop-first, Pi-ready:** Fast to iterate locally, designed to run headless on Raspberry Pi workers later.
 
 ## Layout
@@ -16,16 +16,16 @@ primordial/
 │   ├── primordial/             # Headless CLI runner
 │   └── observer/               # Live HTTP API & browser dashboard
 ├── internal/
-│   ├── brain/                  # Recurrent neural net with evolvable biases & Hebbian plasticity
-│   ├── genetics/               # Genome, diet simplex, crossover, weight/bias/structural mutation
-│   ├── organism/               # Insect-like biology, chill, stamina, combat, dormancy, BioAge lifespan
-│   ├── world/                  # Toroidal world: spatial grid, elliptical zones, LOS, scent, ecology
+│   ├── brain/                  # Synchronous discrete-time RNN with biases & Hebbian plasticity
+│   ├── genetics/               # Genome, diet simplex, weight/bias/structural mutation
+│   ├── organism/               # Minimal body physics, optics, convex speed cost, BioAge lifespan
+│   ├── world/                  # Toroidal world: spatial grid, circular zones, LOS, 4 chemical plumes
 │   ├── simulation/             # Tick loop, snapshots, and deterministic JSON Save/Load
 │   ├── evolution/              # Equal per-niche metrics, death causes, lineage rankings
 │   ├── experiment/             # Config loading, defaults, and validation
-│   ├── persistence/            # Run telemetry/event logs & rolling gzipped checkpoints
+│   ├── persistence/            # Run telemetry/event logs, rolling gzipped checkpoints, auto-restart
 │   └── migration/              # Planned Phase 5 cross-worker organism transfer
-├── web/                        # Vanilla HTML/CSS/JS Canvas observer UI
+├── web/                        # Vanilla HTML/CSS/JS Canvas observer & report UI
 ├── configs/baseline.json       # Default experiment configuration
 ├── docs/                       # Project plan and species design notes
 └── data/                       # Runtime logs & checkpoints (gitignored)

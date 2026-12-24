@@ -64,7 +64,7 @@
   const chartCanvas = document.getElementById("chart-canvas");
   const cctx = chartCanvas.getContext("2d");
   const brainCanvas = document.getElementById("brain-canvas");
-  const bctx = brainCanvas.getContext("2d");
+  const brainModalCanvas = document.getElementById("brain-modal-canvas");
 
   const NICHES = ["herbivore", "scavenger", "predator", "omnivore"];
   const NICHE_META = {
@@ -78,7 +78,6 @@
     expBadge: document.getElementById("exp-badge"),
     modeBadge: document.getElementById("mode-badge"),
     dayPill: document.getElementById("day-pill"),
-    weatherPill: document.getElementById("weather-pill"),
     coldPill: document.getElementById("cold-pill"),
     statusPill: document.getElementById("status-pill"),
     btnToggle: document.getElementById("btn-toggle"),
@@ -95,15 +94,11 @@
     tick: document.getElementById("m-tick"),
     tps: document.getElementById("m-tps"),
     pop: document.getElementById("m-pop"),
-    resources: document.getElementById("m-resources"),
-    lineages: document.getElementById("m-lineages"),
-    genAge: document.getElementById("m-gen-age"),
-    brain: document.getElementById("m-brain"),
-    sexBirths: document.getElementById("m-sex-births"),
-    climate: document.getElementById("m-climate"),
-    coverSize: document.getElementById("m-cover-size"),
-    avgSize: document.getElementById("m-avg-size"),
-    avgFov: document.getElementById("m-avg-fov"),
+    oasisFert: document.getElementById("m-oasis-fert"),
+    plants: document.getElementById("m-plants"),
+    corpses: document.getElementById("m-corpses"),
+    maxGen: document.getElementById("m-max-gen"),
+    oldest: document.getElementById("m-oldest"),
     speciesCards: document.getElementById("species-cards"),
     dietMeanLabel: document.getElementById("diet-mean-label"),
     deathWindowLabel: document.getElementById("death-window-label"),
@@ -122,27 +117,55 @@
     insBarP: document.getElementById("ins-bar-p"),
     insDietText: document.getElementById("ins-diet-text"),
     insLineage: document.getElementById("ins-lineage"),
-    insGenAge: document.getElementById("ins-gen-age"),
-    insLife: document.getElementById("ins-life"),
+    insGen: document.getElementById("ins-gen"),
+    insAge: document.getElementById("ins-age"),
     insEnergy: document.getElementById("ins-energy"),
-    insStamina: document.getElementById("ins-stamina"),
-    insStage: document.getElementById("ins-stage"),
-    insFk: document.getElementById("ins-fk"),
-    insVision: document.getElementById("ins-vision"),
-    insShelter: document.getElementById("ins-shelter"),
+    insSize: document.getElementById("ins-size"),
     insCombat: document.getElementById("ins-combat"),
+    insVision: document.getElementById("ins-vision"),
+    insLife: document.getElementById("ins-life"),
     insMetab: document.getElementById("ins-metab"),
+    insMeals: document.getElementById("ins-meals"),
+    insKids: document.getElementById("ins-kids"),
+    insLearn: document.getElementById("ins-learn"),
     insTopo: document.getElementById("ins-topo"),
+    insShelter: document.getElementById("ins-shelter"),
+    brainCanvasWrap: document.getElementById("brain-canvas-wrap"),
+    brainActionStrip: document.getElementById("brain-action-strip"),
+    brainDetailCard: document.getElementById("brain-detail-card"),
+    btnFreezeBrain: document.getElementById("btn-freeze-brain"),
+    brainFreezeTag: document.getElementById("brain-freeze-tag"),
+    brainFilterTabs: document.getElementById("brain-filter-tabs"),
+    btnExpandBrain: document.getElementById("btn-expand-brain"),
+    brainModal: document.getElementById("brain-modal"),
+    brainModalBackdrop: document.getElementById("brain-modal-backdrop"),
+    brainModalMeta: document.getElementById("brain-modal-meta"),
+    brainModalFreezeTag: document.getElementById("brain-modal-freeze-tag"),
+    btnModalFreezeBrain: document.getElementById("btn-modal-freeze-brain"),
+    brainModalActionStrip: document.getElementById("brain-modal-action-strip"),
+    brainModalFilterTabs: document.getElementById("brain-modal-filter-tabs"),
+    btnCloseBrainModal: document.getElementById("btn-close-brain-modal"),
+    brainModalCanvasWrap: document.getElementById("brain-modal-canvas-wrap"),
+    brainModalDetailCard: document.getElementById("brain-modal-detail-card"),
   };
 
   let latestSnapshot = null;
+  let latestOrgDetail = null;
   let selectedOrgID = null;
   let highlightedLineageID = null;
   let highlightedNiche = null;
   let inspectSeq = 0;
+  let inspectInFlightID = null;
+  let lastDeathSig = "";
   let showAllCones = false;
   let chartMode = "abs";
   let lineageFilter = "balanced";
+  let brainFilter = "all";
+  let brainViewFrozen = false;
+  let frozenBrainDetail = null;
+  let frozenBrainTick = null;
+  let frozenOrgDied = false;
+  let brainModalOpen = false;
   let lastRecordedTick = -1;
   const history = [];
   const MAX_HISTORY = 220;
@@ -368,31 +391,47 @@
       inspectSeq++;
       renderInspector(null);
     } else {
-      fetchSelectedOrganism();
+      fetchSelectedOrganism(true);
     }
     renderWorld(latestSnapshot);
   });
 
-  async function fetchSelectedOrganism() {
+  async function fetchSelectedOrganism(force = false, triedIDs = null) {
     if (!selectedOrgID) return;
+    if (!force && inspectInFlightID === selectedOrgID) return;
     const reqID = selectedOrgID;
     const seq = ++inspectSeq;
+    inspectInFlightID = reqID;
     try {
       const res = await fetch(`/api/organism?id=${reqID}`);
       if (seq !== inspectSeq || selectedOrgID !== reqID) return;
       if (!res.ok) {
         if (res.status === 404) {
+          if (brainViewFrozen && frozenBrainDetail && frozenBrainDetail.id === reqID) {
+            // Keep the frozen brain snapshot open until the user unfreezes or selects something else.
+            frozenOrgDied = true;
+            latestOrgDetail = null;
+            selectedOrgID = null;
+            updateBrainFreezeUI();
+            renderAllBrainViews(frozenBrainDetail);
+            return;
+          }
           // If a lineage or niche is highlighted, seamlessly follow the next living member.
           if (highlightedLineageID !== null || highlightedNiche !== null) {
-            const nextRep = pickRepresentativeOrganism(highlightedLineageID, highlightedNiche, reqID);
+            const seen = triedIDs ? new Set(triedIDs) : new Set();
+            seen.add(reqID);
+            const nextRep = pickRepresentativeOrganism(highlightedLineageID, highlightedNiche, seen);
             if (nextRep) {
               selectedOrgID = nextRep.id;
-              return fetchSelectedOrganism();
+              inspectInFlightID = null;
+              return fetchSelectedOrganism(true, seen);
             }
           }
           el.insEmpty.textContent = `Organism #${reqID} died.`;
           el.insEmpty.classList.remove("hidden");
           el.insBody.classList.add("hidden");
+          latestOrgDetail = null;
+          if (brainModalOpen) closeBrainModal();
           selectedOrgID = null;
         }
         return;
@@ -402,6 +441,10 @@
       renderInspector(detail);
     } catch (err) {
       console.error("inspect failed:", err);
+    } finally {
+      if (seq === inspectSeq && inspectInFlightID === reqID) {
+        inspectInFlightID = null;
+      }
     }
   }
 
@@ -420,10 +463,6 @@
     const season = snap.season || "Spring";
     el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum} · ${season}` : `☀ Day ${dayNum} · ${season}`;
     el.dayPill.className = `pill ${snap.is_night ? "night" : "day"}`;
-    const weather = snap.weather || "Mild";
-    const wIcon = weather === "Rain" ? "🌧" : weather === "Drought" ? "♨" : "◌";
-    el.weatherPill.textContent = `${wIcon} ${weather}`;
-    el.weatherPill.className = `pill weather-${weather.toLowerCase()}`;
 
     const cold = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
     const coldLabel = cold >= 0.60 ? `❄ Freeze ${cold.toFixed(2)}` : cold >= 0.20 ? `〰 Chill ${cold.toFixed(2)}` : `☀ Mild ${cold.toFixed(2)}`;
@@ -452,27 +491,12 @@
     el.tick.textContent = snap.tick.toLocaleString();
     el.tps.textContent = snap.actual_tps.toFixed(1);
     el.pop.textContent = s.population.toLocaleString();
-    el.resources.textContent = `${s.food_count.toLocaleString()} / ${(s.corpse_count || 0).toLocaleString()}`;
-    el.lineages.textContent = s.distinct_lineages.toLocaleString();
-    el.genAge.textContent = `${s.max_generation} / ${s.oldest_age}`;
-    el.brain.textContent = `${s.avg_neurons.toFixed(1)} / ${s.avg_connections.toFixed(1)}`;
-    const sexPct = s.total_births > 0 ? Math.round(((s.sexual_births || 0) / s.total_births) * 100) : 0;
-    el.sexBirths.textContent = `${sexPct}% (${s.juvenile_count || 0} nymph)`;
     const avgFertPct = Math.round((snap.avg_oasis_fertility || 0) * 100);
-    el.climate.textContent = `${cold.toFixed(2)} / ${avgFertPct}%`;
-    let totalInSafe = 0;
-    let weightedSize = 0;
-    let weightedFov = 0;
-    for (const sp of s.species || []) {
-      totalInSafe += sp.in_safe || 0;
-      weightedSize += (sp.avg_body_size || 1.0) * (sp.count || 0);
-      weightedFov += (sp.avg_vision_deg || 180) * (sp.count || 0);
-    }
-    const covPct = s.population > 0 ? Math.round((totalInSafe / s.population) * 100) : 0;
-    const huddlePct = Math.round((snap.avg_huddle_warmth || 0) * 100);
-    el.coverSize.textContent = `${covPct}% / +${huddlePct}%`;
-    el.avgSize.textContent = `${(s.population > 0 ? weightedSize / s.population : 1.0).toFixed(2)}×`;
-    el.avgFov.textContent = `${s.population > 0 ? Math.round(weightedFov / s.population) : 180}°`;
+    el.oasisFert.textContent = `${avgFertPct}%`;
+    el.plants.textContent = s.food_count.toLocaleString();
+    el.corpses.textContent = (s.corpse_count || 0).toLocaleString();
+    el.maxGen.textContent = `g${s.max_generation}`;
+    el.oldest.textContent = `${s.oldest_age.toLocaleString()}t`;
     el.dietMeanLabel.textContent = `H ${Math.round((s.avg_herbivory || 0) * 100)}% · C ${Math.round((s.avg_carrion || 0) * 100)}% · P ${Math.round((s.avg_carnivory || 0) * 100)}%`;
 
     const spMap = speciesMap(s);
@@ -483,7 +507,14 @@
         highlightedLineageID = null;
         highlightedNiche = null;
         el.btnClearLineage.classList.add("hidden");
-        renderInspector(null);
+        if (brainViewFrozen && frozenBrainDetail) {
+          frozenOrgDied = true;
+          latestOrgDetail = null;
+          updateBrainFreezeUI();
+          renderAllBrainViews(frozenBrainDetail);
+        } else {
+          renderInspector(null);
+        }
       }
       lastRecordedTick = snap.tick;
       const point = {
@@ -496,9 +527,13 @@
         const sp = spMap[n];
         point.counts[n] = sp ? sp.count : 0;
         point.lineages[n] = sp ? sp.lineages : 0;
-        point.deaths[n] = sp && sp.deaths_by_cause ? { ...sp.deaths_by_cause } : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
+        point.deaths[n] = sp && sp.deaths_by_cause
+          ? { starvation: 0, predation: 0, danger: 0, old_age: 0, ...sp.deaths_by_cause }
+          : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
       }
-      point.deathsAll = s.deaths_by_cause ? { ...s.deaths_by_cause } : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
+      point.deathsAll = s.deaths_by_cause
+        ? { starvation: 0, predation: 0, danger: 0, old_age: 0, ...s.deaths_by_cause }
+        : { starvation: 0, predation: 0, danger: 0, old_age: 0 };
       history.push(point);
       if (history.length > MAX_HISTORY) history.shift();
     }
@@ -537,7 +572,10 @@
       const rep = pickRepresentativeOrganism(null, niche);
       if (rep) {
         selectedOrgID = rep.id;
-        fetchSelectedOrganism();
+        if (el.insBody.classList.contains("hidden")) {
+          el.insEmpty.textContent = `Loading ${NICHE_META[niche].label} #${rep.id}...`;
+        }
+        fetchSelectedOrganism(true);
       } else {
         selectedOrgID = null;
         inspectSeq++;
@@ -554,6 +592,55 @@
     }
   });
 
+  const SPECIES_ROW_HELP = {
+    head: {
+      herbivore: { title: "Herbivore Niche", desc: "Organisms with ≥55% Herbivory (plant digestion). Click card to highlight all herbivores on the map and inspect one." },
+      scavenger: { title: "Scavenger Niche", desc: "Organisms with ≥55% Carrion affinity (carcass digestion). Click to highlight & inspect." },
+      predator: { title: "Predator Niche", desc: "Organisms with ≥55% Carnivory (mandible bite & fresh meat digestion). Click to highlight & inspect." },
+      omnivore: { title: "Omnivore Niche", desc: "Generalists with <55% on all three diet axes — able to mix plants, corpses, and hunting. Click to highlight & inspect." },
+    },
+    lineages: {
+      title: "Lineages",
+      desc: "Number of distinct surviving family trees in this niche.",
+    },
+    maxGen: {
+      title: "Max Generation",
+      desc: "Highest evolutionary generation reached by any living organism in this niche.",
+    },
+    cover: {
+      title: "In Cover",
+      desc: "Percentage of living organisms in this niche currently sheltered inside Cover zones (blocks sight, cuts chill & metabolism).",
+    },
+    fov: {
+      title: "Vision FOV",
+      desc: "Average compound-eye field of view. Narrower eyes see farther; wider eyes spot threats all around.",
+    },
+    size: {
+      title: "Body Size",
+      desc: "Average body-size multiplier (uncapped; naturally bounded by allometry). Larger bodies store more energy, live longer, chill slower, and bite harder, at higher upkeep.",
+    },
+    energy: {
+      title: "Avg Energy",
+      desc: "Mean current energy reserve across living organisms in this niche.",
+    },
+    age: {
+      title: "Avg Age",
+      desc: "Mean age in ticks of living organisms in this niche (~32,000 ticks ≈ 1 full year).",
+    },
+    brain: {
+      title: "Avg Brain",
+      desc: "Mean neurons (N) and synapses/edges (E) per brain in this niche. Baseline starts at 23N (20 inputs + 3 outputs + 0 hidden).",
+    },
+    births: {
+      title: "Births",
+      desc: "Cumulative asexual births in this niche.",
+    },
+    deaths: {
+      title: "Deaths",
+      desc: "Cumulative deaths in this niche. See Causes of Death below for the Starve / Predation / Danger / Old Age breakdown.",
+    },
+  };
+
   function createSpeciesCard(n) {
     const card = document.createElement("div");
     card.dataset.niche = n;
@@ -561,6 +648,7 @@
 
     const head = document.createElement("div");
     head.className = "species-card-head";
+    head.dataset.helpKey = "head";
     const name = document.createElement("span");
     name.className = `species-name ${n}`;
     name.textContent = NICHE_META[n].label;
@@ -573,9 +661,10 @@
     head.append(name, pop);
     card.appendChild(head);
 
-    const makeRow = (label) => {
+    const makeRow = (label, helpKey) => {
       const row = document.createElement("div");
       row.className = "species-row";
+      row.dataset.helpKey = helpKey;
       const k = document.createElement("span");
       k.className = "k";
       k.textContent = label;
@@ -589,12 +678,16 @@
     card._refs = {
       popNum,
       popShare,
-      linGen: makeRow("Lin / Gen"),
-      juvCover: makeRow("Nymph / Cover"),
-      fovSize: makeRow("FOV / Size"),
-      brain: makeRow("Brain (N/E)"),
-      births: makeRow("Birth (Sex)"),
-      deaths: makeRow("Deaths"),
+      lineages: makeRow("Lineages", "lineages"),
+      maxGen: makeRow("Max Gen", "maxGen"),
+      cover: makeRow("In Cover", "cover"),
+      fov: makeRow("Vision FOV", "fov"),
+      size: makeRow("Body Size", "size"),
+      energy: makeRow("Avg Energy", "energy"),
+      age: makeRow("Avg Age", "age"),
+      brain: makeRow("Brain", "brain"),
+      births: makeRow("Births", "births"),
+      deaths: makeRow("Deaths", "deaths"),
     };
     return card;
   }
@@ -612,21 +705,20 @@
         niche: n,
         count: 0,
         share: 0,
-        juveniles: 0,
         lineages: 0,
         max_generation: 0,
+        avg_age: 0,
         avg_energy: 0,
         avg_body_size: 0,
         avg_vision_deg: 0,
         avg_neurons: 0,
         avg_connections: 0,
         total_births: 0,
-        sexual_births: 0,
         total_deaths: 0,
         in_safe: 0,
       };
       const sharePct = Math.round((sp.share || 0) * 100);
-      const sexPct = sp.total_births > 0 ? Math.round((sp.sexual_births / sp.total_births) * 100) : 0;
+      const coverPct = sp.count > 0 ? Math.round(((sp.in_safe || 0) / sp.count) * 100) : 0;
       const r = card._refs;
       const setText = (node, val) => {
         if (node.textContent !== val) node.textContent = val;
@@ -634,11 +726,15 @@
       const popStr = `${sp.count.toLocaleString()} `;
       if (r.popNum.nodeValue !== popStr) r.popNum.nodeValue = popStr;
       setText(r.popShare, `(${sharePct}%)`);
-      setText(r.linGen, `${sp.lineages} / g${sp.max_generation}`);
-      setText(r.juvCover, `${sp.juveniles} / ${sp.in_safe || 0}`);
-      setText(r.fovSize, `${Math.round(sp.avg_vision_deg || 0)}° / ${(sp.avg_body_size || 0).toFixed(2)}×`);
-      setText(r.brain, `${(sp.avg_neurons || 0).toFixed(1)} / ${(sp.avg_connections || 0).toFixed(0)}`);
-      setText(r.births, `${sp.total_births.toLocaleString()} (${sexPct}%)`);
+      setText(r.lineages, String(sp.lineages));
+      setText(r.maxGen, `g${sp.max_generation}`);
+      setText(r.cover, `${coverPct}%`);
+      setText(r.fov, `${Math.round(sp.avg_vision_deg || 0)}°`);
+      setText(r.size, `${(sp.avg_body_size || 0).toFixed(2)}×`);
+      setText(r.energy, String(Math.round(sp.avg_energy || 0)));
+      setText(r.age, `${Math.round(sp.avg_age || 0).toLocaleString()}t`);
+      setText(r.brain, `${(sp.avg_neurons || 0).toFixed(1)}N · ${(sp.avg_connections || 0).toFixed(0)}E`);
+      setText(r.births, sp.total_births.toLocaleString());
       setText(r.deaths, sp.total_deaths.toLocaleString());
     }
   }
@@ -662,7 +758,7 @@
       })),
     ];
 
-    el.deathBreakdown.innerHTML = "";
+    const frag = [];
     for (const row of rows) {
       const t = {
         starvation: row.total.starvation || 0,
@@ -688,36 +784,42 @@
       const wPct = (v) => (bSum > 0 ? ((v / bSum) * 100).toFixed(1) : "0");
       const totPct = (v) => (sumAll > 0 ? Math.round((v / sumAll) * 100) : 0);
 
-      const div = document.createElement("div");
-      div.className = "death-block";
-      div.innerHTML = `
-        <div class="death-block-head">
-          <span style="color:${row.color};font-weight:700">${row.label}</span>
-          <span class="muted mono">${sumAll.toLocaleString()} total</span>
+      frag.push(`
+        <div class="death-block">
+          <div class="death-block-head">
+            <span style="color:${row.color};font-weight:700">${row.label}</span>
+            <span class="muted mono">${sumAll.toLocaleString()} total</span>
+          </div>
+          <div class="death-bar">
+            <div class="bar-seg starvation" style="width:${wPct(b.starvation)}%"></div>
+            <div class="bar-seg predation" style="width:${wPct(b.predation)}%"></div>
+            <div class="bar-seg danger" style="width:${wPct(b.danger)}%"></div>
+            <div class="bar-seg oldage" style="width:${wPct(b.old_age)}%"></div>
+          </div>
+          <div class="death-compact-nums mono">
+            <span>S ${totPct(t.starvation)}%</span>
+            <span>P ${totPct(t.predation)}%</span>
+            <span>D ${totPct(t.danger)}%</span>
+            <span>A ${totPct(t.old_age)}%</span>
+          </div>
         </div>
-        <div class="death-bar">
-          <div class="bar-seg starvation" style="width:${wPct(b.starvation)}%"></div>
-          <div class="bar-seg predation" style="width:${wPct(b.predation)}%"></div>
-          <div class="bar-seg danger" style="width:${wPct(b.danger)}%"></div>
-          <div class="bar-seg oldage" style="width:${wPct(b.old_age)}%"></div>
-        </div>
-        <div class="death-compact-nums mono">
-          <span>S ${totPct(t.starvation)}%</span>
-          <span>P ${totPct(t.predation)}%</span>
-          <span>D ${totPct(t.danger)}%</span>
-          <span>A ${totPct(t.old_age)}%</span>
-        </div>
-      `;
-      el.deathBreakdown.appendChild(div);
+      `);
+    }
+    const html = frag.join("");
+    if (html !== lastDeathSig) {
+      lastDeathSig = html;
+      el.deathBreakdown.innerHTML = html;
     }
   }
 
-  function pickRepresentativeOrganism(lineageId, niche, excludeID = null) {
+  function pickRepresentativeOrganism(lineageId, niche, excludeIDs = null) {
     if (!latestSnapshot || !latestSnapshot.organisms) return null;
     let bestExact = null;
     let bestFallback = null;
     for (const o of latestSnapshot.organisms) {
-      if (excludeID !== null && o.id === excludeID) continue;
+      if (excludeIDs !== null) {
+        if (excludeIDs instanceof Set ? excludeIDs.has(o.id) : o.id === excludeIDs) continue;
+      }
       if (lineageId !== null && o.lineage_id !== lineageId) continue;
       if (lineageId !== null && (!bestFallback || o.energy > bestFallback.energy)) bestFallback = o;
       if ((!niche || o.niche === niche) && (!bestExact || o.energy > bestExact.energy)) bestExact = o;
@@ -726,7 +828,8 @@
   }
 
   function handleLineageSelect(lineageId, niche) {
-    if (highlightedLineageID === lineageId && highlightedNiche === niche) {
+    const inspectorOpen = selectedOrgID !== null && !el.insBody.classList.contains("hidden");
+    if (highlightedLineageID === lineageId && highlightedNiche === niche && inspectorOpen) {
       highlightedLineageID = null;
       highlightedNiche = null;
       selectedOrgID = null;
@@ -740,7 +843,10 @@
       const rep = pickRepresentativeOrganism(lineageId, niche);
       if (rep) {
         selectedOrgID = rep.id;
-        fetchSelectedOrganism();
+        if (el.insBody.classList.contains("hidden")) {
+          el.insEmpty.textContent = `Loading lineage #${lineageId} (#${rep.id})...`;
+        }
+        fetchSelectedOrganism(true);
       } else {
         selectedOrgID = null;
         inspectSeq++;
@@ -757,13 +863,17 @@
     }
   }
 
-  // Freeze row reordering while hovered and update cells in place (no innerHTML replacement)
-  // so live 65ms polls never detach DOM targets or swap rows under the cursor mid-click.
+  // Freeze row reordering whenever the pointer is over the table (including after scrolling
+  // or focusing back from another window), and select immediately on pointerdown so 65ms
+  // polls can never swallow a click between mousedown and mouseup.
   let lineageHovered = false;
   const lineageTableEl = el.lineageTbody.closest("table") || el.lineageTbody;
-  lineageTableEl.addEventListener("pointerenter", () => {
+  const markLineageHovered = () => {
     lineageHovered = true;
-  });
+  };
+  lineageTableEl.addEventListener("pointerenter", markLineageHovered);
+  lineageTableEl.addEventListener("pointerover", markLineageHovered);
+  lineageTableEl.addEventListener("pointermove", markLineageHovered);
   lineageTableEl.addEventListener("pointerleave", () => {
     lineageHovered = false;
     if (latestSnapshot) renderLineages(latestSnapshot.stats);
@@ -772,10 +882,12 @@
     lineageHovered = false;
   });
 
-  // Delegate clicks to tbody for stable selection across updates.
-  el.lineageTbody.addEventListener("click", (evt) => {
+  el.lineageTbody.addEventListener("pointerdown", (evt) => {
+    if (evt.button !== 0) return;
+    lineageHovered = true;
     const tr = evt.target.closest("tr[data-lineage-id]");
     if (!tr) return;
+    evt.preventDefault();
     handleLineageSelect(Number(tr.dataset.lineageId), tr.dataset.niche);
   });
 
@@ -971,12 +1083,16 @@
       }
     }
     if (!best) return;
-    highlightedLineageID = null;
-    highlightedNiche = null;
-    el.btnClearLineage.classList.add("hidden");
+    highlightedLineageID = best.lineage_id;
+    highlightedNiche = best.niche;
+    el.btnClearLineage.classList.remove("hidden");
     selectedOrgID = best.id;
-    fetchSelectedOrganism();
+    if (el.insBody.classList.contains("hidden")) {
+      el.insEmpty.textContent = `Loading lineage #${best.lineage_id} (#${best.id})...`;
+    }
+    fetchSelectedOrganism(true);
     renderSpeciesCards(speciesMap(latestSnapshot.stats));
+    renderLineages(latestSnapshot.stats);
     renderWorld(latestSnapshot);
     renderTernary(latestSnapshot);
   });
@@ -1024,23 +1140,34 @@
     tctx.fillStyle = NICHE_META.predator.color;
     tctx.fillText("PREDATOR (P)", right.x + 36, right.y + 16);
 
-    // Plot every living organism inside the simplex.
+    // Plot every living organism inside the simplex (draw selected organism on top).
+    const activeHighlight = hasHighlight();
+    let selectedPt = null;
     for (const o of snap.organisms || []) {
       const h = o.herbivory || 0;
       const c = o.carrion || 0;
       const p = o.carnivory || 0;
       const pt = toXY(h, c, p);
       const isSelected = o.id === selectedOrgID;
-      const isHighlighted = isOrgHighlighted(o);
-      tctx.fillStyle = dietColor(h, c, p, isSelected ? 1.0 : isHighlighted ? 0.95 : 0.52);
-      tctx.beginPath();
-      tctx.arc(pt.x, pt.y, isSelected ? 4.5 : isHighlighted ? 2.8 : 2.1, 0, Math.PI * 2);
-      tctx.fill();
       if (isSelected) {
-        tctx.strokeStyle = "#fff";
-        tctx.lineWidth = 1.4;
-        tctx.stroke();
+        selectedPt = { pt, h, c, p };
+        continue;
       }
+      const isHighlighted = isOrgHighlighted(o);
+      const alpha = isHighlighted ? 0.92 : activeHighlight ? 0.18 : 0.52;
+      tctx.fillStyle = dietColor(h, c, p, alpha);
+      tctx.beginPath();
+      tctx.arc(pt.x, pt.y, isHighlighted ? 2.8 : 2.0, 0, Math.PI * 2);
+      tctx.fill();
+    }
+    if (selectedPt) {
+      tctx.fillStyle = dietColor(selectedPt.h, selectedPt.c, selectedPt.p, 1.0);
+      tctx.beginPath();
+      tctx.arc(selectedPt.pt.x, selectedPt.pt.y, 4.6, 0, Math.PI * 2);
+      tctx.fill();
+      tctx.strokeStyle = "#ffffff";
+      tctx.lineWidth = 1.6;
+      tctx.stroke();
     }
   }
 
@@ -1095,19 +1222,12 @@
     }
     wctx.stroke();
 
-    // Traces a rotated ellipse matching world.Zone.Contains.
+    // Traces a circular zone matching world.Zone.Contains.
     const traceZonePath = (z, cx, cy, scale = 1.0) => {
       const rx = z.radius * sx * scale;
       const ry = z.radius * sy * scale;
-      const aspect = z.aspect && z.aspect > 0.1 && z.aspect <= 1.0 ? z.aspect : 1.0;
-      const angle = z.angle || 0;
-
-      wctx.save();
-      wctx.translate(cx, cy);
-      if (angle) wctx.rotate(angle);
       wctx.beginPath();
-      wctx.ellipse(0, 0, rx, ry * aspect, 0, 0, Math.PI * 2);
-      wctx.restore();
+      wctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     };
 
     const drawZoneLabel = (text, cx, cy, minPx, color) => {
@@ -1182,20 +1302,20 @@
       wctx.setLineDash([4, 3]);
       wctx.stroke();
       wctx.setLineDash([]);
-      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, "rgba(186, 230, 253, 0.52)");
+      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(186, 230, 253, 0.52)");
     });
 
-    // Cuticular pheromone & decay trails (teal=Chem D, amber=decay Chem B, pink=Chem E).
-    if (snap.scent_herb && snap.scent_carr && snap.scent_carn && snap.scent_cols > 0 && snap.scent_rows > 0) {
+    // Passive body odor & decay trails (teal=Phero 1 Chem C, amber=decay Chem B, pink=Phero 2 Chem D).
+    if (snap.scent_cuticle1 && snap.scent_decay && snap.scent_cuticle2 && snap.scent_cols > 0 && snap.scent_rows > 0) {
       const cellW = cw / snap.scent_cols;
       const cellH = ch / snap.scent_rows;
       for (let ry = 0; ry < snap.scent_rows; ry++) {
         const rowOff = ry * snap.scent_cols;
         for (let cx = 0; cx < snap.scent_cols; cx++) {
           const idx = rowOff + cx;
-          const h = snap.scent_herb[idx];
-          const c = snap.scent_carr[idx];
-          const p = snap.scent_carn[idx];
+          const h = snap.scent_cuticle1[idx];
+          const c = snap.scent_decay[idx];
+          const p = snap.scent_cuticle2[idx];
           const total = h + c + p;
           if (total < 0.03) continue;
           const [r, g, b] = dietRGB(h, c, p);
@@ -1226,7 +1346,7 @@
       traceZonePath(z, cx - rx * 0.12, cy - ry * 0.12, 0.56);
       wctx.fillStyle = "rgba(100, 116, 139, 0.48)";
       wctx.fill();
-      drawZoneLabel("ROCK", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, "rgba(226, 232, 240, 0.42)");
+      drawZoneLabel("ROCK", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(226, 232, 240, 0.42)");
     });
 
     // Danger zones: ephemeral hazards that fade in, persist, and dissipate.
@@ -1254,7 +1374,7 @@
       wctx.strokeStyle = `rgba(251, 113, 133, ${(0.90 * fade).toFixed(3)})`;
       wctx.lineWidth = 1.9 / cam.zoom;
       wctx.stroke();
-      drawZoneLabel("HAZARD", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, `rgba(254, 205, 211, ${(0.72 * fade).toFixed(3)})`);
+      drawZoneLabel("HAZARD", cx, cy, Math.min(rx, ry) * cam.zoom, `rgba(254, 205, 211, ${(0.72 * fade).toFixed(3)})`);
     });
     wctx.setLineDash([]);
 
@@ -1273,19 +1393,18 @@
     // Vision cones (and carrion scent ring for selected organism) colored uniformly by diet.
     for (const o of snap.organisms) {
       const isSelected = o.id === selectedOrgID;
-      const isHighlighted = isOrgHighlighted(o);
-      if (!isSelected && !isHighlighted && !showAllCones) continue;
+      if (!isSelected && !showAllCones) continue;
 
       const px = o.x * sx;
       const py = o.y * sy;
       const vr = (o.vision_range || 18) * ((sx + sy) * 0.5);
       const halfAngle = (o.vision_angle || Math.PI) * 0.5;
-      const fillAlpha = isSelected ? 0.16 : isHighlighted ? 0.08 : 0.035;
-      const strokeAlpha = isSelected ? 0.65 : isHighlighted ? 0.30 : 0.10;
+      const fillAlpha = isSelected ? 0.18 : 0.035;
+      const strokeAlpha = isSelected ? 0.72 : 0.10;
 
       wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, fillAlpha);
       wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, strokeAlpha);
-      wctx.lineWidth = isSelected ? 1.4 : 0.8;
+      wctx.lineWidth = (isSelected ? 1.6 : 0.8) / cam.zoom;
 
       wctx.beginPath();
       if (halfAngle >= Math.PI - 0.01) {
@@ -1299,54 +1418,36 @@
       wctx.stroke();
 
       if (isSelected) {
-        // 5 eye-sector dividers.
+        // 3 eye-sector dividers (left, ahead, right).
         wctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
         wctx.lineWidth = 0.9;
         wctx.beginPath();
-        for (let sec = 1; sec < 5; sec++) {
-          const a = o.heading - halfAngle + (sec / 5) * (halfAngle * 2);
+        for (let sec = 1; sec < 3; sec++) {
+          const a = o.heading - halfAngle + (sec / 3) * (halfAngle * 2);
           wctx.moveTo(px, py);
           wctx.lineTo(px + Math.cos(a) * vr, py + Math.sin(a) * vr);
         }
         wctx.stroke();
-
-        // Dashed night-proof carrion scent range ring.
-        const sr = (o.scent_range || 0) * ((sx + sy) * 0.5);
-        if (sr > 2) {
-          wctx.setLineDash([4, 4]);
-          wctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
-          wctx.lineWidth = 1.0 / cam.zoom;
-          wctx.beginPath();
-          wctx.arc(px, py, sr, 0, Math.PI * 2);
-          wctx.stroke();
-          wctx.setLineDash([]);
-        }
       }
     }
 
     // Organisms colored smoothly by diet simplex (H=green/teal, C=amber, P=pink).
+    let selectedDraw = null;
+
     for (const o of snap.organisms) {
       const px = o.x * sx;
       const py = o.y * sy;
       const eNorm = Math.max(0.25, Math.min(1.0, o.energy / o.max_energy));
+      const isSelected = o.id === selectedOrgID;
       const isHighlighted = isOrgHighlighted(o);
-      const isDimmed = hasHighlight() && !isHighlighted;
-      const dietBulk = 1.0 + 0.10 * (o.carrion || 0) + 0.35 * (o.carnivory || 0);
-      const bodyScale = (o.body_size || 1.0) * (0.68 + 0.32 * (o.maturity !== undefined ? o.maturity : 1.0));
-      const r = (1.72 * dietBulk * bodyScale + (isHighlighted ? 0.45 : 0) + eNorm * 0.32) * pxPerUnit;
+      const isDimmed = hasHighlight() && !isHighlighted && !isSelected;
+      const bodyScale = o.body_size || 1.0;
+      const boostR = isSelected ? 0.55 : isHighlighted ? 0.35 : 0;
+      const r = (1.72 * bodyScale + boostR + eNorm * 0.32) * pxPerUnit;
       const cos = Math.cos(o.heading);
       const sin = Math.sin(o.heading);
 
-      if (o.sprinting && !isDimmed) {
-        wctx.strokeStyle = dietColor(o.herbivory, o.carrion, o.carnivory, 0.72);
-        wctx.lineWidth = Math.max(1.2, pxPerUnit * 0.5);
-        wctx.beginPath();
-        wctx.moveTo(px - cos * r * 0.9, py - sin * r * 0.9);
-        wctx.lineTo(px - cos * r * 2.5, py - sin * r * 2.5);
-        wctx.stroke();
-      }
-
-      const alpha = isDimmed ? 0.13 : isHighlighted ? 1.0 : 0.72 + eNorm * 0.28;
+      const alpha = isSelected ? 1.0 : isDimmed ? 0.13 : isHighlighted ? 0.95 : 0.72 + eNorm * 0.28;
       wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, alpha);
 
       wctx.beginPath();
@@ -1375,18 +1476,9 @@
       wctx.fill();
 
       if (!isDimmed) {
-        wctx.strokeStyle = isHighlighted ? "#ffffff" : "rgba(8, 12, 17, 0.65)";
-        wctx.lineWidth = (isHighlighted ? 1.8 : 0.95) / cam.zoom;
+        wctx.strokeStyle = isSelected ? "#ffffff" : isHighlighted ? "rgba(255, 255, 255, 0.72)" : "rgba(8, 12, 17, 0.65)";
+        wctx.lineWidth = (isSelected ? 1.9 : isHighlighted ? 1.35 : 0.95) / cam.zoom;
         wctx.stroke();
-
-        // Frost-blue halo marks insects currently in deep winter diapause.
-        if ((o.dormancy || 0) >= 0.50) {
-          wctx.strokeStyle = `rgba(56, 189, 248, ${(0.45 + 0.45 * Math.min(1, o.dormancy)).toFixed(2)})`;
-          wctx.lineWidth = 1.4 / cam.zoom;
-          wctx.beginPath();
-          wctx.arc(px, py, r + 2.5 / cam.zoom, 0, Math.PI * 2);
-          wctx.stroke();
-        }
 
         const fovFrac = Math.max(0.1, Math.min(1, (o.vision_angle || Math.PI) / (Math.PI * 2)));
         const eyeSpread = 0.25 + fovFrac * 0.85;
@@ -1401,12 +1493,8 @@
         }
       }
 
-      if (o.id === selectedOrgID) {
-        wctx.strokeStyle = "#ffffff";
-        wctx.lineWidth = 2 / cam.zoom;
-        wctx.beginPath();
-        wctx.arc(px, py, r + 5 / cam.zoom, 0, Math.PI * 2);
-        wctx.stroke();
+      if (isSelected) {
+        selectedDraw = { px, py, r, id: o.id };
       }
     }
 
@@ -1420,6 +1508,66 @@
       const darkness = (0.7 - light) / 0.7;
       wctx.fillStyle = `rgba(4, 8, 26, ${(darkness * 0.38).toFixed(3)})`;
       wctx.fillRect(0, 0, cw, ch);
+    }
+
+    // Crisp target reticle + #ID tag drawn above night tint so the inspected organism is always easy to spot.
+    if (selectedDraw) {
+      const sxPos = cam.x + selectedDraw.px * cam.zoom;
+      const syPos = cam.y + selectedDraw.py * cam.zoom;
+      const sr = selectedDraw.r * cam.zoom;
+      if (sxPos > -40 && sxPos < cw + 40 && syPos > -40 && syPos < ch + 40) {
+        const ringR = Math.max(12, sr + 7);
+        wctx.save();
+        wctx.strokeStyle = "rgba(56, 189, 248, 0.50)";
+        wctx.lineWidth = 4.5;
+        wctx.beginPath();
+        wctx.arc(sxPos, syPos, ringR + 2.5, 0, Math.PI * 2);
+        wctx.stroke();
+
+        wctx.strokeStyle = "#ffffff";
+        wctx.lineWidth = 2.2;
+        wctx.beginPath();
+        wctx.arc(sxPos, syPos, ringR, 0, Math.PI * 2);
+        wctx.stroke();
+
+        // Crosshair ticks at N/S/E/W.
+        const tIn = ringR + 3;
+        const tOut = ringR + 9;
+        wctx.strokeStyle = "#7dd3fc";
+        wctx.lineWidth = 2;
+        wctx.beginPath();
+        wctx.moveTo(sxPos - tOut, syPos);
+        wctx.lineTo(sxPos - tIn, syPos);
+        wctx.moveTo(sxPos + tIn, syPos);
+        wctx.lineTo(sxPos + tOut, syPos);
+        wctx.moveTo(sxPos, syPos - tOut);
+        wctx.lineTo(sxPos, syPos - tIn);
+        wctx.moveTo(sxPos, syPos + tIn);
+        wctx.lineTo(sxPos, syPos + tOut);
+        wctx.stroke();
+
+        // #ID pill badge above the reticle.
+        const tag = `#${selectedDraw.id}`;
+        wctx.font = "700 12px ui-monospace, monospace";
+        const tw = wctx.measureText(tag).width;
+        const pillW = tw + 12;
+        const pillH = 19;
+        const pillX = Math.max(6, Math.min(cw - pillW - 6, sxPos - pillW * 0.5));
+        const pillY = syPos - tOut - pillH - 4 >= 6 ? syPos - tOut - pillH - 4 : syPos + tOut + 5;
+        wctx.fillStyle = "rgba(8, 12, 17, 0.90)";
+        wctx.strokeStyle = "#7dd3fc";
+        wctx.lineWidth = 1.4;
+        wctx.beginPath();
+        wctx.roundRect(pillX, pillY, pillW, pillH, 5);
+        wctx.fill();
+        wctx.stroke();
+
+        wctx.fillStyle = "#ffffff";
+        wctx.textAlign = "center";
+        wctx.textBaseline = "middle";
+        wctx.fillText(tag, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+        wctx.restore();
+      }
     }
 
     let phaseName = "DAY";
@@ -1439,16 +1587,7 @@
       accent = "#a5b4fc";
     }
 
-    const weather = snap.weather || "Mild";
-    if (weather === "Rain") {
-      wctx.fillStyle = "rgba(56, 189, 248, 0.05)";
-      wctx.fillRect(0, 0, cw, ch);
-    } else if (weather === "Drought") {
-      wctx.fillStyle = "rgba(217, 119, 6, 0.07)";
-      wctx.fillRect(0, 0, cw, ch);
-    }
-
-    const hudW = 286;
+    const hudW = 246;
     const hudH = 48;
     const hudX = cw - hudW - 18;
     const hudY = 18;
@@ -1465,9 +1604,8 @@
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
     const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
-    const wShort = weather === "Rain" ? "RAIN" : weather === "Drought" ? "DRY" : "MILD";
     const coldVal = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
 
     const barX = hudX + 12;
     const barY = hudY + 33;
@@ -1525,12 +1663,38 @@
 
   function renderInspector(detail) {
     if (!detail) {
+      latestOrgDetail = null;
+      brainViewFrozen = false;
+      frozenBrainDetail = null;
+      frozenBrainTick = null;
+      frozenOrgDied = false;
+      updateBrainFreezeUI();
+      brainViews.sidebar.hoverIdx = null;
+      brainViews.sidebar.pinnedIdx = null;
+      brainViews.modal.hoverIdx = null;
+      brainViews.modal.pinnedIdx = null;
+      if (el.brainActionStrip) el.brainActionStrip.innerHTML = "";
+      if (el.brainDetailCard) el.brainDetailCard.innerHTML = "";
+      if (brainModalOpen) closeBrainModal();
       el.btnClearSel.classList.add("hidden");
       el.insBody.classList.add("hidden");
       el.insEmpty.textContent = "No organism selected.";
       el.insEmpty.classList.remove("hidden");
       return;
     }
+
+    const switchedOrg = (latestOrgDetail && latestOrgDetail.id !== detail.id) ||
+      (frozenBrainDetail && frozenBrainDetail.id !== detail.id);
+    if (switchedOrg) {
+      brainViewFrozen = false;
+      frozenBrainDetail = null;
+      frozenBrainTick = null;
+      frozenOrgDied = false;
+      updateBrainFreezeUI();
+      brainViews.sidebar.pinnedIdx = null;
+      brainViews.modal.pinnedIdx = null;
+    }
+    latestOrgDetail = detail;
 
     el.btnClearSel.classList.remove("hidden");
     el.insEmpty.classList.add("hidden");
@@ -1552,39 +1716,929 @@
 
     el.insLineage.textContent = `#${detail.lineage_id}`;
     el.insLineage.style.color = dietColor(detail.herbivory, detail.carrion, detail.carnivory, 1);
-    el.insGenAge.textContent = `g${detail.generation} / ${detail.age}t`;
-    const wearPct = detail.max_bio_age > 0 ? Math.min(100, Math.round((detail.bio_age / detail.max_bio_age) * 100)) : 0;
-    const vitPct = Math.round((detail.vitality !== undefined ? detail.vitality : 1) * 100);
-    el.insLife.textContent = `${wearPct}% / ${vitPct}%`;
-    el.insEnergy.textContent = `${detail.energy.toFixed(1)} / ${detail.max_energy.toFixed(0)}`;
-    el.insStamina.textContent = `${Math.round(detail.stamina || 0)}%${detail.sprinting ? " ⚡" : ""}`;
-    const mat = detail.maturity !== undefined ? detail.maturity : 1.0;
-    const stageStr = mat >= 1.0 ? "Adult" : `Nymph ${Math.round(mat * 100)}%`;
+    el.insGen.textContent = `g${detail.generation}`;
+    el.insAge.textContent = `${detail.age.toLocaleString()}t`;
+    el.insEnergy.textContent = `${detail.energy.toFixed(0)} / ${detail.max_energy.toFixed(0)}`;
     const bSize = detail.body_size || 1;
-    const heatMult = Math.pow(bSize, -0.80).toFixed(2);
-    el.insStage.textContent = `${stageStr} · ${bSize.toFixed(2)}× (${heatMult}× chill)`;
-    el.insFk.textContent = `${detail.food_eaten} / ${detail.offspring}`;
-    const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
-    el.insVision.textContent = `${deg}° r${(detail.vision_range || 0).toFixed(0)} / s${(detail.scent_range || 0).toFixed(0)}`;
-    const covPctIns = Math.round((detail.cover_factor || 0) * 100);
-    const dormPct = Math.round((detail.dormancy || 0) * 100);
-    const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
-    const dormText = dormPct >= 50 ? ` · Diapause ${dormPct}%` : dormPct >= 5 ? ` · Rest ${dormPct}%` : "";
-    const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
-    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${dormText}${clusterText}`;
+    el.insSize.textContent = `${bSize.toFixed(2)}×`;
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
+    const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
+    el.insVision.textContent = `${deg}° · r${(detail.vision_range || 0).toFixed(0)}`;
+    const wearPct = detail.max_bio_age > 0 ? Math.min(100, Math.round((detail.bio_age / detail.max_bio_age) * 100)) : 0;
+    el.insLife.textContent = `${wearPct}%`;
+    el.insMetab.textContent = detail.genome.metabolism.toFixed(2);
+    el.insMeals.textContent = String(detail.food_eaten);
+    el.insKids.textContent = String(detail.offspring);
     const pDelta = detail.plastic_delta || 0;
-    el.insMetab.textContent = `${detail.genome.metabolism.toFixed(2)} / Δ${pDelta.toFixed(2)}`;
-    el.insTopo.textContent = `${detail.neurons}N (${detail.hidden}H) · ${detail.connections}E`;
+    el.insLearn.textContent = `Δ${pDelta.toFixed(2)}`;
+    const hiddenTopo = computeHiddenLayers(detail);
+    const hiddenSummary = hiddenTopo.numLayers > 1
+      ? `${detail.hidden}H · ${hiddenTopo.numLayers}L`
+      : `${detail.hidden}H`;
+    el.insTopo.textContent = `${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E`;
+    const covPctIns = Math.round((detail.cover_factor || 0) * 100);
+    const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
+    const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
+    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}`;
 
-    renderBrain(detail);
+    if (!brainViewFrozen) {
+      if (el.brainModalMeta) {
+        el.brainModalMeta.textContent = `#${detail.id} ${meta.label} · ${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E`;
+      }
+      renderAllBrainViews(detail);
+    }
   }
 
-  function renderBrain(detail) {
-    const cw = brainCanvas.width;
-    const ch = brainCanvas.height;
-    bctx.fillStyle = "#080c11";
-    bctx.fillRect(0, 0, cw, ch);
+  const BRAIN_INPUT_GROUPS = [
+    { key: "eye-r", title: "EYE · RED", accent: "#f87171", indices: [0, 1, 2] },
+    { key: "eye-g", title: "EYE · GREEN", accent: "#4ade80", indices: [3, 4, 5] },
+    { key: "eye-b", title: "EYE · BLUE", accent: "#60a5fa", indices: [6, 7, 8] },
+    { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [9, 10, 11, 12, 13, 14, 15, 16] },
+    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [17, 18, 19] },
+  ];
+
+  const BRAIN_INPUT_META = {
+    0: { short: "Left", full: "Eye Red · Left", desc: "Red light intensity in left vision sector (dims in shade/darkness)" },
+    1: { short: "Ahead", full: "Eye Red · Ahead", desc: "Red light intensity straight ahead (dims in shade/darkness)" },
+    2: { short: "Right", full: "Eye Red · Right", desc: "Red light intensity in right vision sector (dims in shade/darkness)" },
+    3: { short: "Left", full: "Eye Green · Left", desc: "Green light intensity in left vision sector (dims in shade/darkness)" },
+    4: { short: "Ahead", full: "Eye Green · Ahead", desc: "Green light intensity straight ahead (dims in shade/darkness)" },
+    5: { short: "Right", full: "Eye Green · Right", desc: "Green light intensity in right vision sector (dims in shade/darkness)" },
+    6: { short: "Left", full: "Eye Blue · Left", desc: "Blue light intensity in left vision sector (dims in shade/darkness)" },
+    7: { short: "Ahead", full: "Eye Blue · Ahead", desc: "Blue light intensity straight ahead (dims in shade/darkness)" },
+    8: { short: "Right", full: "Eye Blue · Right", desc: "Blue light intensity in right vision sector (dims in shade/darkness)" },
+    9: { short: "L Plant (A)", full: "Ant L · Plant (A)", desc: "Plant foliage volatiles (Chem A) at left antenna" },
+    10: { short: "R Plant (A)", full: "Ant R · Plant (A)", desc: "Plant foliage volatiles (Chem A) at right antenna" },
+    11: { short: "L Decay (B)", full: "Ant L · Decay (B)", desc: "Carcass decay volatiles (Chem B) at left antenna" },
+    12: { short: "R Decay (B)", full: "Ant R · Decay (B)", desc: "Carcass decay volatiles (Chem B) at right antenna" },
+    13: { short: "L Phero 1 (C)", full: "Ant L · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at left antenna — ratio with Phero 2 encodes lineage identity" },
+    14: { short: "R Phero 1 (C)", full: "Ant R · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at right antenna — ratio with Phero 2 encodes lineage identity" },
+    15: { short: "L Phero 2 (D)", full: "Ant L · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at left antenna — ratio with Phero 1 encodes lineage identity" },
+    16: { short: "R Phero 2 (D)", full: "Ant R · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at right antenna — ratio with Phero 1 encodes lineage identity" },
+    17: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
+    18: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
+    19: { short: "Pain", full: "Pain", desc: "Recent tissue damage from bites or hazards" },
+  };
+
+  const BRAIN_OUTPUT_DESC_BY_KIND = {
+    move: "Speed: −1 stop/rest · +1 full speed (convex energy cost)",
+    thrust: "Speed: −1 stop · +1 full speed",
+    turn: "Steering: −1 left (CCW) · +1 right (CW)",
+    bite: "Mandibles: ≥0.05 strikes nearby targets",
+  };
+
+  const brainViews = {
+    sidebar: {
+      wide: false,
+      canvas: brainCanvas,
+      wrap: el.brainCanvasWrap,
+      detailCard: el.brainDetailCard,
+      actionStrip: el.brainActionStrip,
+      hoverIdx: null,
+      pinnedIdx: null,
+      layout: null,
+    },
+    modal: {
+      wide: true,
+      canvas: brainModalCanvas,
+      wrap: el.brainModalCanvasWrap,
+      detailCard: el.brainModalDetailCard,
+      actionStrip: el.brainModalActionStrip,
+      hoverIdx: null,
+      pinnedIdx: null,
+      layout: null,
+    },
+  };
+
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function outputKindForIdx(detail, idx) {
+    const numInputs = detail.num_inputs || 0;
+    const outIdx = idx - numInputs;
+    const raw = (detail.output_names && detail.output_names[outIdx]) || "";
+    const low = raw.toLowerCase();
+    if (low === "move" || low === "thrust" || low === "turn" || low === "sprint" || low === "bite") return low;
+    if (outIdx === 0) return "move";
+    if (outIdx === 1) return "turn";
+    return "bite";
+  }
+
+  function neuronDisplayName(detail, idx, compact = false) {
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    if (idx < numInputs) {
+      const m = BRAIN_INPUT_META[idx];
+      if (m) return compact ? m.short : m.full;
+      return (detail.input_names && detail.input_names[idx]) || `Input ${idx}`;
+    }
+    if (idx < hiddenStart) {
+      const outIdx = idx - numInputs;
+      return (detail.output_names && detail.output_names[outIdx]) || `Out ${outIdx}`;
+    }
+    return `Hidden H${idx - hiddenStart + 1}`;
+  }
+
+  function isTemperatureInput(detail, idx) {
+    const name = detail && detail.input_names && detail.input_names[idx];
+    if (name) return name === "Temperature";
+    return idx === 18;
+  }
+
+  function neuronBriefName(detail, idx) {
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    if (idx < numInputs) {
+      if (isTemperatureInput(detail, idx)) return "Temp";
+      if (idx <= 2) return `Eye R · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx <= 5) return `Eye G · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx <= 8) return `Eye B · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx === 9) return "Ant L · Plant";
+      if (idx === 10) return "Ant R · Plant";
+      if (idx === 11) return "Ant L · Decay";
+      if (idx === 12) return "Ant R · Decay";
+      if (idx === 13) return "Ant L · Phero 1";
+      if (idx === 14) return "Ant R · Phero 1";
+      if (idx === 15) return "Ant L · Phero 2";
+      if (idx === 16) return "Ant R · Phero 2";
+      return (BRAIN_INPUT_META[idx] && BRAIN_INPUT_META[idx].short) || `In ${idx}`;
+    }
+    if (idx < hiddenStart) {
+      const outIdx = idx - numInputs;
+      return (detail.output_names && detail.output_names[outIdx]) || `Out ${outIdx}`;
+    }
+    return `H${idx - hiddenStart + 1}`;
+  }
+
+  function neuronDescription(detail, idx) {
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    if (idx < numInputs) {
+      return (BRAIN_INPUT_META[idx] && BRAIN_INPUT_META[idx].desc) || "Sensory input channel";
+    }
+    if (idx < hiddenStart) {
+      const kind = outputKindForIdx(detail, idx);
+      return BRAIN_OUTPUT_DESC_BY_KIND[kind] || "Motor output channel";
+    }
+    return "Hidden interneuron (1-tick delay; dashed loops mark feedback/memory)";
+  }
+
+  function formatSigned(v, digits = 2) {
+    if (Math.abs(v) < 0.005) return "0.00";
+    return `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}`;
+  }
+
+  function activationTextColor(v) {
+    if (v > 0.08) return "#7dd3fc";
+    if (v < -0.08) return "#fca5a5";
+    return "#64748b";
+  }
+
+  function describeOutputAction(detail, idx, val) {
+    const kind = outputKindForIdx(detail, idx);
+    if (kind === "move") {
+      if (val <= -0.88) {
+        return { label: "Stopped", short: "Stop", cls: "is-neg", color: "#94a3b8" };
+      }
+      const pct = Math.max(0, Math.min(100, Math.round(((val + 1) * 0.5) * 100)));
+      return { label: `Speed ${pct}%`, short: `${pct}%`, cls: pct >= 35 ? "is-pos" : "", color: pct >= 35 ? "#7dd3fc" : "#94a3b8" };
+    }
+    if (kind === "thrust") {
+      if (val <= -0.88) return { label: "Stopped", short: "Stop", cls: "is-neg", color: "#94a3b8" };
+      const pct = Math.max(0, Math.min(100, Math.round(((val + 1) * 0.5) * 100)));
+      return { label: `Cruise ${pct}%`, short: `${pct}%`, cls: pct >= 35 ? "is-pos" : "", color: "#7dd3fc" };
+    }
+    if (kind === "turn") {
+      if (Math.abs(val) < 0.08) return { label: "Straight", short: "Straight", cls: "", color: "#94a3b8" };
+      const pct = Math.round(Math.abs(val) * 100);
+      if (val < 0) return { label: `← Left ${pct}%`, short: `← L ${pct}%`, cls: "is-neg", color: "#fca5a5" };
+      return { label: `Right ${pct}% →`, short: `R ${pct}% →`, cls: "is-pos", color: "#7dd3fc" };
+    }
+    if (kind === "sprint") {
+      if (val > 0.15) {
+        const pct = Math.round(Math.min(1, val) * 100);
+        return { label: `Sprint ${pct}%`, short: `${pct}%`, cls: "is-sprint", color: "#fde047" };
+      }
+      return { label: "Off", short: "Off", cls: "", color: "#64748b" };
+    }
+    if (kind === "bite") {
+      if (val >= 0.05) {
+        const pct = Math.round(Math.min(1, val) * 100);
+        return { label: `Biting ${pct}%`, short: `Bite ${pct}%`, cls: "is-bite", color: "#f472b6" };
+      }
+      return { label: "Jaw idle", short: "Idle", cls: "", color: "#64748b" };
+    }
+    return { label: formatSigned(val), short: formatSigned(val), cls: "", color: activationTextColor(val) };
+  }
+
+  function describeInputState(idx, val) {
+    if (idx === 18) {
+      const word = val >= 0.30 ? "Warm" : val <= -0.30 ? "Freezing" : "Cool";
+      return { text: `${word} (${formatSigned(val)})`, color: val >= 0 ? "#7dd3fc" : "#fca5a5" };
+    }
+    const pct = Math.max(0, Math.min(100, Math.round(val * 100)));
+    if (idx === 17) {
+      return { text: `${pct}% full`, color: pct >= 35 ? "#7dd3fc" : "#fca5a5" };
+    }
+    if (val < 0.02) {
+      return { text: "Idle (0%)", color: "#64748b" };
+    }
+    return { text: `Active (${pct}%)`, color: "#7dd3fc" };
+  }
+
+  function describeEffectVerb(detail, targetIdx, signedVal) {
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    if (Math.abs(signedVal) < 0.005) return "neutral";
+    const pos = signedVal > 0;
+    if (targetIdx >= numInputs && targetIdx < hiddenStart) {
+      const kind = outputKindForIdx(detail, targetIdx);
+      if (kind === "move" || kind === "thrust") return pos ? "faster" : "brake";
+      if (kind === "turn") return pos ? "right →" : "← left";
+      if (kind === "sprint") return pos ? "sprint" : "no sprint";
+      if (kind === "bite") return pos ? "bite" : "hold";
+    }
+    return pos ? "excite" : "inhibit";
+  }
+
+  function collectIncomingDrivers(detail, targetIdx, recurrentEdges = null) {
+    const numInputs = detail.num_inputs || 0;
+    const conns = detail.genome.connections || [];
+    const learnedWeights = detail.learned_weights || [];
+    const biases = detail.genome.biases || [];
+    const states = detail.brain_state || [];
+    const recSet = recurrentEdges || computeHiddenLayers(detail).recurrentEdges;
+    const drivers = [];
+
+    if (targetIdx >= numInputs && targetIdx < biases.length) {
+      const b = biases[targetIdx];
+      if (Math.abs(b) >= 0.02) {
+        drivers.push({
+          fromIdx: -1,
+          name: "Resting bias",
+          briefName: "Bias",
+          pre: 1,
+          signal: b,
+          weight: null,
+          deltaW: 0,
+          isBias: true,
+          isSelf: false,
+          isRecurrent: false,
+          idle: false,
+        });
+      }
+    }
+
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      if (c.to !== targetIdx) continue;
+      const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+      const deltaW = liveW - c.weight;
+      const pre = states[c.from] || 0;
+      const signal = pre * liveW;
+      const isSelf = c.from === c.to;
+      drivers.push({
+        fromIdx: c.from,
+        name: isSelf ? "Self memory loop" : neuronDisplayName(detail, c.from, false),
+        briefName: isSelf ? "Self loop" : neuronBriefName(detail, c.from),
+        pre,
+        signal,
+        weight: liveW,
+        deltaW,
+        isBias: false,
+        isSelf,
+        isRecurrent: recSet.has(ci),
+        idle: Math.abs(signal) < 0.015,
+      });
+    }
+
+    drivers.sort((a, b) => {
+      if (a.idle !== b.idle) return a.idle ? 1 : -1;
+      const diff = Math.abs(b.signal) - Math.abs(a.signal);
+      if (Math.abs(diff) > 0.005) return diff;
+      return Math.abs(b.weight || 0) - Math.abs(a.weight || 0);
+    });
+    return drivers;
+  }
+
+  function outputTooltip(detail, outIdx, act) {
+    const kind = outputKindForIdx(detail, outIdx);
+    const name = neuronDisplayName(detail, outIdx, false);
+    const valStr = formatSigned(act);
+    if (kind === "move") {
+      return {
+        title: `${name} (Forward Speed)`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Maps smoothly from 0% (−1, conserves energy in cover) to 100% (+1, convex energy cost).`,
+      };
+    }
+    if (kind === "turn") {
+      return {
+        title: `${name} (Steering)`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Negative steers left (CCW), positive steers right (CW), and near 0 moves straight.`,
+      };
+    }
+    if (kind === "bite") {
+      return {
+        title: `${name} (Mandibles)`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 strike nearby organisms (damage scales with Carnivory, BodySize, and arousal); below +0.05 jaws stay idle.`,
+      };
+    }
+    return {
+      title: name,
+      desc: `${neuronDescription(detail, outIdx)}. Current output: ${valStr}.`,
+    };
+  }
+
+  function driverTooltip(detail, targetIdx, d, layout) {
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    const targetName = neuronDisplayName(detail, targetIdx, false);
+    const verb = describeEffectVerb(detail, targetIdx, d.idle ? (d.weight || 0) : d.signal);
+    const learnedNote = Math.abs(d.deltaW) > 0.03
+      ? ` Shifted Δ${formatSigned(d.deltaW)} by lifetime Hebbian learning.`
+      : "";
+
+    if (d.isBias) {
+      const dirHint = d.signal >= 0
+        ? `pushes ${targetName} positive (${verb}) by default`
+        : `pulls ${targetName} negative (${verb}) by default`;
+      return {
+        title: "Resting Bias (Default Habit)",
+        desc: `An evolvable constant offset added to ${targetName} every tick — even with zero sensory input. Currently ${formatSigned(d.signal)}, so it ${dirHint} unless senses override it.`,
+      };
+    }
+    if (d.isSelf) {
+      return {
+        title: "Self Memory Loop (↻ 1-Tick)",
+        desc: `Feeds ${targetName}'s own activation from the previous tick back into itself (w ${formatSigned(d.weight)}), holding a fading short-term memory trace across ticks. Signal now: ${formatSigned(d.signal)}.${learnedNote}`,
+      };
+    }
+    if (d.fromIdx >= 0 && d.fromIdx < numInputs) {
+      const fullName = neuronDisplayName(detail, d.fromIdx, false);
+      const senseDesc = neuronDescription(detail, d.fromIdx);
+      const preText = isTemperatureInput(detail, d.fromIdx) ? formatSigned(d.pre) : d.pre.toFixed(2);
+      const mathPart = d.idle
+        ? `Currently idle (reading ${preText}); when active, weight ${formatSigned(d.weight)} pushes ${targetName} → ${verb}.`
+        : `Reading ${preText} × weight ${formatSigned(d.weight)} = ${formatSigned(d.signal)} (${verb}).`;
+      return {
+        title: fullName,
+        desc: `${senseDesc}. ${mathPart}${learnedNote}`,
+      };
+    }
+    if (d.fromIdx >= numInputs && d.fromIdx < hiddenStart) {
+      const srcOut = neuronDisplayName(detail, d.fromIdx, false);
+      return {
+        title: `${srcOut} Feedback (↻ 1-Tick)`,
+        desc: `Recurrent efference copy feeding the previous tick's ${srcOut} output (${formatSigned(d.pre)}) into ${targetName} via weight ${formatSigned(d.weight)} = ${formatSigned(d.signal)} (${verb}).${learnedNote}`,
+      };
+    }
+    const pos = layout && layout.posByIdx && layout.posByIdx.get(d.fromIdx);
+    const layerInfo = pos && pos.layer && layout.numLayers > 1 ? ` (Layer ${pos.layer}/${layout.numLayers})` : "";
+    const loopInfo = d.isRecurrent
+      ? "via a 1-tick recurrent memory loop (↻)"
+      : "within the same tick";
+    const mathPart = d.idle
+      ? `Currently idle; weight ${formatSigned(d.weight)} pushes ${targetName} → ${verb}.`
+      : `State ${formatSigned(d.pre)} × weight ${formatSigned(d.weight)} = ${formatSigned(d.signal)} (${verb}).`;
+    return {
+      title: `${neuronDisplayName(detail, d.fromIdx, false)}${layerInfo}`,
+      desc: `Interneuron driving ${targetName} ${loopInfo}. ${mathPart}${learnedNote}`,
+    };
+  }
+
+  function tipAttrs(tip) {
+    if (!tip) return "";
+    return ` data-tip-title="${escHtml(tip.title)}" data-tip-body="${escHtml(tip.desc)}"`;
+  }
+
+  function renderBrainActionStrip(container, detail) {
+    if (!container || !detail) return;
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const states = detail.brain_state || [];
+    const pills = [];
+    for (let i = 0; i < numOutputs; i++) {
+      const idx = numInputs + i;
+      const name = neuronDisplayName(detail, idx, false);
+      const act = states[idx] || 0;
+      const desc = describeOutputAction(detail, idx, act);
+      pills.push(`
+        <div class="brain-action-pill ${desc.cls}">
+          <span class="k">${escHtml(name)}</span>
+          <span class="v mono">${escHtml(desc.label)}</span>
+        </div>
+      `);
+    }
+    container.innerHTML = pills.join("");
+  }
+
+  function renderBrainDetailCard(view, detail) {
+    const card = view.detailCard;
+    const layout = view.layout;
+    if (!card || !detail) return;
+
+    const numInputs = detail.num_inputs || 0;
+    const numOutputs = detail.num_outputs || 0;
+    const hiddenStart = numInputs + numOutputs;
+    const conns = detail.genome.connections || [];
+    const learnedWeights = detail.learned_weights || [];
+    const states = detail.brain_state || [];
+
+    const focusIdx = view.hoverIdx !== null ? view.hoverIdx : view.pinnedIdx;
+    const hasFocus = focusIdx !== null && layout && layout.posByIdx.has(focusIdx);
+
+    // Default idle summary: crisp scannable rows showing top active drivers per motor output.
+    if (!hasFocus) {
+      const maxDrivers = view.wide ? 3 : 2;
+      const blocks = [];
+      for (let i = 0; i < numOutputs; i++) {
+        const outIdx = numInputs + i;
+        const name = neuronDisplayName(detail, outIdx, false);
+        const act = states[outIdx] || 0;
+        const action = describeOutputAction(detail, outIdx, act);
+        const outTip = outputTooltip(detail, outIdx, act);
+        const drivers = collectIncomingDrivers(detail, outIdx, layout && layout.recurrentEdges).filter((d) => !d.idle);
+        let bodyHtml;
+        if (drivers.length === 0) {
+          const idleTip = {
+            title: `${name}: No Active Drivers`,
+            desc: `All incoming sensory signals and resting bias on ${name} are near zero right now, leaving it neutral (0.00).`,
+          };
+          bodyHtml = `<div class="brain-summary-idle"${tipAttrs(idleTip)}>Neutral (no active drivers)</div>`;
+        } else {
+          const rows = drivers
+            .slice(0, maxDrivers)
+            .map((d) => {
+              const verb = describeEffectVerb(detail, outIdx, d.signal);
+              const sigColor = Math.abs(d.deltaW) > 0.03 ? "#facc15" : d.signal >= 0 ? "#7dd3fc" : "#fca5a5";
+              const recTag = d.isRecurrent ? " ↻" : "";
+              const rowTip = driverTooltip(detail, outIdx, d, layout);
+              return `
+                <div class="brain-summary-row"${tipAttrs(rowTip)}>
+                  <span class="brain-summary-src">${escHtml(d.briefName || d.name)}${recTag}</span>
+                  <span class="brain-summary-verb">${escHtml(verb)}</span>
+                  <span class="brain-summary-val mono" style="color:${sigColor}">${escHtml(formatSigned(d.signal))}</span>
+                </div>
+              `;
+            })
+            .join("");
+          bodyHtml = `<div class="brain-summary-rows">${rows}</div>`;
+        }
+        blocks.push(`
+          <div class="brain-summary-item">
+            <div class="brain-summary-head"${tipAttrs(outTip)}>
+              <strong>${escHtml(name)}</strong>
+              <span class="mono" style="color:${action.color};font-weight:700">${escHtml(action.label)}</span>
+            </div>
+            ${bodyHtml}
+          </div>
+        `);
+      }
+      const modeBadge = brainViewFrozen
+        ? `Frozen · t ${(frozenBrainTick || 0).toLocaleString()}${frozenOrgDied ? " (died)" : ""}`
+        : "Live";
+      const footerTip = brainViewFrozen
+        ? "View frozen · organism keeps running"
+        : "Click Freeze to pause this view";
+      const headerTip = {
+        title: "Action Drivers",
+        desc: "The strongest signals pushing each motor output right now. Each output sums its resting Bias plus all incoming signals (input × weight), then squashes the total with tanh into [−1, +1]. Hover any row for details.",
+      };
+      card.innerHTML = `
+        <div class="brain-detail-head">
+          <span class="brain-detail-label brain-tip-label" style="margin-bottom:0"${tipAttrs(headerTip)}>Action drivers</span>
+          <span class="brain-detail-badge mono" style="color:${brainViewFrozen ? "#7dd3fc" : "#64748b"}">${escHtml(modeBadge)}</span>
+        </div>
+        <div class="brain-summary-block" style="margin-top:0.32rem">${blocks.join("")}</div>
+        <div class="brain-detail-footer">
+          <span>Hover rows or neurons for details</span>
+          <span>${escHtml(footerTip)}</span>
+        </div>
+      `;
+      return;
+    }
+
+    const title = neuronDisplayName(detail, focusIdx, false);
+    const desc = neuronDescription(detail, focusIdx);
+    const state = states[focusIdx] || 0;
+    const isPinned = view.pinnedIdx === focusIdx;
+    const pinFooter = isPinned
+      ? "Pinned · click node or empty space to unpin"
+      : "Click to pin while simulation runs";
+
+    // Case 1: Input neuron — show plain-English instinct + whether it's firing right now.
+    if (focusIdx < numInputs) {
+      const inpState = describeInputState(focusIdx, state);
+      const outgoing = [];
+      for (let ci = 0; ci < conns.length; ci++) {
+        const c = conns[ci];
+        if (c.from !== focusIdx) continue;
+        const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+        const deltaW = liveW - c.weight;
+        const signal = state * liveW;
+        outgoing.push({
+          toIdx: c.to,
+          toName: neuronDisplayName(detail, c.to, false),
+          liveW,
+          deltaW,
+          signal,
+          idle: Math.abs(signal) < 0.01,
+        });
+      }
+      outgoing.sort((a, b) => {
+        if (a.idle !== b.idle) return a.idle ? 1 : -1;
+        return Math.abs(b.liveW) - Math.abs(a.liveW);
+      });
+
+      let rowsHtml;
+      if (outgoing.length === 0) {
+        rowsHtml = `<div class="muted">Not wired to any neuron — this organism ignores this sense.</div>`;
+      } else {
+        rowsHtml = outgoing
+          .slice(0, 8)
+          .map((o) => {
+            const verb = describeEffectVerb(detail, o.toIdx, o.liveW);
+            const sigColor = o.idle ? "#64748b" : Math.abs(o.deltaW) > 0.03 ? "#facc15" : o.signal >= 0 ? "#38bdf8" : "#f87171";
+            const sigLabel = o.idle ? "idle now" : `now ${formatSigned(o.signal)}`;
+            const learnTag = Math.abs(o.deltaW) > 0.03 ? ` Δ${formatSigned(o.deltaW)}` : "";
+            return `
+              <div class="brain-driver-row ${o.idle ? "is-idle" : ""}">
+                <div class="brain-driver-left">
+                  <span class="brain-driver-name">→ ${escHtml(o.toName)}</span>
+                  <span class="brain-driver-effect">When active: ${escHtml(verb)}</span>
+                </div>
+                <div class="brain-driver-right mono">
+                  <span class="brain-driver-sig" style="color:${sigColor}">${escHtml(sigLabel)}</span>
+                  <span class="brain-driver-w">(w ${escHtml(formatSigned(o.liveW))}${escHtml(learnTag)})</span>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        if (outgoing.length > 8) {
+          rowsHtml += `<div class="muted">+${outgoing.length - 8} more wires</div>`;
+        }
+      }
+
+      card.innerHTML = `
+        <div class="brain-detail-head">
+          <span class="brain-detail-title">${escHtml(title)}</span>
+          <span class="brain-detail-badge mono" style="color:${inpState.color}">${escHtml(inpState.text)}</span>
+        </div>
+        <div class="brain-detail-desc">${escHtml(desc)}</div>
+        <div class="brain-detail-section">
+          <div class="brain-detail-label">Wired instinct (${outgoing.length} ${outgoing.length === 1 ? "wire" : "wires"})</div>
+          <div class="brain-driver-list">${rowsHtml}</div>
+        </div>
+        <div class="brain-detail-footer">
+          <span>${pinFooter}</span>
+        </div>
+      `;
+      return;
+    }
+
+    // Case 2: Output neuron — show live action & ranked breakdown of what's pushing it right now.
+    if (focusIdx < hiddenStart) {
+      const action = describeOutputAction(detail, focusIdx, state);
+      const drivers = collectIncomingDrivers(detail, focusIdx, layout && layout.recurrentEdges);
+      const netPush = drivers.reduce((acc, d) => acc + d.signal, 0);
+
+      let rowsHtml;
+      if (drivers.length === 0) {
+        rowsHtml = `<div class="muted">No incoming wires or bias — stays neutral (0.00).</div>`;
+      } else {
+        rowsHtml = drivers
+          .slice(0, 8)
+          .map((d) => {
+            const effectVal = d.idle ? (d.weight || 0) : d.signal;
+            const verb = describeEffectVerb(detail, focusIdx, effectVal);
+            const sigColor = d.idle ? "#64748b" : Math.abs(d.deltaW) > 0.03 ? "#facc15" : d.signal >= 0 ? "#38bdf8" : "#f87171";
+            const sigLabel = d.idle ? "idle" : formatSigned(d.signal);
+            const wPart = d.isBias ? "" : `(w ${formatSigned(d.weight)})`;
+            const recTag = d.isRecurrent ? " ↻" : "";
+            const rowTip = driverTooltip(detail, focusIdx, d, layout);
+            return `
+              <div class="brain-driver-row ${d.idle ? "is-idle" : ""}"${tipAttrs(rowTip)}>
+                <div class="brain-driver-left">
+                  <span class="brain-driver-name">${escHtml(d.name)}${recTag}</span>
+                  <span class="brain-driver-effect">${d.idle ? `when active: ${escHtml(verb)}` : escHtml(verb)}</span>
+                </div>
+                <div class="brain-driver-right mono">
+                  <span class="brain-driver-sig" style="color:${sigColor}">${escHtml(sigLabel)}</span>
+                  ${wPart ? `<span class="brain-driver-w">${escHtml(wPart)}</span>` : ""}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        if (drivers.length > 8) {
+          rowsHtml += `<div class="muted">+${drivers.length - 8} more inputs</div>`;
+        }
+      }
+
+      card.innerHTML = `
+        <div class="brain-detail-head">
+          <span class="brain-detail-title">${escHtml(title)}</span>
+          <span class="brain-detail-badge mono" style="color:${action.color}">${escHtml(action.label)}</span>
+        </div>
+        <div class="brain-detail-desc">${escHtml(desc)}</div>
+        <div class="brain-detail-section">
+          <div class="brain-detail-label">Driven right now by</div>
+          <div class="brain-driver-list">${rowsHtml}</div>
+        </div>
+        <div class="brain-detail-footer mono">
+          <span>Net push ${escHtml(formatSigned(netPush))} → ${escHtml(formatSigned(state))}</span>
+          <span>${isPinned ? "Pinned" : "Click to pin"}</span>
+        </div>
+      `;
+      return;
+    }
+
+    // Case 3: Hidden neuron — show incoming drivers AND outgoing effects.
+    const incoming = collectIncomingDrivers(detail, focusIdx, layout && layout.recurrentEdges);
+    const outgoing = [];
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      if (c.from !== focusIdx) continue;
+      const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+      const deltaW = liveW - c.weight;
+      const signal = state * liveW;
+      outgoing.push({
+        toIdx: c.to,
+        toName: c.to === focusIdx ? "Self memory loop" : neuronDisplayName(detail, c.to, false),
+        liveW,
+        deltaW,
+        signal,
+        idle: Math.abs(signal) < 0.01,
+      });
+    }
+    outgoing.sort((a, b) => Math.abs(b.signal) - Math.abs(a.signal) || Math.abs(b.liveW) - Math.abs(a.liveW));
+
+    const inHtml = incoming.length === 0
+      ? `<div class="muted">No incoming wires.</div>`
+      : incoming.slice(0, 5).map((d) => {
+          const sigColor = d.idle ? "#64748b" : d.signal >= 0 ? "#38bdf8" : "#f87171";
+          const wPart = d.isBias ? "" : `(w ${formatSigned(d.weight)})`;
+          const rowTip = driverTooltip(detail, focusIdx, d, layout);
+          return `
+            <div class="brain-driver-row ${d.idle ? "is-idle" : ""}"${tipAttrs(rowTip)}>
+              <span class="brain-driver-name">← ${escHtml(d.name)}</span>
+              <span class="brain-driver-right mono">
+                <span class="brain-driver-sig" style="color:${sigColor}">${d.idle ? "idle" : escHtml(formatSigned(d.signal))}</span>
+                ${wPart ? `<span class="brain-driver-w">${escHtml(wPart)}</span>` : ""}
+              </span>
+            </div>
+          `;
+        }).join("");
+
+    const outHtml = outgoing.length === 0
+      ? `<div class="muted">Not connected to any downstream neuron.</div>`
+      : outgoing.slice(0, 5).map((o) => {
+          const verb = describeEffectVerb(detail, o.toIdx, o.idle ? o.liveW : o.signal);
+          const sigColor = o.idle ? "#64748b" : o.signal >= 0 ? "#38bdf8" : "#f87171";
+          return `
+            <div class="brain-driver-row ${o.idle ? "is-idle" : ""}">
+              <div class="brain-driver-left">
+                <span class="brain-driver-name">→ ${escHtml(o.toName)}</span>
+                <span class="brain-driver-effect">${escHtml(verb)}</span>
+              </div>
+              <span class="brain-driver-right mono">
+                <span class="brain-driver-sig" style="color:${sigColor}">${o.idle ? "idle" : escHtml(formatSigned(o.signal))}</span>
+                <span class="brain-driver-w">(w ${escHtml(formatSigned(o.liveW))})</span>
+              </span>
+            </div>
+          `;
+        }).join("");
+
+    const focusPos = layout && layout.posByIdx.get(focusIdx);
+    const layerTag = focusPos && focusPos.layer && layout.numLayers > 1
+      ? `L${focusPos.layer}/${layout.numLayers} · `
+      : "";
+
+    card.innerHTML = `
+      <div class="brain-detail-head">
+        <span class="brain-detail-title">${escHtml(title)}</span>
+        <span class="brain-detail-badge mono" style="color:${activationTextColor(state)}">${escHtml(layerTag)}state ${escHtml(formatSigned(state))}</span>
+      </div>
+      <div class="brain-detail-desc">${escHtml(desc)}</div>
+      <div class="brain-detail-section">
+        <div class="brain-detail-label">Driven right now by</div>
+        <div class="brain-driver-list">${inHtml}</div>
+      </div>
+      <div class="brain-detail-section">
+        <div class="brain-detail-label">Pushes</div>
+        <div class="brain-driver-list">${outHtml}</div>
+      </div>
+      <div class="brain-detail-footer">
+        <span>${pinFooter}</span>
+      </div>
+    `;
+  }
+
+  // Computes cycle-aware topological hidden layers (1..numLayers) and classifies genuine
+  // recurrent synapses (self-loops, output feedback, and hidden cycle back-edges) matching
+  // internal/brain/brain.go 1-to-1.
+  function computeHiddenLayers(detail) {
+    const neuronCount = (detail && detail.genome && detail.genome.neuron_count) || 0;
+    const numInputs = (detail && detail.num_inputs) || 0;
+    const numOutputs = (detail && detail.num_outputs) || 0;
+    const hiddenStart = numInputs + numOutputs;
+    const conns = (detail && detail.genome && detail.genome.connections) || [];
+
+    const hidden = [];
+    for (let idx = hiddenStart; idx < neuronCount; idx++) hidden.push(idx);
+    const layerByIdx = new Map();
+    const recurrentEdges = new Set();
+    if (hidden.length === 0) {
+      for (let ci = 0; ci < conns.length; ci++) {
+        if (conns[ci].from >= numInputs) recurrentEdges.add(ci);
+      }
+      return { layers: [], layerByIdx, numLayers: 0, recurrentEdges };
+    }
+
+    const hiddenSet = new Set(hidden);
+    const hiddenOut = new Map();
+    const fwdAdj = new Map();
+    const revAdj = new Map();
+    const fwdFromInputs = new Set();
+
+    for (const h of hidden) hiddenOut.set(h, []);
+
+    for (const c of conns) {
+      const u = c.from;
+      const v = c.to;
+      if (u === v || u < 0 || v < 0 || u >= neuronCount || v >= neuronCount) continue;
+      if (u < numInputs && hiddenSet.has(v)) fwdFromInputs.add(v);
+      if (u < numInputs || hiddenSet.has(u)) {
+        if (!fwdAdj.has(u)) fwdAdj.set(u, []);
+        fwdAdj.get(u).push(v);
+      }
+      if (!revAdj.has(v)) revAdj.set(v, []);
+      revAdj.get(v).push(u);
+      if (hiddenSet.has(u) && hiddenSet.has(v)) {
+        hiddenOut.get(u).push(v);
+      }
+    }
+
+    // 1. Shortest distance from inputs (ignoring Output -> Hidden feedback).
+    const distIn = new Map();
+    const qIn = [];
+    for (let i = 0; i < numInputs; i++) {
+      distIn.set(i, 0);
+      qIn.push(i);
+    }
+    for (let qi = 0; qi < qIn.length; qi++) {
+      const u = qIn[qi];
+      const d = distIn.get(u);
+      const nexts = fwdAdj.get(u);
+      if (!nexts) continue;
+      for (const v of nexts) {
+        if (hiddenSet.has(v) && !distIn.has(v)) {
+          distIn.set(v, d + 1);
+          qIn.push(v);
+        }
+      }
+    }
+
+    // 2. Shortest reverse distance to outputs.
+    const distOut = new Map();
+    const qOut = [];
+    for (let o = numInputs; o < hiddenStart; o++) {
+      distOut.set(o, 0);
+      qOut.push(o);
+    }
+    for (let qi = 0; qi < qOut.length; qi++) {
+      const v = qOut[qi];
+      const d = distOut.get(v);
+      const prevs = revAdj.get(v);
+      if (!prevs) continue;
+      for (const u of prevs) {
+        if (hiddenSet.has(u) && !distOut.has(u)) {
+          distOut.set(u, d + 1);
+          qOut.push(u);
+        }
+      }
+    }
+
+    // 3. Pairwise reachability among hidden neurons to identify mutual cycles (SCCs).
+    const reach = new Map();
+    for (const start of hidden) {
+      const vis = new Set();
+      const stack = [...(hiddenOut.get(start) || [])];
+      while (stack.length > 0) {
+        const cur = stack.pop();
+        if (vis.has(cur)) continue;
+        vis.add(cur);
+        const nexts = hiddenOut.get(cur);
+        if (nexts) {
+          for (const nxt of nexts) {
+            if (!vis.has(nxt)) stack.push(nxt);
+          }
+        }
+      }
+      reach.set(start, vis);
+    }
+
+    const compareOrder = (u, v) => {
+      const diU = distIn.has(u) ? distIn.get(u) : Infinity;
+      const diV = distIn.has(v) ? distIn.get(v) : Infinity;
+      if (diU !== diV) return diU - diV;
+      const doU = distOut.has(u) ? distOut.get(u) : Infinity;
+      const doV = distOut.has(v) ? distOut.get(v) : Infinity;
+      if (doU !== doV) return doV - doU;
+      return u - v;
+    };
+
+    // 4. Classify genuine recurrent edges and build the guaranteed-acyclic forward hidden DAG.
+    const dagOut = new Map();
+    const inDeg = new Map();
+    const dagSeen = new Set();
+    for (const h of hidden) {
+      dagOut.set(h, []);
+      inDeg.set(h, 0);
+    }
+    for (let ci = 0; ci < conns.length; ci++) {
+      const u = conns[ci].from;
+      const v = conns[ci].to;
+      if (u === v || (u >= numInputs && u < hiddenStart)) {
+        recurrentEdges.add(ci);
+      } else if (hiddenSet.has(u) && hiddenSet.has(v)) {
+        if (reach.get(v).has(u) && compareOrder(u, v) > 0) {
+          recurrentEdges.add(ci);
+        } else {
+          const edgeKey = `${u}->${v}`;
+          if (!dagSeen.has(edgeKey)) {
+            dagSeen.add(edgeKey);
+            dagOut.get(u).push(v);
+            inDeg.set(v, inDeg.get(v) + 1);
+          }
+        }
+      }
+    }
+
+    // 5. Kahn topological sort + longest-path depth assignment (1-indexed).
+    const depth = new Map();
+    const queue = [];
+    for (const h of hidden) {
+      depth.set(h, 1);
+      if (inDeg.get(h) === 0) queue.push(h);
+    }
+    for (let qi = 0; qi < queue.length; qi++) {
+      const u = queue[qi];
+      const du = depth.get(u);
+      for (const v of dagOut.get(u)) {
+        if (du + 1 > depth.get(v)) depth.set(v, du + 1);
+        const nd = inDeg.get(v) - 1;
+        inDeg.set(v, nd);
+        if (nd === 0) queue.push(v);
+      }
+    }
+
+    let maxDepth = 1;
+    for (const h of hidden) {
+      const d = depth.get(h) || 1;
+      if (d > maxDepth) maxDepth = d;
+    }
+
+    // Place input-less bias pacemaker neurons near the output side they drive.
+    if (maxDepth > 1) {
+      for (const h of hidden) {
+        if (!distIn.has(h) && !fwdFromInputs.has(h) && (dagOut.get(h) || []).length === 0) {
+          depth.set(h, maxDepth);
+        }
+      }
+    }
+
+    const rawBuckets = new Map();
+    for (const h of hidden) {
+      const d = depth.get(h) || 1;
+      if (!rawBuckets.has(d)) rawBuckets.set(d, []);
+      rawBuckets.get(d).push(h);
+    }
+    const sortedDepths = Array.from(rawBuckets.keys()).sort((a, b) => a - b);
+    const layers = sortedDepths.map((d) => rawBuckets.get(d));
+    for (let li = 0; li < layers.length; li++) {
+      for (const h of layers[li]) layerByIdx.set(h, li + 1);
+    }
+    return { layers, layerByIdx, numLayers: layers.length, recurrentEdges };
+  }
+
+  function renderBrainView(view, detail) {
+    const canvas = view.canvas;
+    if (!canvas || !detail) return;
+    const wide = view.wide;
+    const rectW = canvas.clientWidth;
+    if (rectW <= 0) return;
 
     const neuronCount = detail.genome.neuron_count || 0;
     const numInputs = detail.num_inputs || 0;
@@ -1594,95 +2648,884 @@
     const learnedWeights = detail.learned_weights || [];
     const states = detail.brain_state || [];
 
-    const inputs = [];
-    const hidden = [];
-    const outputs = [];
-    for (let idx = 0; idx < neuronCount; idx++) {
-      const item = { idx, state: states[idx] || 0 };
-      if (idx < numInputs) inputs.push(item);
-      else if (idx < hiddenStart) outputs.push(item);
-      else hidden.push(item);
+    const wiredSet = new Set();
+    for (const c of conns) {
+      wiredSet.add(c.from);
+      wiredSet.add(c.to);
     }
 
-    const posByIdx = new Map();
-    const layoutCol = (list, x) => {
-      const count = list.length;
-      for (let i = 0; i < count; i++) {
-        const y = ((i + 1) / (count + 1)) * (ch - 18) + 9;
-        posByIdx.set(list[i].idx, { x, y, item: list[i] });
+    // Build visible input groups (with fallback for any extra input indices beyond 31).
+    const groupedIndices = new Set();
+    const activeGroups = [];
+    for (const g of BRAIN_INPUT_GROUPS) {
+      const visible = [];
+      for (const idx of g.indices) {
+        if (idx >= numInputs) continue;
+        groupedIndices.add(idx);
+        if (brainFilter === "wired" && !wiredSet.has(idx)) continue;
+        visible.push(idx);
       }
-    };
+      if (visible.length > 0) {
+        activeGroups.push({ ...g, indices: visible });
+      }
+    }
+    const extraInputs = [];
+    for (let idx = 0; idx < numInputs; idx++) {
+      if (groupedIndices.has(idx)) continue;
+      if (brainFilter === "wired" && !wiredSet.has(idx)) continue;
+      extraInputs.push(idx);
+    }
+    if (extraInputs.length > 0) {
+      activeGroups.push({ key: "other", title: "OTHER INPUTS", accent: "#94a3b8", indices: extraInputs });
+    }
 
-    const inputX = 124;
-    const outputX = cw - 52;
-    layoutCol(inputs, inputX);
-    if (hidden.length > 0) layoutCol(hidden, (inputX + outputX) * 0.5);
-    layoutCol(outputs, outputX);
+    const outputs = [];
+    const hidden = [];
+    for (let idx = numInputs; idx < neuronCount; idx++) {
+      if (idx < hiddenStart) outputs.push(idx);
+      else hidden.push(idx);
+    }
 
-    for (let ci = 0; ci < conns.length; ci++) {
+    const rowStep = wide ? 22 : 18;
+    const groupHeaderH = wide ? 21 : 17;
+    const groupGap = wide ? 10 : 7;
+    const topPad = hidden.length > 0 ? (wide ? 24 : 20) : 10;
+    const botPad = 12;
+
+    let totalRows = 0;
+    for (const g of activeGroups) totalRows += g.indices.length;
+    const contentH =
+      topPad +
+      botPad +
+      activeGroups.length * groupHeaderH +
+      Math.max(0, activeGroups.length - 1) * groupGap +
+      totalRows * rowStep;
+    const minH = wide ? 340 : 250;
+    const cw = Math.round(rectW);
+    const ch = Math.max(minH, Math.ceil(contentH));
+
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    const targetBufW = Math.round(cw * dpr);
+    const targetBufH = Math.round(ch * dpr);
+    if (canvas.width !== targetBufW || canvas.height !== targetBufH) {
+      canvas.width = targetBufW;
+      canvas.height = targetBufH;
+    }
+    if (canvas.style.height !== `${ch}px`) {
+      canvas.style.height = `${ch}px`;
+    }
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = "#080c11";
+    ctx.fillRect(0, 0, cw, ch);
+
+    const inputX = wide ? Math.min(365, Math.max(295, Math.round(cw * 0.40))) : Math.min(156, Math.max(134, Math.round(cw * 0.41)));
+    const outputX = wide ? cw - 122 : cw - 66;
+    const posByIdx = new Map();
+    const groupBoxes = [];
+
+    // Layout inputs grouped with headers and clean spacing.
+    let yCursor = topPad;
+    if (activeGroups.length > 0 && contentH < minH) {
+      yCursor += Math.round((minH - contentH) * 0.5);
+    }
+    for (let gi = 0; gi < activeGroups.length; gi++) {
+      const g = activeGroups[gi];
+      const headerY = yCursor + groupHeaderH * 0.5;
+      yCursor += groupHeaderH;
+      const firstRowY = yCursor + rowStep * 0.5;
+      for (let i = 0; i < g.indices.length; i++) {
+        const idx = g.indices[i];
+        const y = yCursor + rowStep * 0.5;
+        posByIdx.set(idx, {
+          x: inputX,
+          y,
+          kind: "input",
+          wired: wiredSet.has(idx),
+          accent: g.accent,
+          state: states[idx] || 0,
+        });
+        yCursor += rowStep;
+      }
+      const lastRowY = yCursor - rowStep * 0.5;
+      groupBoxes.push({
+        title: g.title,
+        accent: g.accent,
+        headerY,
+        topY: firstRowY - rowStep * 0.42,
+        botY: lastRowY + rowStep * 0.42,
+      });
+      if (gi < activeGroups.length - 1) yCursor += groupGap;
+    }
+
+    // Layout outputs evenly with generous vertical breathing room.
+    const outPadY = Math.min(72, ch * 0.14);
+    for (let i = 0; i < outputs.length; i++) {
+      const idx = outputs[i];
+      const frac = outputs.length === 1 ? 0.5 : i / (outputs.length - 1);
+      const y = outPadY + frac * (ch - outPadY * 2);
+      posByIdx.set(idx, {
+        x: outputX,
+        y,
+        kind: "output",
+        wired: wiredSet.has(idx),
+        accent: "#38bdf8",
+        state: states[idx] || 0,
+      });
+    }
+
+    // Layout hidden neurons by topological depth (left-to-right layers) with barycenter
+    // vertical ordering to minimize edge crossings.
+    const hiddenTopo = computeHiddenLayers(detail);
+    const layerGuides = [];
+    if (hiddenTopo.numLayers > 0) {
+      const numLayers = hiddenTopo.numLayers;
+      const sideMargin = wide ? 44 : 22;
+      const span = Math.max(32, outputX - inputX - sideMargin * 2);
+      const colStart = inputX + sideMargin;
+      const colSpacing = numLayers > 1 ? span / (numLayers - 1) : span;
+      const hidTopY = topPad + (wide ? 22 : 16);
+      const hidBotY = Math.min(36, ch * 0.06);
+
+      // Build undirected neighbor weights for barycenter vertical placement.
+      const neighborLinks = new Map();
+      for (const h of hidden) neighborLinks.set(h, []);
+      for (let ci = 0; ci < conns.length; ci++) {
+        const c = conns[ci];
+        if (c.from === c.to) continue;
+        const w = Math.max(0.1, Math.abs(ci < learnedWeights.length ? learnedWeights[ci] : c.weight));
+        if (neighborLinks.has(c.from)) neighborLinks.get(c.from).push({ other: c.to, w });
+        if (neighborLinks.has(c.to)) neighborLinks.get(c.to).push({ other: c.from, w });
+      }
+
+      for (let li = 0; li < numLayers; li++) {
+        const list = [...hiddenTopo.layers[li]];
+        const colX = numLayers === 1 ? (inputX + outputX) * 0.5 : colStart + li * colSpacing;
+        layerGuides.push({
+          x: colX,
+          label: numLayers === 1 ? "HIDDEN" : `L${li + 1}`,
+        });
+
+        // Sort neurons within this layer by weighted average y of already-placed neighbors.
+        const baryY = new Map();
+        for (const idx of list) {
+          let sumY = 0;
+          let sumW = 0;
+          for (const link of neighborLinks.get(idx) || []) {
+            const np = posByIdx.get(link.other);
+            if (!np) continue;
+            sumY += np.y * link.w;
+            sumW += link.w;
+          }
+          baryY.set(idx, sumW > 0 ? sumY / sumW : ch * 0.5);
+        }
+        list.sort((a, b) => {
+          const dy = baryY.get(a) - baryY.get(b);
+          return Math.abs(dy) > 1e-3 ? dy : a - b;
+        });
+
+        const availH = Math.max(40, ch - hidTopY - hidBotY);
+        const needMicroStagger = list.length > 14 && colSpacing >= 26;
+        const staggerAmp = needMicroStagger ? Math.min(wide ? 11 : 6, colSpacing * 0.22) : 0;
+
+        for (let i = 0; i < list.length; i++) {
+          const idx = list[i];
+          const y = hidTopY + ((i + 1) / (list.length + 1)) * availH;
+          const xJitter = staggerAmp > 0 ? (i % 2 === 0 ? -staggerAmp : staggerAmp) : 0;
+          posByIdx.set(idx, {
+            x: colX + xJitter,
+            y,
+            kind: "hidden",
+            layer: li + 1,
+            wired: wiredSet.has(idx),
+            accent: "#94a3b8",
+            state: states[idx] || 0,
+          });
+        }
+      }
+    }
+
+    const focusIdx = view.hoverIdx !== null ? view.hoverIdx : view.pinnedIdx;
+    const hasFocus = focusIdx !== null && posByIdx.has(focusIdx);
+    const neighborSet = new Set();
+    if (hasFocus) {
+      neighborSet.add(focusIdx);
+      for (const c of conns) {
+        if (c.from === focusIdx) neighborSet.add(c.to);
+        if (c.to === focusIdx) neighborSet.add(c.from);
+      }
+    }
+
+    // Group headers, subtle left color rail, and hover/pin row highlight.
+    const railX = wide ? 10 : 6;
+    const labelX = wide ? 19 : 13;
+    for (const gb of groupBoxes) {
+      ctx.font = `700 ${wide ? 10 : 9}px ui-monospace, monospace`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = gb.accent;
+      ctx.globalAlpha = 0.85;
+      ctx.fillText(gb.title, railX, gb.headerY);
+
+      const titleW = ctx.measureText(gb.title).width;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(railX + titleW + 6, gb.headerY);
+      ctx.lineTo(inputX - 8, gb.headerY);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = gb.accent;
+      ctx.fillRect(railX, gb.topY, wide ? 3.5 : 3, Math.max(4, gb.botY - gb.topY));
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle topological layer guides & L1/L2/... headers for hidden columns.
+    if (layerGuides.length > 0) {
+      ctx.save();
+      ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const lg of layerGuides) {
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(lg.x, topPad + 2);
+        ctx.lineTo(lg.x, ch - botPad);
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
+        ctx.fillText(lg.label, lg.x, topPad * 0.5);
+      }
+      ctx.restore();
+    }
+
+    // Subtle row highlight for focused input/output.
+    if (hasFocus) {
+      const fp = posByIdx.get(focusIdx);
+      if (fp.kind === "input") {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.13)";
+        ctx.beginPath();
+        ctx.roundRect(railX - 2, fp.y - rowStep * 0.46, inputX - railX + 10, rowStep * 0.92, 4);
+        ctx.fill();
+      } else if (fp.kind === "output") {
+        ctx.fillStyle = "rgba(56, 189, 248, 0.13)";
+        ctx.beginPath();
+        ctx.roundRect(outputX - 10, fp.y - 17, cw - outputX + 6, 34, 5);
+        ctx.fill();
+      }
+    }
+
+    if (activeGroups.length === 0) {
+      ctx.font = "11px ui-monospace, monospace";
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("No wired inputs in this genome", inputX * 0.55, ch * 0.5);
+    }
+
+    // Draw synapses (unified live-signal + blueprint view):
+    //   Active wires glow cyan (+), coral (−), or gold (learned Δw);
+    //   Idle wires stay muted blueprint threads and reveal their static weight on focus.
+    const edgeLabelsToDraw = [];
+    const drawEdge = (ci, isFocusedEdge) => {
       const c = conns[ci];
       const from = posByIdx.get(c.from);
       const to = posByIdx.get(c.to);
-      if (!from || !to) continue;
+      if (!from || !to) return;
 
       const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
       const deltaW = Math.abs(liveW - c.weight);
-      const mag = Math.min(1, Math.abs(liveW) / 2.5);
-      const isDelayed = c.from >= numInputs;
-      if (deltaW > 0.03) {
-        bctx.strokeStyle = `rgba(250, 204, 21, ${(0.35 + Math.min(0.65, deltaW * 0.9)).toFixed(3)})`;
-      } else {
-        bctx.strokeStyle =
-          liveW >= 0
-            ? `rgba(56, 189, 248, ${0.22 + mag * 0.72})`
-            : `rgba(248, 113, 113, ${0.22 + mag * 0.72})`;
-      }
-      bctx.lineWidth = 0.75 + mag * 1.9 + (deltaW > 0.03 ? 0.6 : 0);
-      bctx.setLineDash(isDelayed ? [4, 3] : []);
+      const isLearned = deltaW > 0.03;
+      const srcVal = states[c.from] || 0;
+      const signal = srcVal * liveW;
+      const isDelayed = hiddenTopo.recurrentEdges.has(ci);
 
-      bctx.beginPath();
+      const sigMag = Math.min(1, Math.abs(signal) / 1.2);
+      const isIdleSig = Math.abs(signal) < 0.015;
+      const colorSign = isIdleSig ? liveW : signal;
+
+      let alpha;
+      let width;
+      if (hasFocus) {
+        if (isFocusedEdge) {
+          alpha = isIdleSig ? 0.46 : 0.96;
+          width = isIdleSig ? 1.15 : 1.6 + sigMag * 2.0;
+        } else {
+          alpha = 0.045;
+          width = 0.7;
+        }
+      } else {
+        alpha = isIdleSig ? 0.16 : 0.34 + sigMag * 0.62;
+        width = isIdleSig ? 0.85 : 1.1 + sigMag * 2.2;
+      }
+
+      if (isIdleSig && !isFocusedEdge) {
+        ctx.strokeStyle = `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
+      } else if (isLearned) {
+        const goldAlpha = isIdleSig ? Math.min(alpha, 0.50) : alpha;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${goldAlpha.toFixed(3)})`;
+      } else if (colorSign >= 0) {
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+      } else {
+        ctx.strokeStyle = `rgba(248, 113, 113, ${alpha.toFixed(3)})`;
+      }
+
+      ctx.lineWidth = width + (isLearned && !isIdleSig ? 0.35 : 0);
+      ctx.setLineDash(isDelayed ? [4, 3] : []);
+
+      const drawArrowHead = (x, y, angle, size) => {
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(size, 0);
+        ctx.lineTo(-size * 0.85, -size * 0.62);
+        ctx.lineTo(-size * 0.45, 0);
+        ctx.lineTo(-size * 0.85, size * 0.62);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+
+      const quadPointAndTangent = (p0x, p0y, cpx, cpy, p1x, p1y, t) => {
+        const mt = 1 - t;
+        const x = mt * mt * p0x + 2 * mt * t * cpx + t * t * p1x;
+        const y = mt * mt * p0y + 2 * mt * t * cpy + t * t * p1y;
+        const tx = 2 * mt * (cpx - p0x) + 2 * t * (p1x - cpx);
+        const ty = 2 * mt * (cpy - p0y) + 2 * t * (p1y - cpy);
+        return { x, y, angle: Math.atan2(ty, tx) };
+      };
+
+      let midX = (from.x + to.x) * 0.5;
+      let midY = (from.y + to.y) * 0.5;
+      let arrow = null;
+
+      ctx.beginPath();
       if (c.from === c.to) {
-        bctx.arc(from.x, from.y - 10, 6.5, 0, Math.PI * 2);
+        const loopR = wide ? 11 : 8;
+        ctx.arc(from.x, from.y - loopR - 2, loopR, 0, Math.PI * 2);
+        midX = from.x;
+        midY = from.y - loopR * 2 - 4;
+        arrow = { x: from.x + 1, y: from.y - loopR * 2 - 2, angle: 0 };
+      } else if (Math.abs(to.x - from.x) < 12) {
+        const bend = (to.y >= from.y ? 1 : -1) * (wide ? 32 : 20);
+        const cx1 = from.x + bend;
+        const cy1 = (from.y + to.y) * 0.5;
+        ctx.moveTo(from.x, from.y);
+        ctx.quadraticCurveTo(cx1, cy1, to.x, to.y);
+        midX = 0.25 * from.x + 0.5 * cx1 + 0.25 * to.x;
+        midY = cy1;
+        if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cx1, cy1, to.x, to.y, 0.78);
+      } else if (from.x > to.x) {
+        const dy = to.y - from.y;
+        const arch = (dy >= 0 ? -1 : 1) * (wide ? 28 : 18);
+        const cpx = (from.x + to.x) * 0.5;
+        const cpy = (from.y + to.y) * 0.5 + arch;
+        ctx.moveTo(from.x, from.y);
+        ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
+        midX = cpx;
+        midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
+        arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.78);
+      } else if (
+        from.kind === "hidden" &&
+        to.kind === "hidden" &&
+        Math.abs(to.y - from.y) < 12 &&
+        (to.layer || 0) - (from.layer || 0) >= 2
+      ) {
+        // Gentle arch for skip connections jumping across intermediate hidden layers.
+        const arch = from.y > ch * 0.5 ? (wide ? 22 : 14) : -(wide ? 22 : 14);
+        const cpx = (from.x + to.x) * 0.5;
+        const cpy = (from.y + to.y) * 0.5 + arch;
+        ctx.moveTo(from.x, from.y);
+        ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
+        midX = cpx;
+        midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
       } else {
-        bctx.moveTo(from.x, from.y);
-        bctx.lineTo(to.x, to.y);
+        const dx = to.x - from.x;
+        const c1x = from.x + dx * 0.42;
+        const c2x = to.x - dx * 0.42;
+        ctx.moveTo(from.x, from.y);
+        ctx.bezierCurveTo(c1x, from.y, c2x, to.y, to.x, to.y);
+        const t = c.from === focusIdx ? 0.38 : 0.62;
+        const mt = 1 - t;
+        midX = mt * mt * mt * from.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * to.x;
+        midY = mt * mt * mt * from.y + 3 * mt * mt * t * from.y + 3 * mt * t * t * to.y + t * t * t * to.y;
       }
-      bctx.stroke();
-    }
-    bctx.setLineDash([]);
+      ctx.stroke();
 
-    bctx.font = "9.5px ui-monospace, monospace";
-    bctx.textBaseline = "middle";
+      if (arrow) {
+        const arrowSize = Math.max(wide ? 4.8 : 3.8, width * 2.1);
+        drawArrowHead(arrow.x, arrow.y, arrow.angle, arrowSize);
+      }
+
+      if (isFocusedEdge && edgeLabelsToDraw.length < 12) {
+        const pillText = isIdleSig
+          ? `idle · w ${formatSigned(liveW, 1)}`
+          : `${formatSigned(signal, 2)}${isLearned ? " Δ" : ""}`;
+        const pillColor = isIdleSig
+          ? "#94a3b8"
+          : isLearned
+            ? "#facc15"
+            : colorSign >= 0
+              ? "#7dd3fc"
+              : "#fca5a5";
+        edgeLabelsToDraw.push({ x: midX, y: midY, text: pillText, color: pillColor });
+      }
+    };
+
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      const isFocused = hasFocus && (c.from === focusIdx || c.to === focusIdx);
+      if (!isFocused) drawEdge(ci, false);
+    }
+    if (hasFocus) {
+      for (let ci = 0; ci < conns.length; ci++) {
+        const c = conns[ci];
+        if (c.from === focusIdx || c.to === focusIdx) drawEdge(ci, true);
+      }
+    }
+    ctx.setLineDash([]);
+
+    // Draw neurons + crisp labels + live numeric values.
+    const valX = inputX - (wide ? 14 : 11);
+    const barRightX = valX - 44;
+    const barW = wide && barRightX - labelX > 205 ? 52 : 0;
 
     for (const [idx, p] of posByIdx.entries()) {
-      const act = Math.max(-1, Math.min(1, p.item.state));
+      const act = Math.max(-1, Math.min(1, p.state));
+      const isFocused = hasFocus && idx === focusIdx;
+      const isNeighbor = hasFocus && neighborSet.has(idx);
+      const dimmedNode = hasFocus && !isNeighbor;
+
+      const r = p.kind === "output" ? (wide ? 7.5 : 6.2) : p.kind === "hidden" ? (wide ? 6.8 : 5.5) : (wide ? 5.6 : 4.8);
       const fill =
         act >= 0
-          ? `rgb(${Math.round(30 + act * 40)}, ${Math.round(80 + act * 140)}, ${Math.round(120 + act * 130)})`
-          : `rgb(${Math.round(100 - act * 145)}, 50, 70)`;
+          ? `rgb(${Math.round(24 + act * 36)}, ${Math.round(70 + act * 145)}, ${Math.round(110 + act * 140)})`
+          : `rgb(${Math.round(105 - act * 140)}, 46, 68)`;
 
-      bctx.fillStyle = fill;
-      bctx.strokeStyle = "#e6edf3";
-      bctx.lineWidth = 1.1;
-      bctx.beginPath();
-      bctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2);
-      bctx.fill();
-      bctx.stroke();
+      ctx.save();
+      if (dimmedNode) ctx.globalAlpha = 0.28;
+      else if (p.kind === "input" && !p.wired && !isFocused) ctx.globalAlpha = 0.42;
 
-      if (idx < numInputs) {
-        const label = (detail.input_names && detail.input_names[idx]) || `in${idx}`;
-        bctx.fillStyle = "#8b9bb0";
-        bctx.textAlign = "right";
-        bctx.fillText(label, p.x - 8, p.y);
-      } else if (idx < hiddenStart) {
-        const outIdx = idx - numInputs;
-        const label = (detail.output_names && detail.output_names[outIdx]) || `out${outIdx}`;
-        bctx.fillStyle = "#8b9bb0";
-        bctx.textAlign = "left";
-        bctx.fillText(label, p.x + 8, p.y);
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = isFocused ? "#ffffff" : isNeighbor ? "#7dd3fc" : (p.wired ? "#e6edf3" : "#475569");
+      ctx.lineWidth = isFocused ? 2.2 : isNeighbor ? 1.6 : 1.1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textBaseline = "middle";
+      if (p.kind === "input") {
+        const label = neuronDisplayName(detail, idx, !wide);
+        ctx.font = `${isFocused || p.wired ? "600" : "400"} ${wide ? 11.5 : 10.5}px ui-monospace, monospace`;
+        ctx.fillStyle = isFocused ? "#ffffff" : p.wired ? "#e6edf3" : "#7b8da4";
+        ctx.textAlign = "left";
+        ctx.fillText(label, labelX, p.y);
+
+        // Mini activation bar in expanded modal view.
+        if (wide && barW > 0) {
+          const barX = barRightX - barW;
+          const barY = p.y - 3;
+          ctx.fillStyle = "rgba(30, 41, 59, 0.9)";
+          ctx.fillRect(barX, barY, barW, 6);
+          const isSigned = isTemperatureInput(detail, idx); // Temperature is [-1, +1]
+          if (isSigned) {
+            const mid = barX + barW * 0.5;
+            const w = Math.abs(act) * (barW * 0.5);
+            ctx.fillStyle = act >= 0 ? "#38bdf8" : "#f87171";
+            ctx.fillRect(act >= 0 ? mid : mid - w, barY, w, 6);
+          } else {
+            const w = Math.max(0, act) * barW;
+            ctx.fillStyle = p.accent;
+            ctx.fillRect(barX, barY, w, 6);
+          }
+        }
+
+        // Live activation readout aligned in a neat column.
+        ctx.font = `${wide ? 10.5 : 9.5}px ui-monospace, monospace`;
+        ctx.textAlign = "right";
+        ctx.fillStyle = isFocused ? "#e0f2fe" : activationTextColor(act);
+        const valText = isTemperatureInput(detail, idx) ? formatSigned(act, 2) : act.toFixed(2);
+        ctx.fillText(valText, valX, p.y);
+      } else if (p.kind === "output") {
+        const label = neuronDisplayName(detail, idx, false);
+        const action = describeOutputAction(detail, idx, act);
+        ctx.font = `700 ${wide ? 12 : 11}px ui-monospace, monospace`;
+        ctx.fillStyle = isFocused ? "#ffffff" : "#e6edf3";
+        ctx.textAlign = "left";
+        ctx.fillText(label, p.x + r + 7, p.y - 6);
+
+        ctx.font = `600 ${wide ? 10.5 : 9.5}px ui-monospace, monospace`;
+        ctx.fillStyle = action.color;
+        ctx.fillText(wide ? action.label : action.short, p.x + r + 7, p.y + 7);
+      } else {
+        // Hidden neuron label H1, H2...
+        const hNum = idx - hiddenStart + 1;
+        ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
+        ctx.fillStyle = isFocused ? "#ffffff" : "#94a3b8";
+        ctx.textAlign = "center";
+        ctx.fillText(`H${hNum}`, p.x, p.y - r - 6);
+      }
+      ctx.restore();
+    }
+
+    // Draw focused edge weight pills on top of nodes so they remain crisp and readable.
+    if (edgeLabelsToDraw.length > 0) {
+      ctx.font = `700 ${wide ? 10 : 9}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const lbl of edgeLabelsToDraw) {
+        const tw = ctx.measureText(lbl.text).width;
+        const pw = tw + 8;
+        const ph = 14;
+        ctx.fillStyle = "rgba(8, 12, 17, 0.92)";
+        ctx.strokeStyle = "rgba(71, 85, 105, 0.8)";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(lbl.x - pw * 0.5, lbl.y - ph * 0.5, pw, ph, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = lbl.color;
+        ctx.fillText(lbl.text, lbl.x, lbl.y + 0.5);
       }
     }
+
+    view.layout = { cw, ch, inputX, outputX, rowStep, posByIdx, numLayers: hiddenTopo.numLayers, recurrentEdges: hiddenTopo.recurrentEdges };
+    renderBrainActionStrip(view.actionStrip, detail);
+    renderBrainDetailCard(view, detail);
   }
+
+  function renderAllBrainViews(detail) {
+    if (!detail) return;
+    renderBrainView(brainViews.sidebar, detail);
+    if (brainModalOpen) renderBrainView(brainViews.modal, detail);
+  }
+
+  function hitTestBrainView(view, cssX, cssY) {
+    const layout = view.layout;
+    if (!layout) return null;
+    let bestIdx = null;
+    let bestScore = Infinity;
+
+    for (const [idx, p] of layout.posByIdx.entries()) {
+      if (p.kind === "input") {
+        if (cssX >= 2 && cssX <= layout.inputX + 12 && Math.abs(cssY - p.y) <= layout.rowStep * 0.5) {
+          const score = Math.abs(cssY - p.y);
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = idx;
+          }
+        }
+      } else if (p.kind === "output") {
+        if (cssX >= layout.outputX - 12 && cssX <= layout.cw - 2 && Math.abs(cssY - p.y) <= 18) {
+          const score = Math.abs(cssY - p.y);
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = idx;
+          }
+        }
+      } else {
+        const d = Math.hypot(cssX - p.x, cssY - p.y);
+        if (d <= 14 && d < bestScore) {
+          bestScore = d;
+          bestIdx = idx;
+        }
+      }
+    }
+    return bestIdx;
+  }
+
+  function activeBrainDetail() {
+    return brainViewFrozen && frozenBrainDetail ? frozenBrainDetail : latestOrgDetail;
+  }
+
+  function updateBrainFreezeUI() {
+    const label = brainViewFrozen ? "▶ Live" : "⏸ Freeze";
+    const title = brainViewFrozen
+      ? "Resume live brain updates"
+      : "Freeze brain view at this tick without pausing the simulation";
+    for (const btn of [el.btnFreezeBrain, el.btnModalFreezeBrain]) {
+      if (!btn) continue;
+      btn.textContent = label;
+      btn.title = title;
+      btn.classList.toggle("is-frozen", brainViewFrozen);
+    }
+    const tagText = brainViewFrozen
+      ? `Frozen · t ${(frozenBrainTick || 0).toLocaleString()}${frozenOrgDied ? " · died" : ""}`
+      : "";
+    for (const tag of [el.brainFreezeTag, el.brainModalFreezeTag]) {
+      if (!tag) continue;
+      tag.textContent = tagText;
+      tag.classList.toggle("hidden", !brainViewFrozen);
+    }
+  }
+
+  function setBrainViewFrozen(nextFrozen) {
+    if (nextFrozen) {
+      if (!latestOrgDetail) return;
+      brainViewFrozen = true;
+      frozenBrainDetail = latestOrgDetail;
+      frozenBrainTick = latestSnapshot ? latestSnapshot.tick : null;
+      frozenOrgDied = false;
+      updateBrainFreezeUI();
+      renderAllBrainViews(frozenBrainDetail);
+      return;
+    }
+    const wasDead = frozenOrgDied;
+    const deadID = frozenBrainDetail ? frozenBrainDetail.id : null;
+    brainViewFrozen = false;
+    frozenBrainDetail = null;
+    frozenBrainTick = null;
+    frozenOrgDied = false;
+    updateBrainFreezeUI();
+    if (latestOrgDetail) {
+      renderAllBrainViews(latestOrgDetail);
+    } else if (wasDead) {
+      if (highlightedLineageID !== null || highlightedNiche !== null) {
+        const nextRep = pickRepresentativeOrganism(highlightedLineageID, highlightedNiche);
+        if (nextRep) {
+          selectedOrgID = nextRep.id;
+          fetchSelectedOrganism(true);
+          return;
+        }
+      }
+      renderInspector(null);
+      if (deadID) el.insEmpty.textContent = `Organism #${deadID} died.`;
+    }
+  }
+
+  function bindBrainCanvasInteractions(view) {
+    const canvas = view.canvas;
+    if (!canvas) return;
+
+    canvas.addEventListener("mousemove", (evt) => {
+      const detail = activeBrainDetail();
+      if (!detail || !view.layout) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = evt.clientX - rect.left;
+      const y = evt.clientY - rect.top;
+      const hit = hitTestBrainView(view, x, y);
+      canvas.style.cursor = hit !== null ? "pointer" : "default";
+      if (hit !== view.hoverIdx) {
+        view.hoverIdx = hit;
+        renderBrainView(view, detail);
+      }
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      canvas.style.cursor = "default";
+      if (view.hoverIdx !== null) {
+        view.hoverIdx = null;
+        const detail = activeBrainDetail();
+        if (detail) renderBrainView(view, detail);
+      }
+    });
+
+    canvas.addEventListener("click", (evt) => {
+      const detail = activeBrainDetail();
+      if (!detail || !view.layout) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = evt.clientX - rect.left;
+      const y = evt.clientY - rect.top;
+      const hit = hitTestBrainView(view, x, y);
+      view.pinnedIdx = hit !== null && hit !== view.pinnedIdx ? hit : null;
+      renderBrainView(view, detail);
+    });
+  }
+
+  bindBrainCanvasInteractions(brainViews.sidebar);
+  bindBrainCanvasInteractions(brainViews.modal);
+
+  if (el.btnFreezeBrain) {
+    el.btnFreezeBrain.addEventListener("click", () => setBrainViewFrozen(!brainViewFrozen));
+  }
+  if (el.btnModalFreezeBrain) {
+    el.btnModalFreezeBrain.addEventListener("click", () => setBrainViewFrozen(!brainViewFrozen));
+  }
+
+  function setBrainFilter(nextFilter) {
+    brainFilter = nextFilter;
+    for (const btn of document.querySelectorAll(".brain-filter-tabs [data-brain-filter]")) {
+      btn.classList.toggle("active", btn.dataset.brainFilter === brainFilter);
+    }
+    const detail = activeBrainDetail();
+    if (detail) renderAllBrainViews(detail);
+  }
+
+  if (el.brainFilterTabs) {
+    el.brainFilterTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-brain-filter]");
+      if (btn) setBrainFilter(btn.dataset.brainFilter);
+    });
+  }
+  if (el.brainModalFilterTabs) {
+    el.brainModalFilterTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-brain-filter]");
+      if (btn) setBrainFilter(btn.dataset.brainFilter);
+    });
+  }
+
+  function openBrainModal() {
+    const detail = activeBrainDetail();
+    if (!detail || !el.brainModal) return;
+    brainModalOpen = true;
+    el.brainModal.classList.remove("hidden");
+    requestAnimationFrame(() => {
+      const cur = activeBrainDetail();
+      if (brainModalOpen && cur) renderBrainView(brainViews.modal, cur);
+    });
+  }
+
+  function closeBrainModal() {
+    brainModalOpen = false;
+    brainViews.modal.hoverIdx = null;
+    brainViews.modal.pinnedIdx = null;
+    if (el.brainModal) el.brainModal.classList.add("hidden");
+  }
+
+  if (el.btnExpandBrain) el.btnExpandBrain.addEventListener("click", openBrainModal);
+  if (el.btnCloseBrainModal) el.btnCloseBrainModal.addEventListener("click", closeBrainModal);
+  if (el.brainModalBackdrop) el.brainModalBackdrop.addEventListener("click", closeBrainModal);
+  window.addEventListener("keydown", (evt) => {
+    if (evt.key === "Escape" && brainModalOpen) closeBrainModal();
+  });
+  window.addEventListener("resize", () => {
+    const detail = activeBrainDetail();
+    if (detail) renderAllBrainViews(detail);
+  });
+
+  // Instant hover tooltips explaining every World Telemetry metric.
+  const WORLD_METRIC_HELP = {
+    "m-tick": {
+      title: "Tick",
+      desc: "Total simulation steps elapsed. 400 ticks = 1 day/night cycle; 32,000 ticks = 1 full year (4 seasons of 20 days each).",
+    },
+    "m-tps": {
+      title: "Actual TPS",
+      desc: "Measured simulation ticks per second currently running on the server (compared against the Speed slider target).",
+    },
+    "m-pop": {
+      title: "Population",
+      desc: "Total living insects across all ecological niches (herbivores, scavengers, predators, and omnivores).",
+    },
+    "m-oasis-fert": {
+      title: "Oasis Fertility",
+      desc: "Average soil fertility across fertile oasis zones. Boosted by seasonal blooms, rain, and decomposing corpses; depleted by heavy grazing.",
+    },
+    "m-plants": {
+      title: "Plants",
+      desc: "Living plants currently available to graze across the world.",
+    },
+    "m-corpses": {
+      title: "Corpses",
+      desc: "Uneaten carcasses currently on the map. They emit decay scent (Chem B), feed scavengers, and enrich soil when decomposed.",
+    },
+    "m-max-gen": {
+      title: "Max Generation",
+      desc: "Highest evolutionary generation reached by any living insect in the world.",
+    },
+    "m-oldest": {
+      title: "Oldest Living",
+      desc: "Age in ticks of the oldest currently living insect (~32,000 ticks ≈ 1 full year).",
+    },
+  };
+
+  (() => {
+    const tip = document.createElement("div");
+    tip.className = "ui-hover-tip hidden";
+    document.body.appendChild(tip);
+
+    const place = (x, y) => {
+      const pad = 12;
+      const w = tip.offsetWidth || 280;
+      const h = tip.offsetHeight || 80;
+      let left = x - w - 14;
+      if (left < pad) left = Math.min(window.innerWidth - w - pad, x + 14);
+      let top = y + 14;
+      if (top + h > window.innerHeight - pad) top = Math.max(pad, y - h - 14);
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(top)}px`;
+    };
+
+    const show = (info, x, y) => {
+      tip.innerHTML = `<div class="ui-hover-tip-title">${escHtml(info.title)}</div><div class="ui-hover-tip-body">${escHtml(info.desc)}</div>`;
+      tip.classList.remove("hidden");
+      place(x, y);
+    };
+    const hide = () => tip.classList.add("hidden");
+
+    for (const card of document.querySelectorAll(".world-metrics .metric")) {
+      const valEl = card.querySelector("[id]");
+      const info = valEl && WORLD_METRIC_HELP[valEl.id];
+      if (!info) continue;
+      card.addEventListener("mouseenter", (evt) => show(info, evt.clientX, evt.clientY));
+      card.addEventListener("mousemove", (evt) => place(evt.clientX, evt.clientY));
+      card.addEventListener("mouseleave", hide);
+    }
+
+    // Delegated tooltips for every row & header inside Species Overview cards.
+    let activeSpeciesRow = null;
+    el.speciesCards.addEventListener("mousemove", (evt) => {
+      const target = evt.target.closest("[data-help-key]");
+      const card = evt.target.closest(".species-card[data-niche]");
+      if (!target || !card) {
+        if (activeSpeciesRow) {
+          activeSpeciesRow = null;
+          hide();
+        }
+        return;
+      }
+      if (target !== activeSpeciesRow) {
+        activeSpeciesRow = target;
+        const key = target.dataset.helpKey;
+        const info = key === "head" ? SPECIES_ROW_HELP.head[card.dataset.niche] : SPECIES_ROW_HELP[key];
+        if (info) show(info, evt.clientX, evt.clientY);
+        else hide();
+      } else {
+        place(evt.clientX, evt.clientY);
+      }
+    });
+    el.speciesCards.addEventListener("mouseleave", () => {
+      activeSpeciesRow = null;
+      hide();
+    });
+
+    // Delegated instant tooltips for any [data-tip-title] item inside the Brain Inspector cards.
+    for (const container of [el.brainDetailCard, el.brainModalDetailCard]) {
+      if (!container) continue;
+      let activeTipEl = null;
+      container.addEventListener("mousemove", (evt) => {
+        const target = evt.target.closest("[data-tip-title]");
+        if (!target) {
+          if (activeTipEl) {
+            activeTipEl = null;
+            hide();
+          }
+          return;
+        }
+        const title = target.dataset.tipTitle || "";
+        const desc = target.dataset.tipBody || "";
+        if (target !== activeTipEl || tip.classList.contains("hidden")) {
+          activeTipEl = target;
+          show({ title, desc }, evt.clientX, evt.clientY);
+        } else {
+          // Refresh live text if values updated while hovering.
+          show({ title, desc }, evt.clientX, evt.clientY);
+        }
+      });
+      container.addEventListener("mouseleave", () => {
+        activeTipEl = null;
+        hide();
+      });
+    }
+    window.addEventListener("mousedown", hide);
+  })();
 
   async function pollOnce() {
     if (inFlight) return;
@@ -1696,7 +3539,7 @@
       renderWorld(snap);
       renderTernary(snap);
       renderChart();
-      if (selectedOrgID) await fetchSelectedOrganism();
+      if (selectedOrgID) await fetchSelectedOrganism(false);
     } catch (err) {
       console.error("snapshot poll error:", err);
     } finally {

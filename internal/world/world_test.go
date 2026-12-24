@@ -13,16 +13,17 @@ func TestSpatialGridMatchesBruteForce(t *testing.T) {
 
 	const maxRange = 20.0
 	for _, q := range [][2]float64{{1, 1}, {99, 99}, {50, 50}, {0.5, 50}, {99.5, 0.5}} {
-		gotIdx, _, _, gotDist, gotCount := w.NearestFood(q[0], q[1], maxRange)
+		gotIdx, _, _, gotDist := w.NearestFoodByKind(q[0], q[1], maxRange, false)
 
 		wantIdx := -1
 		wantDistSq := maxRange * maxRange
-		wantCount := 0
 		for i, f := range w.Foods {
+			if f.Corpse {
+				continue
+			}
 			dx, dy := w.Delta(q[0], q[1], f.X, f.Y)
 			d2 := dx*dx + dy*dy
 			if d2 <= maxRange*maxRange {
-				wantCount++
 				if d2 < wantDistSq || (d2 == wantDistSq && (wantIdx < 0 || f.ID < w.Foods[wantIdx].ID)) {
 					wantDistSq = d2
 					wantIdx = i
@@ -30,9 +31,8 @@ func TestSpatialGridMatchesBruteForce(t *testing.T) {
 			}
 		}
 
-		if gotIdx != wantIdx || gotCount != wantCount {
-			t.Fatalf("query %v: got (idx=%d, count=%d), want (idx=%d, count=%d)",
-				q, gotIdx, gotCount, wantIdx, wantCount)
+		if gotIdx != wantIdx {
+			t.Fatalf("query %v: got idx=%d, want idx=%d", q, gotIdx, wantIdx)
 		}
 		if gotIdx >= 0 && math.Abs(gotDist-math.Sqrt(wantDistSq)) > 1e-12 {
 			t.Fatalf("query %v: got dist=%v, want %v", q, gotDist, math.Sqrt(wantDistSq))
@@ -40,7 +40,7 @@ func TestSpatialGridMatchesBruteForce(t *testing.T) {
 	}
 }
 
-// Verifies line-of-sight blocking by terrain obstacles and scent trail deposit/sensing/decay.
+// Verifies line-of-sight blocking by circular terrain obstacles and scent deposit/sensing/decay.
 func TestLineOfSightAndScent(t *testing.T) {
 	rng := rand.New(rand.NewPCG(7, 13))
 	w := New(100, 100, 0.05, 10, 0.01, rng)
@@ -57,7 +57,6 @@ func TestLineOfSightAndScent(t *testing.T) {
 	for c := 0; c < NumChemicals; c++ {
 		clear(w.Chemicals[c])
 	}
-	// Deposit ChemPlant to the ahead-right of (50, 50) facing east (heading=0), and ChemDecay to ahead-left.
 	w.DepositChemical(ChemPlant, 57, 56, 0.8)
 	w.DepositChemical(ChemDecay, 57, 44, 0.6)
 	left, right := w.SenseAntennae(50, 50, 0)
@@ -74,22 +73,13 @@ func TestLineOfSightAndScent(t *testing.T) {
 	}
 }
 
-// Verifies rotated ellipse geometry hit-testing and smooth interior depth ramping.
+// Verifies circular zone hit-testing and smooth interior depth ramping.
 func TestZoneShapes(t *testing.T) {
-	// Horizontal ellipse: Radius=20, Aspect=0.5 => rx=20, ry=10.
-	ell := Zone{X: 50, Y: 50, Radius: 20, Angle: 0, Aspect: 0.5}
-	if !ell.Contains(18, 0) || ell.Contains(0, 14) {
-		t.Fatal("ellipse Contains failed for oval geometry")
+	c := Zone{X: 50, Y: 50, Radius: 20}
+	if !c.Contains(19, 0) || !c.Contains(0, 19) || c.Contains(20, 0) || c.Contains(15, 15) {
+		t.Fatal("circular Zone.Contains failed")
 	}
-
-	// Rotated 90 degrees: major axis now vertical => (0, 18) inside, (14, 0) outside.
-	rot := Zone{X: 50, Y: 50, Radius: 20, Angle: math.Pi / 2, Aspect: 0.5}
-	if !rot.Contains(0, 18) || rot.Contains(14, 0) {
-		t.Fatal("rotated ellipse Contains failed")
-	}
-
-	// Depth should ramp smoothly from 0 at rim to 1 in the interior.
-	if dRim, dMid, dDeep := ell.Depth(19, 0), ell.Depth(17.5, 0), ell.Depth(10, 0); !(dRim > 0 && dRim < dMid && dMid < dDeep && dDeep == 1.0) {
+	if dRim, dMid, dDeep := c.Depth(19, 0), c.Depth(17.5, 0), c.Depth(10, 0); !(dRim > 0 && dRim < dMid && dMid < dDeep && dDeep == 1.0) {
 		t.Fatalf("expected smooth interior depth ramp: rim=%v mid=%v deep=%v", dRim, dMid, dDeep)
 	}
 }
@@ -107,8 +97,6 @@ func TestLogisticRegrowthSlowsWhenOvergrazed(t *testing.T) {
 		for i := 0; i < initPlants; i++ {
 			w.AddFood(rng.Float64()*w.Width, rng.Float64()*w.Height, 10, false)
 		}
-		w.Weather = WeatherMild
-		w.WeatherTicks = 100
 		w.RegrowthAccum = 0
 		before := len(w.Foods)
 		for tick := 0; tick < 5; tick++ {
@@ -134,23 +122,18 @@ func TestCoverLineOfSight(t *testing.T) {
 	w.Obstacles = nil
 	w.SafeZones = []Zone{{X: 50, Y: 50, Radius: 12}}
 
-	// Outside -> inside blocked.
 	if w.HasLineOfSight(30, 50, 50, 50) {
 		t.Fatal("expected LOS from outside into cover to be blocked")
 	}
-	// Inside -> outside blocked.
 	if w.HasLineOfSight(50, 50, 70, 50) {
 		t.Fatal("expected LOS from inside cover to outside to be blocked")
 	}
-	// Straight through blocked.
 	if w.HasLineOfSight(30, 50, 70, 50) {
 		t.Fatal("expected LOS straight through cover to be blocked")
 	}
-	// Inside same cover zone allowed.
 	if !w.HasLineOfSight(45, 50, 55, 50) {
 		t.Fatal("expected LOS between two points in the same cover zone to be clear")
 	}
-	// Clear line outside cover allowed.
 	if !w.HasLineOfSight(30, 20, 70, 20) {
 		t.Fatal("expected clear LOS outside cover to remain visible")
 	}

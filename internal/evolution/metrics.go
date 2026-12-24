@@ -26,10 +26,9 @@ type DeathBreakdown struct {
 
 // NicheCounters stores cumulative birth and death statistics per derived ecological niche.
 type NicheCounters struct {
-	TotalBirths  uint64         `json:"total_births"`
-	SexualBirths uint64         `json:"sexual_births"`
-	TotalDeaths  uint64         `json:"total_deaths"`
-	Deaths       DeathBreakdown `json:"deaths"`
+	TotalBirths uint64         `json:"total_births"`
+	TotalDeaths uint64         `json:"total_deaths"`
+	Deaths      DeathBreakdown `json:"deaths"`
 }
 
 // SpeciesStats captures identical metrics for every ecological niche (no species privileged).
@@ -37,7 +36,6 @@ type SpeciesStats struct {
 	Niche          string         `json:"niche"`
 	Count          int            `json:"count"`
 	Share          float64        `json:"share"`
-	Juveniles      int            `json:"juveniles"`
 	InSafe         int            `json:"in_safe"`
 	Lineages       int            `json:"lineages"`
 	MaxGeneration  uint32         `json:"max_generation"`
@@ -52,7 +50,6 @@ type SpeciesStats struct {
 	AvgCarrion     float64        `json:"avg_carrion"`
 	AvgCarnivory   float64        `json:"avg_carnivory"`
 	TotalBirths    uint64         `json:"total_births"`
-	SexualBirths   uint64         `json:"sexual_births"`
 	TotalDeaths    uint64         `json:"total_deaths"`
 	DeathsByCause  DeathBreakdown `json:"deaths_by_cause"`
 }
@@ -79,11 +76,9 @@ type LineageStats struct {
 // Stats captures population-level and equal per-niche evolutionary metrics at a tick.
 type Stats struct {
 	Population       int            `json:"population"`
-	JuvenileCount    int            `json:"juvenile_count"`
 	FoodCount        int            `json:"food_count"`
 	CorpseCount      int            `json:"corpse_count"`
 	TotalBirths      uint64         `json:"total_births"`
-	SexualBirths     uint64         `json:"sexual_births"`
 	TotalDeaths      uint64         `json:"total_deaths"`
 	DeathsByCause    DeathBreakdown `json:"deaths_by_cause"`
 	MaxGeneration    uint32         `json:"max_generation"`
@@ -103,12 +98,10 @@ type Stats struct {
 	TopByNiche       []LineageStats `json:"top_by_niche"`
 }
 
-// groupAccum aggregates shared organism metrics for global, per-niche, and per-lineage summaries.
 type groupAccum struct {
 	id         uint64
 	niche      organism.Niche
 	count      int
-	juveniles  int
 	inSafe     int
 	maxGen     uint32
 	oldestAge  uint64
@@ -130,9 +123,6 @@ type groupAccum struct {
 
 func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, bodySize float64) {
 	a.count++
-	if !o.IsAdult() {
-		a.juveniles++
-	}
 	if inCover {
 		a.inSafe++
 	}
@@ -149,7 +139,7 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, bodySize
 	a.sumAge += float64(o.Age)
 	a.sumEnergy += o.Energy
 	a.sumFood += float64(o.FoodEaten)
-	a.sumNeurons += float64(len(o.Brain.Neurons))
+	a.sumNeurons += float64(o.Brain.NumNeurons())
 	a.sumHidden += float64(o.Brain.NumHidden())
 	a.sumConns += float64(len(o.Brain.Connections))
 	a.sumMetab += o.Genome.Metabolism
@@ -204,12 +194,11 @@ func ComputeStats(
 	foodCount, corpseCount int,
 	nicheCounters [numNiches]NicheCounters,
 ) Stats {
-	var totalBirths, sexualBirths, totalDeaths uint64
+	var totalBirths, totalDeaths uint64
 	var deaths DeathBreakdown
 	for i := 0; i < numNiches; i++ {
 		nc := nicheCounters[i]
 		totalBirths += nc.TotalBirths
-		sexualBirths += nc.SexualBirths
 		totalDeaths += nc.TotalDeaths
 		deaths.Starvation += nc.Deaths.Starvation
 		deaths.Danger += nc.Deaths.Danger
@@ -256,11 +245,9 @@ func ComputeStats(
 	popF := float64(len(orgs))
 	s := Stats{
 		Population:       len(orgs),
-		JuvenileCount:    global.juveniles,
 		FoodCount:        foodCount,
 		CorpseCount:      corpseCount,
 		TotalBirths:      totalBirths,
-		SexualBirths:     sexualBirths,
 		TotalDeaths:      totalDeaths,
 		DeathsByCause:    deaths,
 		MaxGeneration:    global.maxGen,
@@ -286,12 +273,10 @@ func ComputeStats(
 		ss := SpeciesStats{
 			Niche:         sa.niche.String(),
 			Count:         sa.count,
-			Juveniles:     sa.juveniles,
 			InSafe:        sa.inSafe,
 			Lineages:      len(sa.lineages),
 			MaxGeneration: sa.maxGen,
 			TotalBirths:   nc.TotalBirths,
-			SexualBirths:  nc.SexualBirths,
 			TotalDeaths:   nc.TotalDeaths,
 			DeathsByCause: nc.Deaths,
 		}

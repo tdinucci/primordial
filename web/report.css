@@ -405,6 +405,39 @@
 .ev-badge.torpor_surge { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
 .ev-badge.new_year { background: rgba(52, 211, 153, 0.20); color: #6ee7b7; }
 
+.event-hover-tip {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  max-width: 340px;
+  background: rgba(13, 19, 28, 0.97);
+  border: 1px solid #3c4d66;
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+  font-size: 0.76rem;
+  line-height: 1.42;
+  color: var(--text);
+}
+
+.event-hover-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.24rem;
+}
+
+.event-hover-tip-body {
+  color: #cbd5e1;
+}
+
+.event-hover-tip-hint {
+  margin-top: 0.28rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
 /* --- World, Genomes & Brains Reference View --- */
 .view-tabs {
   margin-left: 0.45rem;

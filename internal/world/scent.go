@@ -2,22 +2,19 @@ package world
 
 import "math"
 
-// Five non-overlapping physical chemical plumes in the world.
-// The insect's brain only sees unnamed Chem A..E receptor intensities on its left and right antennae;
-// it must evolve or learn what each volatile predicts.
+// Four non-overlapping physical chemical plumes in the world.
+// The organism's brain only sees unnamed Chem A..D receptor intensities on its left and right antennae;
+// evolution and learning must discover what each volatile predicts.
 //
-// Why two insect cuticular channels (ChemCuticle1 & ChemCuticle2)?
-// A single channel confounds distance/crowd size with identity (0.2 could be a strong scent far
-// away or a weak scent up close). With two channels weighted by a genome's ScentProfile p in [0, 1]
-// (D = amount*(1-p), E = amount*p), the sum (D + E) encodes distance/density while the ratio (D : E)
-// encodes lineage identity at any distance — just like RGB separates brightness from color.
+// Two passive cuticular odor channels (ChemCuticle1 & ChemCuticle2) weighted by a genome's
+// ScentProfile p in [0, 1] (C = amount*(1-p), D = amount*p) separate proximity/density (sum C+D)
+// from lineage identity (ratio C:D) — just like RGB separates brightness from color.
 const (
 	ChemPlant    = 0 // Chem A: living plant foliage volatiles
 	ChemDecay    = 1 // Chem B: rotting carcass decay volatiles
-	ChemHazard   = 2 // Chem C: active hazard toxic/thermal fumes
-	ChemCuticle1 = 3 // Chem D: insect cuticular volatile 1 (weighted by 1 - ScentProfile)
-	ChemCuticle2 = 4 // Chem E: insect cuticular volatile 2 (weighted by ScentProfile)
-	NumChemicals = 5
+	ChemCuticle1 = 2 // Chem C: passive body odor 1 (weighted by 1 - ScentProfile)
+	ChemCuticle2 = 3 // Chem D: passive body odor 2 (weighted by ScentProfile)
+	NumChemicals = 4
 )
 
 const (
@@ -25,7 +22,7 @@ const (
 	ScentCols = 104
 	ScentRows = 64
 
-	scentDecayFloor = 0.012
+	scentDecayFloor = 0.002
 	scentDecayRate  = 0.968
 	antennaAngleRad = 0.65 // Left/right antenna spread from heading (~37 deg each side)
 	antennaReach    = 9.0  // Sampling distance ahead-left / ahead-right
@@ -70,7 +67,7 @@ func (w *World) DecayChemicals() {
 	}
 }
 
-// SenseAntennae samples raw chemical concentrations [0, 1] at the insect's left and right antenna tips.
+// SenseAntennae samples raw chemical concentrations [0, 1] at the organism's left and right antenna tips.
 func (w *World) SenseAntennae(x, y, heading float64) (left, right [NumChemicals]float64) {
 	n := ScentCols * ScentRows
 	lx, ly := w.Wrap(x+math.Cos(heading-antennaAngleRad)*antennaReach, y+math.Sin(heading-antennaAngleRad)*antennaReach)
@@ -87,4 +84,16 @@ func (w *World) SenseAntennae(x, y, heading float64) (left, right [NumChemicals]
 		right[c] = float64(grid[ri])
 	}
 	return left, right
+}
+
+// ChemicalAt returns the raw concentration [0, 1] of one chemical channel at (x, y).
+func (w *World) ChemicalAt(chem int, x, y float64) float64 {
+	if chem < 0 || chem >= NumChemicals {
+		return 0
+	}
+	grid := w.Chemicals[chem]
+	if len(grid) != ScentCols*ScentRows {
+		return 0
+	}
+	return float64(grid[w.scentCell(x, y)])
 }

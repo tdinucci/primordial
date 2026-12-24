@@ -13,7 +13,6 @@
       <span id="exp-badge" class="badge">exp —</span>
       <span id="mode-badge" class="badge">primordial</span>
       <span id="day-pill" class="pill day">☀ Day 1</span>
-      <span id="weather-pill" class="pill weather-mild">Mild</span>
       <span id="cold-pill" class="pill cold-mild">Warm 0.00</span>
       <span id="status-pill" class="pill running">Running</span>
     </div>
@@ -23,7 +22,7 @@
       <button id="btn-step-1" class="btn">Step +1</button>
       <button id="btn-step-10" class="btn">+10</button>
       <button id="btn-cones" class="btn">Cones: Off</button>
-      <button id="btn-auto-restart" class="btn active" title="Automatically diagnose, tweak parameters, and restart on extinction or 4-year single-niche stagnation">Auto-Restart: On</button>
+      <button id="btn-auto-restart" class="btn active" title="Automatically diagnose, tweak parameters, and restart on extinction or 3-year single-niche stagnation">Auto-Restart: On</button>
       <a href="/report.html" target="_blank" rel="noopener" class="btn" title="Open run history & behavior reports in a new tab">Reports ↗</a>
       <button id="btn-reset" class="btn danger">Reset</button>
       <label class="speed-control" for="tps-slider">
@@ -67,15 +66,11 @@
           <div class="metric"><span class="label">Tick</span><span id="m-tick" class="value mono">0</span></div>
           <div class="metric"><span class="label">Actual TPS</span><span id="m-tps" class="value mono">0.0</span></div>
           <div class="metric"><span class="label">Population</span><span id="m-pop" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Plants / Corpses</span><span id="m-resources" class="value mono">0 / 0</span></div>
-          <div class="metric"><span class="label">Lineages</span><span id="m-lineages" class="value mono">0</span></div>
-          <div class="metric"><span class="label">Max Gen / Oldest</span><span id="m-gen-age" class="value mono">0 / 0</span></div>
-          <div class="metric"><span class="label">Avg Brain (N/E)</span><span id="m-brain" class="value mono">0.0 / 0.0</span></div>
-          <div class="metric"><span class="label">Sexual Births</span><span id="m-sex-births" class="value mono">0%</span></div>
-          <div class="metric"><span class="label">Cold / Oasis Fert</span><span id="m-climate" class="value mono">0.00 / 0%</span></div>
-          <div class="metric"><span class="label">Cover / Cluster</span><span id="m-cover-size" class="value mono">0% / +0%</span></div>
-          <div class="metric"><span class="label">Avg Body Size</span><span id="m-avg-size" class="value mono">1.00×</span></div>
-          <div class="metric"><span class="label">Avg Vision FOV</span><span id="m-avg-fov" class="value mono">180°</span></div>
+          <div class="metric"><span class="label">Oasis Fertility</span><span id="m-oasis-fert" class="value mono">0%</span></div>
+          <div class="metric"><span class="label">Plants</span><span id="m-plants" class="value mono">0</span></div>
+          <div class="metric"><span class="label">Corpses</span><span id="m-corpses" class="value mono">0</span></div>
+          <div class="metric"><span class="label">Max Gen</span><span id="m-max-gen" class="value mono">0</span></div>
+          <div class="metric"><span class="label">Oldest</span><span id="m-oldest" class="value mono">0t</span></div>
         </div>
       </section>
 
@@ -179,30 +174,85 @@
           </div>
           <div class="inspector-meta">
             <div><span class="label">Lineage</span><span id="ins-lineage" class="mono">—</span></div>
-            <div><span class="label">Gen / Age</span><span id="ins-gen-age" class="mono">—</span></div>
-            <div><span class="label">Wear / Vit</span><span id="ins-life" class="mono">—</span></div>
+            <div><span class="label">Generation</span><span id="ins-gen" class="mono">—</span></div>
+            <div><span class="label">Age</span><span id="ins-age" class="mono">—</span></div>
             <div><span class="label">Energy</span><span id="ins-energy" class="mono">—</span></div>
-            <div><span class="label">Stamina</span><span id="ins-stamina" class="mono">—</span></div>
-            <div><span class="label">Stage / Size</span><span id="ins-stage" class="mono">—</span></div>
-            <div><span class="label">Food / Kids</span><span id="ins-fk" class="mono">—</span></div>
-            <div><span class="label">Vision / Scent</span><span id="ins-vision" class="mono">—</span></div>
-            <div><span class="label">Shelter / State</span><span id="ins-shelter" class="mono">—</span></div>
-            <div><span class="label">Bite Dmg</span><span id="ins-combat" class="mono">—</span></div>
-            <div><span class="label">Metab / Learn</span><span id="ins-metab" class="mono">—</span></div>
-            <div><span class="label">Topology</span><span id="ins-topo" class="mono">—</span></div>
+            <div><span class="label">Body Size</span><span id="ins-size" class="mono">—</span></div>
+            <div><span class="label">Bite Damage</span><span id="ins-combat" class="mono">—</span></div>
+            <div><span class="label">Vision</span><span id="ins-vision" class="mono">—</span></div>
+            <div><span class="label">Bio Wear</span><span id="ins-life" class="mono">—</span></div>
+            <div><span class="label">Metabolism</span><span id="ins-metab" class="mono">—</span></div>
+            <div><span class="label">Meals</span><span id="ins-meals" class="mono">—</span></div>
+            <div><span class="label">Offspring</span><span id="ins-kids" class="mono">—</span></div>
+            <div><span class="label">Learning Δ</span><span id="ins-learn" class="mono">—</span></div>
+            <div><span class="label">Brain</span><span id="ins-topo" class="mono">—</span></div>
+            <div class="span-2"><span class="label">State</span><span id="ins-shelter" class="mono">—</span></div>
           </div>
           <div class="brain-header">
-            <span class="label">Live Neural Topology</span>
-            <span class="muted">31 in · 4 out</span>
+            <span class="label">Live Brain <span id="brain-freeze-tag" class="brain-freeze-tag hidden"></span></span>
+            <div class="brain-header-actions">
+              <button id="btn-freeze-brain" class="btn small btn-freeze" title="Freeze brain view at this tick without pausing the simulation">⏸ Freeze</button>
+              <div class="tab-group brain-filter-tabs" id="brain-filter-tabs">
+                <button class="tab-btn active" data-brain-filter="all" title="Show all 20 sensory inputs">All</button>
+                <button class="tab-btn" data-brain-filter="wired" title="Show only inputs with active synapses">Wired</button>
+              </div>
+              <button id="btn-expand-brain" class="btn small" title="Open large interactive brain inspector">⤢</button>
+            </div>
           </div>
-          <canvas id="brain-canvas" width="380" height="365"></canvas>
-          <div class="brain-legend muted">
-            Solid: feed-forward · Dashed: recurrent · Cyan: +w · Coral: -w · Gold: learned Δ
+          <div id="brain-action-strip" class="brain-action-strip"></div>
+          <div id="brain-canvas-wrap" class="brain-canvas-wrap">
+            <canvas id="brain-canvas" width="360" height="664"></canvas>
           </div>
+          <div class="brain-legend" aria-label="Brain synapse color key">
+            <span class="brain-key-item" title="Positive signal: excites target (faster / turn right / bite)"><i class="brain-key-swatch pos"></i>Excite (+)</span>
+            <span class="brain-key-item" title="Negative signal: inhibits target (brake / turn left / hold)"><i class="brain-key-swatch neg"></i>Inhibit (−)</span>
+            <span class="brain-key-item" title="Synapse weight shifted by lifetime Hebbian learning"><i class="brain-key-swatch learned"></i>Learned</span>
+            <span class="brain-key-item" title="Wired synapse carrying near-zero signal right now"><i class="brain-key-swatch idle"></i>Idle wire</span>
+            <span class="brain-key-item" title="1-tick recurrent feedback or self-memory loop"><i class="brain-key-swatch mem"></i>Memory</span>
+          </div>
+          <div id="brain-detail-card" class="brain-detail-card"></div>
         </div>
       </section>
     </aside>
   </main>
+
+  <div id="brain-modal" class="brain-modal hidden" role="dialog" aria-modal="true" aria-labelledby="brain-modal-title">
+    <div class="brain-modal-backdrop" id="brain-modal-backdrop"></div>
+    <div class="brain-modal-dialog">
+      <div class="brain-modal-header">
+        <div class="brain-modal-title-group">
+          <h2 id="brain-modal-title">Live Brain Inspector</h2>
+          <span id="brain-modal-meta" class="muted mono">—</span>
+          <span id="brain-modal-freeze-tag" class="brain-freeze-tag hidden"></span>
+        </div>
+        <div class="brain-header-actions">
+          <button id="btn-modal-freeze-brain" class="btn small btn-freeze" title="Freeze brain view at this tick without pausing the simulation">⏸ Freeze</button>
+          <div class="tab-group brain-filter-tabs" id="brain-modal-filter-tabs">
+            <button class="tab-btn active" data-brain-filter="all">All inputs</button>
+            <button class="tab-btn" data-brain-filter="wired">Wired only</button>
+          </div>
+          <button id="btn-close-brain-modal" class="btn small">Close ✕</button>
+        </div>
+      </div>
+      <div id="brain-modal-action-strip" class="brain-action-strip"></div>
+      <div class="brain-modal-body">
+        <div class="brain-modal-layout">
+          <div class="brain-canvas-wrap modal-wrap" id="brain-modal-canvas-wrap">
+            <canvas id="brain-modal-canvas" width="700" height="740"></canvas>
+          </div>
+          <aside id="brain-modal-detail-card" class="brain-detail-card modal-detail"></aside>
+        </div>
+      </div>
+      <div class="brain-legend" aria-label="Brain synapse color key">
+        <span class="brain-key-item" title="Positive signal: excites target (faster / turn right / bite)"><i class="brain-key-swatch pos"></i>Excite (+)</span>
+        <span class="brain-key-item" title="Negative signal: inhibits target (brake / turn left / hold)"><i class="brain-key-swatch neg"></i>Inhibit (−)</span>
+        <span class="brain-key-item" title="Synapse weight shifted by lifetime Hebbian learning"><i class="brain-key-swatch learned"></i>Learned (Δw)</span>
+        <span class="brain-key-item" title="Wired synapse carrying near-zero signal right now"><i class="brain-key-swatch idle"></i>Idle wire</span>
+        <span class="brain-key-item" title="1-tick recurrent feedback or self-memory loop"><i class="brain-key-swatch mem"></i>Memory loop</span>
+        <span class="brain-key-hint muted">· Hover/click neuron to inspect &amp; pin</span>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

@@ -262,7 +262,7 @@
       <div class="summary-card">
         <span class="k">Outcome &amp; Duration</span>
         <span class="big mono">${escapeHTML(outcomeText)}</span>
-        <span class="sub">${fmtInt(a.final_tick)} ticks · Day ${fmtInt(a.final_day)} (${escapeHTML(a.final_season || "—")} / ${escapeHTML(a.final_weather || "—")})</span>
+        <span class="sub">${fmtInt(a.final_tick)} ticks · Day ${fmtInt(a.final_day)} (${escapeHTML(a.final_season || "—")})</span>
       </div>
       <div class="summary-card">
         <span class="k">Population Range</span>
@@ -277,7 +277,7 @@
       <div class="summary-card">
         <span class="k">Evolution &amp; Survival</span>
         <span class="big mono">Gen ${fmtInt(a.max_gen)} · ${(a.peak_hidden || 0).toFixed(2)} hid</span>
-        <span class="sub">Oldest ${fmtInt(a.oldest_age)}t · Diapause ${fmtPct(a.peak_torpor_share)} · Cluster ${fmtPct(a.peak_huddle_warmth)} · Swarm ${(a.peak_cluster_index || 1).toFixed(1)}×</span>
+        <span class="sub">Oldest ${fmtInt(a.oldest_age)}t · Cluster ${fmtPct(a.peak_huddle_warmth)} · Swarm ${(a.peak_cluster_index || 1).toFixed(1)}×</span>
       </div>
       <div class="summary-card">
         <span class="k">Causes of Death (${fmtInt(dt.total)})</span>
@@ -361,6 +361,66 @@
     el.configJson.textContent = JSON.stringify(cfg, null, 2);
   }
 
+  const EVENT_DESCRIPTIONS = {
+    bottleneck:
+      "Population crash: total living organisms dropped below 30, squeezing genetic diversity down to a few surviving lineages. Clears once population recovers to 60+.",
+    extinction:
+      "Total wipeout: every organism died (population reached 0). Recording halts and pre-extinction checkpoints are preserved for replay.",
+    niche_emerged:
+      "Ecological niche emerged: a diet niche (herbivore, scavenger, predator, or omnivore) grew to at least 5 living organisms.",
+    niche_extinct:
+      "Ecological niche lost: a previously active diet niche (herbivore, scavenger, predator, or omnivore) dropped to 0 living organisms.",
+    torpor_surge:
+      "Mass dormancy / diapause: at least 10% of living organisms entered deep dormancy inside cover to conserve energy (clears below 5%).",
+    new_year:
+      "Full seasonal cycle completed (80 days / 32,000 ticks across Spring, Summer, Autumn, and Winter).",
+    stagnant:
+      "Evolutionary plateau: a single niche stayed ≥98% dominant with flat brain, trait, and behavior metrics across consecutive years.",
+  };
+
+  let eventHoverTip = null;
+  function getEventHoverTip() {
+    if (!eventHoverTip) {
+      eventHoverTip = document.createElement("div");
+      eventHoverTip.className = "event-hover-tip hidden";
+      document.body.appendChild(eventHoverTip);
+    }
+    return eventHoverTip;
+  }
+
+  function showEventHoverTip(ev, clientX, clientY) {
+    const tip = getEventHoverTip();
+    const desc = EVENT_DESCRIPTIONS[ev.type] || "Simulation milestone event.";
+    const label = (ev.type || "").replace(/_/g, " ");
+    tip.innerHTML = `
+      <div class="event-hover-tip-head">
+        <span class="ev-badge ${escapeHTML(ev.type)}">${escapeHTML(label)}</span>
+        <span class="muted mono">tick ${fmtInt(ev.tick)}</span>
+      </div>
+      <div class="event-hover-tip-body">${escapeHTML(desc)}</div>
+      <div class="event-hover-tip-hint">Click row to zoom charts to this tick</div>
+    `;
+    tip.classList.remove("hidden");
+    positionEventHoverTip(clientX, clientY);
+  }
+
+  function positionEventHoverTip(clientX, clientY) {
+    if (!eventHoverTip || eventHoverTip.classList.contains("hidden")) return;
+    const pad = 12;
+    const w = eventHoverTip.offsetWidth || 300;
+    const h = eventHoverTip.offsetHeight || 90;
+    let left = clientX + 14;
+    if (left + w > window.innerWidth - pad) left = Math.max(pad, clientX - w - 14);
+    let top = clientY + 14;
+    if (top + h > window.innerHeight - pad) top = Math.max(pad, clientY - h - 14);
+    eventHoverTip.style.left = `${Math.round(left)}px`;
+    eventHoverTip.style.top = `${Math.round(top)}px`;
+  }
+
+  function hideEventHoverTip() {
+    if (eventHoverTip) eventHoverTip.classList.add("hidden");
+  }
+
   function formatEventDetails(ev) {
     const det = ev.details || {};
     switch (ev.type) {
@@ -384,6 +444,7 @@
   }
 
   function renderEventsTable(events) {
+    hideEventHoverTip();
     el.eventsCount.textContent = `${events.length} event${events.length === 1 ? "" : "s"}`;
     el.eventsTbody.innerHTML = "";
     if (events.length === 0) {
@@ -396,11 +457,14 @@
       tr.dataset.tick = String(ev.tick);
       tr.innerHTML = `
         <td class="mono">${fmtInt(ev.tick)}</td>
-        <td class="mono">D${ev.day} ${escapeHTML((ev.season || "").slice(0, 3))}/${escapeHTML((ev.weather || "").slice(0, 3))}</td>
+        <td class="mono">D${ev.day} ${escapeHTML((ev.season || "").slice(0, 3))}</td>
         <td><span class="ev-badge ${escapeHTML(ev.type)}">${escapeHTML(ev.type.replace("_", " "))}</span></td>
         <td class="mono">${fmtInt(ev.pop)}</td>
         <td class="muted">${escapeHTML(formatEventDetails(ev))}</td>
       `;
+      tr.addEventListener("mouseenter", (evt) => showEventHoverTip(ev, evt.clientX, evt.clientY));
+      tr.addEventListener("mousemove", (evt) => positionEventHoverTip(evt.clientX, evt.clientY));
+      tr.addEventListener("mouseleave", hideEventHoverTip);
       tr.addEventListener("click", () => zoomToTickWindow(ev.tick));
       el.eventsTbody.appendChild(tr);
     }
@@ -498,7 +562,7 @@
       const tick = params[0].value[0];
       const r = rowByTick.get(tick);
       const header = r
-        ? `<strong>t=${fmtInt(tick)}</strong> · D${r.day} ${r.is_night ? "Night" : "Day"} · ${escapeHTML(r.season)}/${escapeHTML(r.weather)}`
+        ? `<strong>t=${fmtInt(tick)}</strong> · D${r.day} ${r.is_night ? "Night" : "Day"} · ${escapeHTML(r.season)}`
         : `<strong>t=${fmtInt(tick)}</strong>`;
       const lines = params.map((p) => {
         const raw = Array.isArray(p.value) ? p.value[1] : p.value;
@@ -729,7 +793,7 @@
       true
     );
 
-    // 4. Behaviour, Diapause, Clustering & Swarming (with Body Size & Vision in tooltip)
+    // 4. Behaviour, Cover, Clustering & Swarming (with Body Size & Vision in tooltip)
     charts[3].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
@@ -737,15 +801,13 @@
           makeYAxis({ color: "#f59e0b", splitLine: false, formatter: (v) => `${Number(v).toFixed(1)}×` }),
         ],
         series: [
-          lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#7dd3fc", { width: 1.6 }),
-          lineSeries("% In Diapause", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_torpor / r.pop) * 100).toFixed(1)) : 0]), "#38bdf8", { width: 2.0, area: "rgba(56, 189, 248, 0.14)" }),
+          lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#7dd3fc", { width: 1.8, area: "rgba(125, 211, 252, 0.14)" }),
           lineSeries("Cluster Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#fb7185", { width: 1.8 }),
           lineSeries("Avg Body Size", rows.map((r) => [r.tick, Number((r.avg_body_size || 1).toFixed(2))]), "#34d399", { yAxisIndex: 1, width: 1.5, dash: true }),
           lineSeries("Swarm Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.6 }),
         ],
         tooltipFmt: (name, val, r) => {
           if (name === "% In Cover") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_cover : 0)})`;
-          if (name === "% In Diapause") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_torpor : 0)})`;
           if (name === "Cluster Warmth %") return `+${Number(val).toFixed(1)}% chill saved`;
           if (name === "Avg Body Size") return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°)`;
           return `${Number(val).toFixed(2)}×`;

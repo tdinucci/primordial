@@ -6,85 +6,43 @@ import (
 )
 
 const (
-	zoneMinAspect         = 0.10
-	zoneRimRampFraction   = 0.25 // Depth ramps smoothly 0 -> 1 across outer 25% of ellipse
+	zoneRimRampFraction   = 0.25 // Depth ramps smoothly 0 -> 1 across outer 25% of radius
 	geomEpsilon           = 1e-9
 	resolveEpsilon        = 1e-6
-	ellipseAspectMin      = 0.45
-	ellipseAspectSpan     = 0.53
 	zonePlacementAttempts = 40
 	zoneInitBestClearance = -1e9
 	zoneInitMinClearance  = 1e9
 	zoneOverlapPenalty    = 1000.0
-	losChordSampleSteps   = 3
-	losChordSampleStep    = 0.12
 )
 
-// Zone represents a rotated elliptical region in the world (oasis, cover, hazard, or rock barrier).
+// Zone represents a circular region in the world (oasis, cover, hazard, or rock barrier).
 type Zone struct {
 	X          float64 `json:"x"`
 	Y          float64 `json:"y"`
-	Radius     float64 `json:"radius"` // Major-axis radius
+	Radius     float64 `json:"radius"`
 	BaseRadius float64 `json:"base_radius,omitempty"`
-	Angle      float64 `json:"angle,omitempty"`     // Rotation in radians
-	Aspect     float64 `json:"aspect,omitempty"`    // Minor/major axis ratio in (0.1, 1.0]; 1.0 = circle
 	Fertility  float64 `json:"fertility,omitempty"` // Live [0, 1] fertility for food zones
 	LifeTicks  uint64  `json:"life_ticks,omitempty"`
 	MaxLife    uint64  `json:"max_life,omitempty"`
 }
 
-func (z Zone) effAspect() float64 {
-	if z.Aspect <= zoneMinAspect || z.Aspect > 1.0 {
-		return 1.0
-	}
-	return z.Aspect
-}
-
-func (z Zone) toLocal(dx, dy float64) (lx, ly float64) {
-	if z.Angle == 0 {
-		return dx, dy
-	}
-	c := math.Cos(-z.Angle)
-	s := math.Sin(-z.Angle)
-	return dx*c - dy*s, dx*s + dy*c
-}
-
-func (z Zone) toWorld(lx, ly float64) (dx, dy float64) {
-	if z.Angle == 0 {
-		return lx, ly
-	}
-	c := math.Cos(z.Angle)
-	s := math.Sin(z.Angle)
-	return lx*c - ly*s, lx*s + ly*c
-}
-
 // Depth returns a smooth interior depth in [0, 1]: 0 outside/at rim, ramping smoothly to 1
-// across the outer zoneRimRampFraction of the ellipse.
+// across the outer zoneRimRampFraction of the circle.
 func (z Zone) Depth(dx, dy float64) float64 {
-	if dx*dx+dy*dy > z.Radius*z.Radius {
+	if z.Radius <= geomEpsilon {
 		return 0
 	}
-	rx := z.Radius
-	ry := z.Radius * z.effAspect()
-	if rx <= geomEpsilon || ry <= geomEpsilon {
+	d2 := dx*dx + dy*dy
+	if d2 >= z.Radius*z.Radius {
 		return 0
 	}
-	lx, ly := z.toLocal(dx, dy)
-	normalizedDist := math.Hypot(lx/rx, ly/ry)
-	if normalizedDist >= 1.0 {
-		return 0
-	}
+	normalizedDist := math.Sqrt(d2) / z.Radius
 	return math.Min(1.0, (1.0-normalizedDist)/zoneRimRampFraction)
 }
 
-// Contains reports whether toroidal offset (dx, dy) from zone center lies inside the ellipse.
+// Contains reports whether toroidal offset (dx, dy) from zone center lies inside the circle.
 func (z Zone) Contains(dx, dy float64) bool {
-	return z.Depth(dx, dy) > 0
-}
-
-func assignRandomEllipse(z *Zone, rng *rand.Rand) {
-	z.Angle = rng.Float64() * 2 * math.Pi
-	z.Aspect = ellipseAspectMin + rng.Float64()*ellipseAspectSpan
+	return z.Radius > geomEpsilon && dx*dx+dy*dy < z.Radius*z.Radius
 }
 
 func (w *World) placeZones(count int, radius float64, avoid []Zone, rng *rand.Rand) []Zone {
@@ -166,23 +124,17 @@ func (w *World) InObstacle(x, y float64) bool {
 func (w *World) ResolveObstacles(x, y, radius float64) (float64, float64) {
 	for _, z := range w.Obstacles {
 		dx, dy := w.Delta(z.X, z.Y, x, y)
-		maxR := z.Radius + radius
-		if dx*dx+dy*dy > maxR*maxR {
+		minDist := z.Radius + radius
+		d2 := dx*dx + dy*dy
+		if d2 >= minDist*minDist {
 			continue
 		}
-		lx, ly := z.toLocal(dx, dy)
-		rx := z.Radius + radius
-		ry := z.Radius*z.effAspect() + radius
-		nx := lx / rx
-		ny := ly / ry
-		d := math.Hypot(nx, ny)
-		if d < 1.0 {
-			if d < resolveEpsilon {
-				nx, ny, d = 1, 0, 1
-			}
-			inv := 1.0 / d
-			wx, wy := z.toWorld(nx*inv*rx, ny*inv*ry)
-			x, y = w.Wrap(z.X+wx, z.Y+wy)
+		d := math.Sqrt(d2)
+		if d < resolveEpsilon {
+			x, y = w.Wrap(z.X+minDist, z.Y)
+		} else {
+			scale := minDist / d
+			x, y = w.Wrap(z.X+dx*scale, z.Y+dy*scale)
 		}
 	}
 	return x, y
@@ -193,25 +145,7 @@ func (w *World) segmentCrossesZone(z Zone, x1, y1, sx, sy, invLenSq float64) boo
 	t := clamp((ox*sx+oy*sy)*invLenSq, 0, 1)
 	cx := sx*t - ox
 	cy := sy*t - oy
-	if cx*cx+cy*cy >= z.Radius*z.Radius {
-		return false
-	}
-	if z.Contains(cx, cy) {
-		return true
-	}
-	for k := 1; k <= losChordSampleSteps; k++ {
-		dt := float64(k) * losChordSampleStep
-		for _, sign := range [2]float64{-1, 1} {
-			ts := t + sign*dt
-			if ts < 0 || ts > 1 {
-				continue
-			}
-			if z.Contains(sx*ts-ox, sy*ts-oy) {
-				return true
-			}
-		}
-	}
-	return false
+	return cx*cx+cy*cy < z.Radius*z.Radius
 }
 
 // HasLineOfSight reports whether the shortest toroidal segment from (x1, y1) to (x2, y2)

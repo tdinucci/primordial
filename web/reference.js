@@ -26,7 +26,7 @@
       baseMaxEnergy: p.max_energy || 280.0,
       visionRange: p.vision_range || 28.0,
       maxSpeed: p.max_speed || 2.0,
-      initialNeurons: b.initial_neurons || 35,
+      initialNeurons: b.initial_neurons || 23,
       fromRun: Boolean(cfg),
     };
   }
@@ -317,36 +317,29 @@
     });
   }
 
-  // Exact Go engine tick cost & aging helper for reference insect (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
-  function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, sprintEffort = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
-    let brainCost = hidden * 0.0006 + conns * 0.0005;
+  // Exact Go engine tick cost & aging helper for reference organism (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
+  function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12 }) {
+    let brainBase = (hidden > 0 ? 0.0012 * Math.pow(hidden, 1.20) : 0) + (conns > 0 ? 0.0005 * Math.pow(conns, 1.15) : 0) + 0.0004 * (3 + hidden) * 0.4;
+    let brainCost = brainBase * Math.pow(size, -0.75);
     let eyeCost = 0.06 * fovFrac;
-    const dietUpkeep = 0.006 * carrion + 0.04 * Math.pow(carnivory, 1.85);
-    let metab = (metabBase + dietUpkeep) * Math.pow(size, 1.35);
+    let metab = metabBase * Math.pow(size, 1.35);
     let ageDrip = 0.08;
 
     metab *= 1.0 - cover * (1.0 - 0.60);
-    let dormancy = 0;
-    if (cover > 0 && speedRatio < 0.50) {
-      const stillness = clamp((0.50 - speedRatio) / (0.50 - 0.05), 0, 1);
-      const coldDepth = 0.35 + 0.65 * clamp(ambientCold, 0, 1);
-      dormancy = cover * stillness * coldDepth;
-    }
-    if (dormancy > 0) {
-      metab *= 1.0 - dormancy * (1.0 - 0.12);
-      const neuralScale = 1.0 - dormancy * (1.0 - 0.25);
+    const rest = cover * clamp((0.40 - speedRatio) / 0.40, 0, 1);
+    if (rest > 0) {
+      metab *= 1.0 - rest * (1.0 - 0.12);
+      const neuralScale = 1.0 - rest * (1.0 - 0.25);
       brainCost *= neuralScale;
       eyeCost *= neuralScale;
-      ageDrip *= 1.0 - dormancy * (1.0 - 0.15);
+      ageDrip *= 1.0 - rest * (1.0 - 0.15);
     }
     const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
-    const coldSens = 0.28 + 0.32 * Math.pow(carnivory, 1.40);
     const sizeHeatLoss = Math.pow(size, -0.80);
     const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.45);
-    const coldExposure = 0.65 * coldSens * sizeHeatLoss * coldStress * (1.0 - cover) * clusterShield;
-    const moveCost = 0.22 * speedRatio * speedRatio;
-    const sprintEnergy = 0.32 * sprintEffort;
-    const cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost;
+    const coldExposure = 0.18 * sizeHeatLoss * coldStress * (1.0 - cover) * clusterShield;
+    const moveCost = 0.25 * Math.pow(speedRatio, 2.5);
+    const cost = metab + coldExposure + brainCost + eyeCost + moveCost;
     return { cost, bioAgePerTick: cost + ageDrip };
   }
 
@@ -521,7 +514,7 @@
     });
   }
 
-  // 2C. Body Size Allometry (0.75x to 1.45x)
+  // 2C. Body Size Allometry (uncapped in engine; plotted 0.50x to 2.00x)
   function renderBodySizeChart() {
     const ch = initOrGetChart("ref-chart-size");
     if (!ch) return;
@@ -532,7 +525,7 @@
     const turn = [];
     const heatLoss = [];
 
-    for (let s = 0.75; s <= 1.451; s += 0.025) {
+    for (let s = 0.50; s <= 2.001; s += 0.05) {
       const sv = Number(s.toFixed(3));
       energy.push([sv, Number(Math.pow(sv, 1.30).toFixed(2))]);
       metab.push([sv, Number(Math.pow(sv, 1.35).toFixed(2))]);
@@ -552,8 +545,8 @@
         const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(2)}×</strong></div>`);
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>BodySize = ${s}×</strong></div>${rows.join("")}`;
       }),
-      xAxis: baseAxisStyle({ min: 0.75, max: 1.45, splitLine: false, formatter: (v) => `${v.toFixed(2)}×` }),
-      yAxis: baseAxisStyle({ min: 0.6, max: 1.75, formatter: (v) => `${v.toFixed(1)}×` }),
+      xAxis: baseAxisStyle({ min: 0.50, max: 2.00, splitLine: false, formatter: (v) => `${v.toFixed(2)}×` }),
+      yAxis: baseAxisStyle({ min: 0.3, max: 2.7, formatter: (v) => `${v.toFixed(1)}×` }),
       series: [
         { name: "Metabolic Cost (s^1.35)", type: "line", showSymbol: false, data: metab, lineStyle: { color: "#f87171", width: 2.0 }, itemStyle: { color: "#f87171" } },
         { name: "Energy Capacity (s^1.30)", type: "line", showSymbol: false, data: energy, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
@@ -618,19 +611,25 @@
     });
   }
 
-  // 2E. Eye FOV vs. Vision Range & Energy Cost
+  // 2E. Eye FOV vs. Vision Range & Energy Cost (0 deg blind .. 360 deg panoramic)
   function renderVisionChart(rc) {
     const ch = initOrGetChart("ref-chart-vision");
     if (!ch) return;
 
+    const rawFov = (rad) => {
+      if (rad <= 0) return 0;
+      return Math.pow(rad / (rad + 0.18), 1.35) * Math.pow(Math.PI / (rad + 0.14), 0.72);
+    };
+    const normAtPi = rawFov(Math.PI);
+
     const rangeUnits = [];
     const eyeCost = [];
 
-    for (let deg = 20; deg <= 360; deg += 5) {
+    for (let deg = 0; deg <= 360; deg += 5) {
       const rad = (deg * Math.PI) / 180;
-      const fovScale = clamp(Math.pow(Math.PI / rad, 0.58), 0.60, 2.20);
+      const fovScale = rawFov(rad) / normAtPi;
       const dist = rc.visionRange * fovScale;
-      const fovFrac = clamp(rad / (2 * Math.PI), 0.05, 1.0);
+      const fovFrac = clamp(rad / (2 * Math.PI), 0, 1.0);
       const cost = 0.06 * fovFrac;
       rangeUnits.push([deg, Number(dist.toFixed(1))]);
       eyeCost.push([deg, Number(cost.toFixed(4))]);
@@ -647,14 +646,14 @@
         const dist = Number(params[0].value[1]);
         const mult = (dist / rc.visionRange).toFixed(2);
         const cost = params[1] ? Number(params[1].value[1]).toFixed(4) : "—";
-        const archetype = deg < 95 ? "Narrow Predator Optics" : deg > 230 ? "Wide Herbivore Awareness" : "Balanced Cone";
+        const archetype = deg === 0 ? "Blind (0 eye upkeep)" : deg < 10 ? "Vestigial Eye" : deg < 95 ? "Narrow Predator Optics" : deg > 230 ? "Wide Herbivore Awareness" : "Balanced Cone";
         return (
           `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>FOV ${deg}°</strong> · ${archetype}</div>` +
           `<div style="display:flex;justify-content:space-between;gap:14px"><span>Daylight Vision Range</span><strong class="mono">${dist.toFixed(1)}u (${mult}×)</strong></div>` +
           `<div style="display:flex;justify-content:space-between;gap:14px"><span>Eye Upkeep Cost</span><strong class="mono">${cost} / tick</strong></div>`
         );
       }),
-      xAxis: baseAxisStyle({ min: 20, max: 360, splitLine: false, formatter: (v) => `${v}°` }),
+      xAxis: baseAxisStyle({ min: 0, max: 360, splitLine: false, formatter: (v) => `${v}°` }),
       yAxis: [
         baseAxisStyle({ min: 0, formatter: (v) => `${v}u` }),
         baseAxisStyle({ min: 0, max: 0.065, color: "#f59e0b", splitLine: false, formatter: (v) => v.toFixed(3) }),
@@ -673,17 +672,17 @@
     tbody.dataset.populated = "1";
 
     const traits = [
-      ["Metabolism", "0.24", "0.15 – 0.80", "σ = 0.02", "Baseline idle energy burn per tick (scales with BodySize^1.35 and shelter/dormancy discounts)."],
-      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling: larger insects store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
-      ["VisionAngle", "99° – 261°", "20° – 360°", "2.0× rate, σ = 16°", "Fixed-budget optics: narrow cones see up to 2.2× farther for less eye cost; wide cones watch 360°."],
-      ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Cuticular odor blend across Chem D (1−p) and Chem E (p): sum encodes distance, ratio encodes lineage identity."],
-      ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves, bite power, carrion night-scent, and upkeep."],
-      ["ReproductionThreshold", "130", "90 – 260", "σ = 5.0", "Energy level needed to trigger reproduction (scaled by diet capacity; sexual mates share cost)."],
-      ["MutationRate", "config (0.04)", "0.002 – 0.20", "0.5× rate, σ = 0.005", "Self-evolving evolvability gene controlling how strongly offspring mutate weights and traits."],
-      ["LearningRate", "0.01", "0.00 – 0.10", "σ = 0.005", "Hebbian plasticity gain: how strongly rewards/penalties adjust live synaptic weights."],
-      ["ForgetRate", "0.001", "0.00 – 0.05", "σ = 0.001", "Decay rate pulling live learned weights back toward inherited BaseWeights."],
-      ["Neuron Biases", "±0.35", "-2.50 – +2.50", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons (enables default cruising/resting habits)."],
-      ["Brain Topology", "35n (~12–20 edges)", "35+ neurons, w ∈ [-4, 4]", "1:1 add/prune edges & hidden", "Evolves hidden neurons (+0.0006/t) and directed/recurrent synapses (+0.0005/t)."],
+      ["Metabolism", "0.24", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
+      ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
+      ["VisionAngle", "99° – 261°", "0° – 360° (geometry)", "2.0× rate, σ = 16°", "Diffraction-limited optics: narrow cones boost range; 0° evolves blind eyes with 0 upkeep; 360° watches all around."],
+      ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
+      ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves and mandible bite power."],
+      ["ReproductionThreshold", "175", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division."],
+      ["MutationRate", "config (0.02)", "10⁻⁴ – 1.0", "0.5× rate, ±15% log-normal", "Self-evolving evolvability gene bounded only by physical DNA copy noise and probability ≤ 1."],
+      ["LearningRate", "0.01", "≥ 0 (uncapped)", "σ = 0.005", "Hebbian plasticity gain with smooth homeostatic synaptic damping."],
+      ["ForgetRate", "0.001", "0.00 – 1.00", "σ = 0.001", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],
+      ["Neuron Biases", "±0.35", "Unbounded (tanh saturates)", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons."],
+      ["Brain Topology", "23n (20 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
     ];
 
     tbody.innerHTML = traits
