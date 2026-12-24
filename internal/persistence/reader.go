@@ -30,7 +30,7 @@ const (
 	meaningfulVisionDriftDeg  = 18.0
 	meaningfulPlasticActivity = 0.08
 	meaningfulRecurrentShare  = 0.25
-	extinctionLookbackRows    = 12
+	collapseLookbackRows      = 25 // ~5,000 ticks before the collapse point for accurate diagnosis
 )
 
 // CheckpointInfo describes one saved checkpoint file inside a run directory.
@@ -118,6 +118,8 @@ type RunAnalysis struct {
 	NoonSpeedAvg     float64           `json:"noon_speed_avg"`
 	NightSpeedAvg    float64           `json:"night_speed_avg"`
 	Deaths           DeathTotals       `json:"deaths"`
+	CollapseSeason   string            `json:"collapse_season,omitempty"`
+	CollapseDeaths   DeathTotals       `json:"collapse_deaths,omitempty"`
 	Niches           []NicheSummary    `json:"niches"`
 	Insights         []BehaviorInsight `json:"insights"`
 }
@@ -458,6 +460,9 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 	a.FinalSeason = last.Season
 	a.FinalWeather = last.Weather
 	a.YearsElapsed = roundFloat(float64(last.Tick)/float64(seasonCycle), 2)
+	if last.Pop == 0 {
+		a.CollapseSeason, a.CollapseDeaths, _, _ = computeCollapseWindow(rows)
+	}
 	a.Niches[0].FinalCount = last.Herbivores
 	a.Niches[1].FinalCount = last.Scavengers
 	a.Niches[2].FinalCount = last.Predators
@@ -515,24 +520,13 @@ func buildBehaviorInsights(
 
 	// 1. Outcome / extinction post-mortem or survival summary.
 	if last.Pop == 0 {
-		startIdx := max(0, len(rows)-extinctionLookbackRows)
-		var winStarve, winPred, winDanger, winOld uint64
-		peakBefore := 0
-		for _, r := range rows[startIdx:] {
-			if r.Pop > peakBefore {
-				peakBefore = r.Pop
-			}
-			winStarve += r.DeathsStarveDelta
-			winPred += r.DeathsPredDelta
-			winDanger += r.DeathsDangerDelta
-			winOld += r.DeathsOldAgeDelta
-		}
-		topCause, topPct := dominantDeathCause(winStarve, winPred, winDanger, winOld)
+		collapseSeason, winDeaths, startIdx, peakBefore := computeCollapseWindow(rows)
+		topCause, topPct := dominantDeathCause(winDeaths.Starvation, winDeaths.Predation, winDeaths.Danger, winDeaths.OldAge)
 		insights = append(insights, BehaviorInsight{
 			Category: "outcome",
 			Title:    fmt.Sprintf("Extinction at tick %d (%s, %s)", last.Tick, last.Season, last.Weather),
-			Detail: fmt.Sprintf("Population dropped from %d to 0 over the final %d ticks; %d%% of final deaths were %s (plants left: %d).",
-				peakBefore, last.Tick-rows[startIdx].Tick, topPct, topCause, last.Food),
+			Detail: fmt.Sprintf("Collapse began in %s from %d down to 0 over %d ticks; %d%% of collapse deaths were %s (plants left: %d).",
+				collapseSeason, peakBefore, last.Tick-rows[startIdx].Tick, topPct, topCause, last.Food),
 		})
 	} else {
 		insights = append(insights, BehaviorInsight{
@@ -579,27 +573,27 @@ func buildBehaviorInsights(
 		})
 	}
 
-	// 3. Seasonal behavior (hibernation / Winter slowing).
+	// 3. Seasonal behavior (winter diapause / dormancy or slowing).
 	if winterCount >= minInsightSamples && summerCount >= minInsightSamples {
 		if a.WinterTorporAvg-a.SummerTorporAvg >= seasonalTorporDiffMin {
 			insights = append(insights, BehaviorInsight{
 				Category: "seasonal",
-				Title:    "Seasonal hibernation / Winter torpor emerged",
-				Detail: fmt.Sprintf("Average torpor rose to %.1f%% in Winter vs. %.1f%% in Summer (peaked at %.1f%%).",
+				Title:    "Seasonal winter diapause emerged",
+				Detail: fmt.Sprintf("Average deep dormancy rose to %.1f%% in Winter vs. %.1f%% in Summer (peaked at %.1f%%).",
 					a.WinterTorporAvg*100, a.SummerTorporAvg*100, a.PeakTorporShare*100),
 			})
 		} else if summerSpeedAvg > 0 && winterSpeedAvg/summerSpeedAvg <= seasonalSpeedRatioMax {
 			insights = append(insights, BehaviorInsight{
 				Category: "seasonal",
 				Title:    "Winter activity slowdown",
-				Detail: fmt.Sprintf("Organisms moved %.0f%% slower in Winter (%.2f vs. %.2f in Summer) to conserve energy.",
+				Detail: fmt.Sprintf("Insects moved %.0f%% slower in Winter (%.2f vs. %.2f in Summer) to conserve energy.",
 					(1.0-winterSpeedAvg/summerSpeedAvg)*100, winterSpeedAvg, summerSpeedAvg),
 			})
 		} else {
 			insights = append(insights, BehaviorInsight{
 				Category: "seasonal",
-				Title:    "No strong Winter hibernation yet",
-				Detail: fmt.Sprintf("Winter torpor averaged %.1f%% vs. %.1f%% in Summer (peak %.1f%%).",
+				Title:    "No strong Winter diapause yet",
+				Detail: fmt.Sprintf("Winter dormancy averaged %.1f%% vs. %.1f%% in Summer (peak %.1f%%).",
 					a.WinterTorporAvg*100, a.SummerTorporAvg*100, a.PeakTorporShare*100),
 			})
 		}
@@ -661,15 +655,15 @@ func buildBehaviorInsights(
 		if winterCount >= minInsightSamples && summerCount >= minInsightSamples && a.WinterHuddleAvg-a.SummerHuddleAvg >= seasonalHuddleDiffMin {
 			insights = append(insights, BehaviorInsight{
 				Category: "social",
-				Title:    "Seasonal social huddling",
-				Detail: fmt.Sprintf("Organisms huddled tighter in Winter, cutting exposed cold drain by %.1f%% on average vs. %.1f%% in Summer (peak %.1f%%).",
+				Title:    "Seasonal social clustering",
+				Detail: fmt.Sprintf("Insects clustered tighter in Winter, cutting exposed chill drain by %.1f%% on average vs. %.1f%% in Summer (peak %.1f%%).",
 					a.WinterHuddleAvg*100, a.SummerHuddleAvg*100, a.PeakHuddleWarmth*100),
 			})
 		} else if avgHuddle >= meaningfulHuddleWarmth {
 			insights = append(insights, BehaviorInsight{
 				Category: "social",
-				Title:    fmt.Sprintf("Social huddling warmth (%.1f%% avg)", avgHuddle*100),
-				Detail: fmt.Sprintf("Close-proximity huddling cut exposed cold loss by %.1f%% on average (peak %.1f%%).",
+				Title:    fmt.Sprintf("Social cluster warmth (%.1f%% avg)", avgHuddle*100),
+				Detail: fmt.Sprintf("Close-proximity clustering cut exposed chill loss by %.1f%% on average (peak %.1f%%).",
 					avgHuddle*100, a.PeakHuddleWarmth*100),
 			})
 		}
@@ -715,6 +709,37 @@ func buildBehaviorInsights(
 	}
 
 	return insights
+}
+
+// computeCollapseWindow locates the actual ecological collapse point before extinction,
+// skipping past any long tail of lingering dormant survivors (e.g. predators slowly starving
+// after herbivores already hit 0), and sums deaths over the preceding lookback window.
+func computeCollapseWindow(rows []TelemetryRow) (season string, deaths DeathTotals, startIdx, peakBefore int) {
+	if len(rows) == 0 {
+		return "", DeathTotals{}, 0, 0
+	}
+	anchor := len(rows) - 1
+	for anchor > 0 {
+		r := rows[anchor]
+		onlyLingeringPredators := r.Herbivores == 0 && r.Scavengers == 0 && r.Omnivores == 0 && r.Predators > 0
+		if r.Pop < DefaultBottleneckPop || onlyLingeringPredators {
+			anchor--
+			continue
+		}
+		break
+	}
+	startIdx = max(0, anchor-collapseLookbackRows)
+	for _, r := range rows[startIdx:] {
+		if r.Pop > peakBefore {
+			peakBefore = r.Pop
+		}
+		deaths.Starvation += r.DeathsStarveDelta
+		deaths.Predation += r.DeathsPredDelta
+		deaths.Danger += r.DeathsDangerDelta
+		deaths.OldAge += r.DeathsOldAgeDelta
+	}
+	deaths.Total = deaths.Starvation + deaths.Predation + deaths.Danger + deaths.OldAge
+	return rows[anchor].Season, deaths, startIdx, peakBefore
 }
 
 func dominantDeathCause(starve, pred, danger, oldAge uint64) (string, int) {

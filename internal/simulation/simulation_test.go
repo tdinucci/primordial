@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/tdinucci/primordial/internal/experiment"
+	"github.com/tdinucci/primordial/internal/organism"
+	"github.com/tdinucci/primordial/internal/world"
 )
 
 // Phase 1 exit criterion: identical config and seed produce identical snapshots at tick N.
@@ -104,5 +106,86 @@ func TestOffspringDoesNotInheritLiveBrainState(t *testing.T) {
 		if v != 0 {
 			t.Fatalf("child brain neuron %d inherited non-zero state %v", i, v)
 		}
+	}
+}
+
+// Verifies raw physical compound-eye RGB vision, nearest-object occlusion, shade/touch, and pain.
+func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.Population.InitialSize = 1
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.SafeZones = nil
+	eng.world.Obstacles = nil
+	eng.world.DangerZones = nil
+
+	o := eng.organisms[0]
+	o.X, o.Y, o.Heading = 50, 50, 0
+	o.Genome.VisionAngle = 1.6
+
+	// 1. A green plant straight ahead lights up Eye Green ahead (sector 2).
+	eng.world.AddFood(60, 50, 12, false)
+	eng.world.RebuildFoodIndex()
+	eng.rebuildOrganismGrid()
+
+	inp := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	rAhead := inp[organism.InputEyeRedStart+2]
+	gAhead := inp[organism.InputEyeGreenStart+2]
+	bAhead := inp[organism.InputEyeBlueStart+2]
+	if !(gAhead > 0.4 && gAhead > rAhead*3 && gAhead > bAhead*2) {
+		t.Fatalf("expected plant ahead to read strongly green, got R=%.2f G=%.2f B=%.2f", rAhead, gAhead, bAhead)
+	}
+
+	// 2. Placing a closer crimson hazard ahead occludes the plant behind it (Eye Red > Eye Green).
+	eng.world.DangerZones = []world.Zone{{X: 56, Y: 50, Radius: 2.0, MaxLife: 500, LifeTicks: 250}}
+	inpHaz := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	if !(inpHaz[organism.InputEyeRedStart+2] > inpHaz[organism.InputEyeGreenStart+2]*2) {
+		t.Fatalf("expected closer hazard to read strongly red, got R=%.2f G=%.2f B=%.2f",
+			inpHaz[organism.InputEyeRedStart+2], inpHaz[organism.InputEyeGreenStart+2], inpHaz[organism.InputEyeBlueStart+2])
+	}
+
+	// 3. Stepping inside cover dims Light, warms Temperature, and registers neutral Touch.
+	inpOpen := eng.buildInputs(0, o, 30, 1.0, 1.0, 0.0, 0.0)
+	inpCover := eng.buildInputs(0, o, 30, 1.0, 1.0, 1.0, 0.0)
+	if !(inpCover[organism.InputLight] < inpOpen[organism.InputLight] &&
+		inpCover[organism.InputTemperature] > inpOpen[organism.InputTemperature] &&
+		inpCover[organism.InputTouch] > 0.9) {
+		t.Fatalf("expected cover to dim light, warm felt temp, and register touch: open=%v cover=%v",
+			inpOpen[organism.InputLight:organism.InputPain], inpCover[organism.InputLight:organism.InputPain])
+	}
+
+	// 4. Hazard drain registers acute Pain, which fades on subsequent ticks.
+	o.DrainEnergy(6.0)
+	inpPain := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	if inpPain[organism.InputPain] <= 0.3 {
+		t.Fatalf("expected acute Pain after damage, got %.2f", inpPain[organism.InputPain])
+	}
+	o.Step(inpPain, organism.Environment{MaxSpeed: 2.0, Daylight: 1.0})
+	if o.Pain >= inpPain[organism.InputPain] {
+		t.Fatalf("expected Pain to decay after Step: before=%.2f after=%.2f", inpPain[organism.InputPain], o.Pain)
+	}
+
+	// 5. Cuticular odor blend follows genome ScentProfile (D = 1-p, E = p) on left/right antennae.
+	o.X, o.Y, o.Heading = 50, 50, 0
+	for c := 0; c < world.NumChemicals; c++ {
+		clear(eng.world.Chemicals[c])
+	}
+	o.Genome.ScentProfile = 0.85
+	eng.depositOrganismScent(&organism.Organism{
+		X: 57, Y: 56, Speed: 1.0,
+		Genome: o.Genome,
+	}, 2.0, 0.0)
+	inpChem := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	if !(inpChem[organism.InputChemERight] > inpChem[organism.InputChemDRight]*4 &&
+		inpChem[organism.InputChemELeft] == 0) {
+		t.Fatalf("expected right antenna to read ~85%% Chem E vs Chem D, got L=(%.3f,%.3f) R=(%.3f,%.3f)",
+			inpChem[organism.InputChemDLeft], inpChem[organism.InputChemELeft],
+			inpChem[organism.InputChemDRight], inpChem[organism.InputChemERight])
 	}
 }

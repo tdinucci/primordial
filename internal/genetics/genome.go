@@ -90,6 +90,11 @@ const (
 	minBodySize       = 0.75
 	maxBodySize       = 1.45
 
+	scentProfileRateScale = 2.0
+	scentProfileStdDev    = 0.08
+	initScentProfileMin   = 0.15
+	initScentProfileMax   = 0.85
+
 	// Diet simplex mutation parameters.
 	dietMutateRateScale = 8.0
 	dietLargeJumpChance = 0.15
@@ -132,9 +137,10 @@ type Genome struct {
 	Metabolism            float64          `json:"metabolism"`
 	MutationRate          float64          `json:"mutation_rate"`
 	ReproductionThreshold float64          `json:"reproduction_threshold"`
-	VisionAngle           float64          `json:"vision_angle"` // Full cone of vision in radians [0.35, 2*pi]
-	BodySize              float64          `json:"body_size"`    // Relative adult body size [0.75, 1.45]
-	Herbivory             float64          `json:"herbivory"`    // Plant digestion affinity (H+C+P = 1)
+	VisionAngle           float64          `json:"vision_angle"`  // Full cone of vision in radians [0.35, 2*pi]
+	BodySize              float64          `json:"body_size"`     // Relative adult body size [0.75, 1.45]
+	ScentProfile          float64          `json:"scent_profile"` // Cuticular odor ratio in [0, 1] across Chem D (1-p) and Chem E (p)
+	Herbivory             float64          `json:"herbivory"`     // Plant digestion affinity (H+C+P = 1)
 	Carrion               float64          `json:"carrion"`      // Corpse digestion & night scent affinity (H+C+P = 1)
 	Carnivory             float64          `json:"carnivory"`    // Live predation & bite affinity (H+C+P = 1)
 }
@@ -169,6 +175,7 @@ func NewInitial(
 		ReproductionThreshold: reproThreshold,
 		VisionAngle:           randRange(rng, initVisionAngleMin, initVisionAngleMax),
 		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
+		ScentProfile:          randRange(rng, initScentProfileMin, initScentProfileMax),
 		Herbivory:             defaultHerbivory,
 		Carrion:               defaultCarrion,
 		Carnivory:             defaultCarnivory,
@@ -353,6 +360,7 @@ func Crossover(a, b Genome, newID uint64, numInputs, numOutputs int, allowRecurr
 		ReproductionThreshold: pick(a.ReproductionThreshold, b.ReproductionThreshold),
 		VisionAngle:           pick(a.VisionAngle, b.VisionAngle),
 		BodySize:              pick(a.BodySize, b.BodySize),
+		ScentProfile:          clamp(a.ScentProfile*blend+b.ScentProfile*(1.0-blend), 0, 1),
 		Herbivory:             a.Herbivory*blend + b.Herbivory*(1.0-blend),
 		Carrion:               a.Carrion*blend + b.Carrion*(1.0-blend),
 		Carnivory:             a.Carnivory*blend + b.Carnivory*(1.0-blend),
@@ -523,6 +531,9 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 	}
 	if rng.Float64() < rate*bodySizeRateScale {
 		g.BodySize = clamp(g.BodySize+rng.NormFloat64()*bodySizeStdDev, minBodySize, maxBodySize)
+	}
+	if rng.Float64() < rate*scentProfileRateScale {
+		g.ScentProfile = clamp(g.ScentProfile+rng.NormFloat64()*scentProfileStdDev, 0, 1)
 	}
 }
 

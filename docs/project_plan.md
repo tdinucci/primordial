@@ -1,7 +1,7 @@
 # Primordial — Project Plan
 
 ## 1. Goal
-Primordial is a pure-Go artificial-life lab for exploring open-ended evolution, evolvable neural networks, lifetime learning, and emergent ecological strategies (foraging, sheltering, predation, scavenging, and seasonal hibernation).
+Primordial is a pure-Go artificial-life lab modeled roughly on an **insect/arthropod ecosystem** for exploring open-ended evolution, evolvable neural networks, lifetime learning, and emergent ecological strategies (foraging, sheltering, ambush/pursuit predation, scavenging, social clustering, and seasonal winter diapause).
 
 It starts on a laptop for quick iteration and is designed to eventually run unattended on Raspberry Pi workers with local checkpoints and remote backups.
 
@@ -32,11 +32,11 @@ type Simulation interface {
 
 ### World & Climate (`internal/world`, `internal/simulation`)
 - **520×320 toroidal map** (widescreen 13:8 aspect ratio) with all zones represented as rotated ellipses (soft 25% edge ramp for shelter and hazards).
-- **8 pulsing oases** (`FoodZones`): fertility drains slightly under grazing (floor `0.30`), recovers with daylight/season/rain, and zone radius expands or contracts with fertility.
-- **36 cover zones** (`SafeZones`): varied sizes; block line of sight across boundaries (organisms inside the same zone can still see each other); provide shelter from cold, resting metabolism discount (`0.22×`), and smooth torpor; combat still deals full damage inside; plants rarely sprout inside (`12%`).
+- **8 pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave (floor `0.25`), recovers with daylight/season/rain, and zone radius expands or contracts with fertility.
+- **36 cover zones** (`SafeZones`): varied sizes (leaf litter/bark/burrows); block line of sight across boundaries (insects inside the same zone can still see each other); muffle scent by `85%`, shield from cold, calm metabolism (`0.60×`), and unlock ramping dormancy; plants rarely sprout inside (`12%`).
 - **10 rock barriers** (`Obstacles`): block movement and line of sight.
 - **5 ephemeral hazards** (`DangerZones`): fade in over 80 ticks, drain energy, fade out, and respawn elsewhere.
-- **3-channel scent trails** (`scent.go`): `104×64` toroidal herbivore/carrion/carnivore odor grids that decay each tick and are sensed left, right, and ahead.
+- **5-channel chemical plumes** (`scent.go`): `104×64` toroidal grids for non-overlapping physical volatiles — **Chem A** (living plants), **Chem B** (decaying carcasses), **Chem C** (active hazards), and **Chem D & E** (genome-blended insect cuticular odor from an evolvable `ScentProfile` gene, so sum encodes distance and ratio encodes lineage identity) — sensed directly by Left and Right antennae.
 - **Logistic plant regrowth:** regrowth slows when plants are overgrazed and pauses at night. Dead organisms leave carcasses that scavengers can eat or that decompose into soil nutrients and new sprouts.
 - **Day/night, seasons & weather:**
   - `400` ticks per day; `32,000` ticks per year (`8,000` ticks / 20 days per season).
@@ -49,22 +49,22 @@ type Simulation interface {
 - **Smooth continuous mechanics (no cliffs):**
   - Digestion efficiencies and bite damage ramp smoothly from `0` above a `0.05` diet floor.
   - Sprint boost, energy cost, stamina drain, and bite effort all scale smoothly with motor outputs and available stamina.
-  - Cover shelter and torpor ramp smoothly: slowing below `50%` speed inside cover gradually drops upkeep down to `0.15×` and aging drip to `0.15×` at `≤ 5%` speed.
-  - Predator threat vision blends smoothly from `+proximity` (harmless) to `-proximity` (dangerous).
+  - **Insect dormancy (summer quiescence → winter diapause):** slowing below `50%` speed inside cover gradually ramps `Dormancy` up (`+0.015/t`) toward `0.35` in warm Summer (shallow ambush rest) or `1.0` in freezing Winter (deep diapause: `0.072×` basal metabolism, `0.25×` brain/eye upkeep, `0.15×` aging drip), and arouses over ~25 ticks (`-0.04/t`) when moving or leaving cover. Deeply dormant insects move slower, deal reduced bite damage, take extra damage if attacked, and pause reproduction (`Dormancy ≥ 0.50`) until aroused.
+  - **Ectotherm chill & social clustering:** exposed freezing cold slows movement by up to `30%` and adds chill drain (stronger for smaller bodies); shelter or clustering within `6u` of neighbors cuts both by up to `45%`.
   - Asexual cloning smoothly tapers from `100%` (at niche pop `≤ 60`) to `0%` (at `≥ 140`); sexual crossover is cheaper and preferred whenever a compatible mate is nearby.
 - **Rate-of-living lifespan (no hard age cap):**
-  - Every organism has a `BioAge` budget (`8,200 × BodySize^0.55`) depleted by energy spent plus a small time drip (`0.08`/tick, slowed in torpor).
-  - An energy-wise organism (calm daytime foraging + resting in cover at night) lives **~1 full year (~32,000 ticks / 80 days)**; an always-active organism lives ~2 seasons; a reckless sprinter lives ~1.4 seasons.
-  - A moderate-energy adult (`150/280` energy) can survive an entire 8,000-tick Winter unfed in deep torpor.
-  - Unified lifecycle scaling: juveniles start smaller and weaker (`Maturity` `0.45 → 1.0`), and elders taper down after `70%` `BioAge` (`Vitality` `1.0 → 0.40`).
+  - Every organism has a `BioAge` budget (`9,500 × BodySize^0.55`) depleted by energy spent plus a small time drip (`0.08`/tick, slowed in diapause).
+  - An energy-wise insect (calm daytime foraging + resting in cover at night) lives **~1 full year (~32,000 ticks / 80 days)**; an always-active one wears out proportionally sooner.
+  - A well-fed adult (`250/280` energy) can survive an entire 8,000-tick Winter unfed in deep winter diapause, while an under-fed adult must forage.
+  - Unified lifecycle scaling: nymphs start smaller and weaker (`Maturity` `0.45 → 1.0`), and elders taper down after `70%` `BioAge` (`Vitality` `1.0 → 0.40`).
 
 ### Neural Brains (`internal/brain`, `internal/genetics`)
-- **31 neutral sensory inputs** (5 sectors each for plants, corpses, organisms, and cover/hazards; energy, stamina, daylight, zone feel; 6 H/C/P scent channels; ambient temperature) and **4 motor outputs** (`thrust`, `turn`, `sprint`, `bite`).
+- **31 raw physical sensory inputs** (no pre-classified "plant", "cover", or "predator threat" labels): 5 compound-eye sectors × 3 spectral bands (`Red`, `Green`, `Blue`) with nearest-object occlusion; 10 Left & Right antennae receptors across 5 raw chemical plumes (`Chem A..E`: plant, decay, hazard, and 2 genome-blended cuticular odors); and 6 body sensations (`Energy`, `Stamina`, `Light`, `Temperature`, `Touch`, `Pain`). **4 motor outputs:** `Thrust`, `Turn`, `Sprint`, `Bite`.
 - **Evolvable topology & biases:** starts with `0` hidden neurons (`initial_neurons: 35`), recurrent connections enabled, residual hidden-neuron insertion, and evolvable per-neuron biases.
 - **Hebbian lifetime plasticity:** adjusts live weights around inherited `BaseWeights` based on energy change (calm resting inside cover does not penalize resting circuits).
 
 ### Persistence & Observer (`internal/simulation/state.go`, `internal/persistence`, `cmd/observer`, `web/`)
-- Exact deterministic `Save`/`Load` (`FormatVersion: 11`) supporting plain `.json` and gzipped `.json.gz`, covered by round-trip unit tests.
+- Exact deterministic `Save`/`Load` (`FormatVersion: 13`) supporting plain `.json` and gzipped `.json.gz`, covered by round-trip unit tests.
 - Automatic per-run recording in `data/runs/<exp>-<timestamp>/` (`meta.json`, `telemetry.jsonl` every 200 ticks with windowed death/birth deltas and torpor counts, `events.jsonl` for extinctions/bottlenecks/niches/torpor/new years, and a rolling ring of 10 gzipped checkpoints every 5,000 ticks). Recording halts automatically on total extinction so pre-extinction checkpoints stay frozen for replay.
 - `POST /api/dump` triggers an immediate on-demand telemetry row + gzipped checkpoint.
 - Live Canvas dashboard with zoom/pan, vision cones, clickable Species Overview cards, Diet Space ternary plot, population/death-cause charts, Top Lineages by `(LineageID, Niche)`, and a live Organism & Brain Inspector.
@@ -79,7 +79,7 @@ type Simulation interface {
 
 - **Phase 1 — Core Engine & Observer:** Complete.
 - **Phase 2 — Durability & Backups (In Progress):**
-  - Done: full deterministic `Save`/`Load` (`FormatVersion: 11`, `.json` and `.json.gz`), automatic run telemetry/events/rolling gzipped checkpoints in `cmd/observer` and `cmd/primordial`, automatic freeze on extinction, and `POST /api/dump`.
+  - Done: full deterministic `Save`/`Load` (`FormatVersion: 13`, `.json` and `.json.gz`), automatic run telemetry/events/rolling gzipped checkpoints in `cmd/observer` and `cmd/primordial`, automatic freeze on extinction, and `POST /api/dump`.
   - Next: auto-resume on startup from newest valid checkpoint, SHA-256 manifest, and background Google Drive upload queue.
 - **Phase 3 — Memory, Plasticity & Ecology Experiments (In Progress):**
   - Done: recurrent state, Hebbian plasticity, evolvable biases, organism/brain inspector, Winter/torpor mechanics, smooth gradients.

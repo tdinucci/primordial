@@ -80,8 +80,12 @@ const (
 	dangerRespawnSpanTicks = 420
 	dangerFadeTicks        = 80
 
-	// Environment sector projection inner-core skip fraction.
-	envZoneInnerSkipFrac = 0.5
+	// Chemical emissions from plants (foliage), corpses (decay), and hazards (acrid fumes).
+	plantScentBase     = 0.004
+	plantScentDayAdd   = 0.008
+	corpseScentMin     = 0.03
+	corpseScentWarmAdd = 0.09
+	hazardScentEmit    = 0.06
 
 	// Food spawning, aging, decomposition, and logistic regrowth.
 	plantAgeStepNormal         = 1
@@ -169,9 +173,7 @@ type World struct {
 	SafeZones   []Zone
 	Obstacles   []Zone
 
-	ScentHerb     []float32
-	ScentCarr     []float32
-	ScentCarn     []float32
+	Chemicals     [NumChemicals][]float32
 	Foods         []Food
 	NextFoodID    uint64
 	RegrowthAccum float64
@@ -198,15 +200,15 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 		FoodEnergy:       foodEnergy,
 		RegrowthRate:     regrowthRate,
 		MaxFood:          maxFood,
-		ScentHerb:        make([]float32, ScentCols*ScentRows),
-		ScentCarr:        make([]float32, ScentCols*ScentRows),
-		ScentCarn:        make([]float32, ScentCols*ScentRows),
 		Foods:            make([]Food, 0, maxFood),
 		NextFoodID:       1,
 		Weather:          WeatherMild,
 		WeatherTicks:     weatherMinTicks + uint64(rng.IntN(weatherSpanTicks)),
 		DangerSpawnTicks: dangerRespawnMinTicks + uint64(rng.IntN(dangerRespawnSpanTicks)),
 		foodGrid:         NewSpatialGrid(width, height, defaultGridCellSize),
+	}
+	for c := 0; c < NumChemicals; c++ {
+		w.Chemicals[c] = make([]float32, ScentCols*ScentRows)
 	}
 
 	w.initTerrainAndZones(rng)
@@ -303,6 +305,21 @@ func (w *World) updateDangerZones(rng *rand.Rand) {
 		kept = append(kept, z)
 	}
 	w.DangerZones = kept
+
+	// Active hazards emit acrid fumes (ChemHazard) across their footprint.
+	for _, z := range w.DangerZones {
+		intensity := w.DangerIntensity(z.X, z.Y)
+		if intensity <= 0 {
+			continue
+		}
+		amt := hazardScentEmit * intensity
+		w.DepositChemical(ChemHazard, z.X, z.Y, amt)
+		off := z.Radius * 0.55
+		w.DepositChemical(ChemHazard, z.X+off, z.Y, amt*0.7)
+		w.DepositChemical(ChemHazard, z.X-off, z.Y, amt*0.7)
+		w.DepositChemical(ChemHazard, z.X, z.Y+off, amt*0.7)
+		w.DepositChemical(ChemHazard, z.X, z.Y-off, amt*0.7)
+	}
 
 	if w.DangerSpawnTicks > 0 {
 		w.DangerSpawnTicks--
@@ -490,80 +507,22 @@ func (w *World) NearestFoodByKind(x, y, maxRange float64, wantCorpse bool) (idx 
 	return idx, dx, dy, dist
 }
 
-// SenseFoodSectors projects matching food (plant or corpse) within the vision cone onto NumVisionSectors slices.
-// Plants require line of sight around obstacles; corpse scent passes around terrain.
-func (w *World) SenseFoodSectors(x, y, heading, halfFOV, maxRange float64, wantCorpse bool) [NumVisionSectors]float64 {
-	var sectors [NumVisionSectors]float64
-	if maxRange <= 0 || halfFOV <= 0 {
-		return sectors
+// VisitFoodInRange invokes fn for every active plant or corpse within maxRange of (x, y).
+func (w *World) VisitFoodInRange(x, y, maxRange float64, fn func(Food)) {
+	if maxRange <= 0 {
+		return
 	}
 	rangeSq := maxRange * maxRange
-	invRange := 1.0 / maxRange
-	invFOV := 1.0 / (2.0 * halfFOV)
-
 	w.foodGrid.VisitRange(x, y, maxRange, func(i int) {
 		f := w.Foods[i]
-		if f.Energy <= 0 || f.Corpse != wantCorpse {
+		if f.Energy <= 0 {
 			return
 		}
 		fdx, fdy := w.Delta(x, y, f.X, f.Y)
-		d2 := fdx*fdx + fdy*fdy
-		if d2 > rangeSq {
-			return
-		}
-		rel := wrapAngle(math.Atan2(fdy, fdx) - heading)
-		if math.Abs(rel) > halfFOV {
-			return
-		}
-		if !wantCorpse && !w.HasLineOfSight(x, y, f.X, f.Y) {
-			return
-		}
-		sec := clampInt(int((rel+halfFOV)*invFOV*float64(NumVisionSectors)), 0, NumVisionSectors-1)
-		prox := 1.0 - math.Sqrt(d2)*invRange
-		if prox > sectors[sec] {
-			sectors[sec] = prox
+		if fdx*fdx+fdy*fdy <= rangeSq {
+			fn(f)
 		}
 	})
-	return sectors
-}
-
-// SenseEnvironmentSectors projects danger zones (negative) and shelters (positive) onto NumVisionSectors slices in [-1, 1].
-func (w *World) SenseEnvironmentSectors(x, y, heading, halfFOV, maxRange float64, shelters []Zone) [NumVisionSectors]float64 {
-	var sectors [NumVisionSectors]float64
-	if maxRange <= 0 || halfFOV <= 0 {
-		return sectors
-	}
-	invRange := 1.0 / maxRange
-	secWidth := (2.0 * halfFOV) / float64(NumVisionSectors)
-	halfSec := secWidth * 0.5
-
-	project := func(zones []Zone, sign float64) {
-		for _, z := range zones {
-			zdx, zdy := w.Delta(x, y, z.X, z.Y)
-			centerDist := math.Hypot(zdx, zdy)
-			if centerDist < z.Radius*envZoneInnerSkipFrac {
-				continue
-			}
-			edgeDist := math.Max(0, centerDist-z.Radius)
-			if edgeDist > maxRange {
-				continue
-			}
-			prox := 1.0 - edgeDist*invRange
-			rel := wrapAngle(math.Atan2(zdy, zdx) - heading)
-			angSpan := math.Asin(math.Min(1.0, z.Radius/centerDist))
-			val := sign * prox
-			for sec := 0; sec < NumVisionSectors; sec++ {
-				secCenter := -halfFOV + (float64(sec)+0.5)*secWidth
-				if math.Abs(wrapAngle(secCenter-rel)) <= angSpan+halfSec && math.Abs(val) > math.Abs(sectors[sec]) {
-					sectors[sec] = val
-				}
-			}
-		}
-	}
-
-	project(shelters, 1.0)
-	project(w.DangerZones, -1.0)
-	return sectors
 }
 
 type sproutPoint struct {
@@ -575,10 +534,10 @@ type sproutPoint struct {
 // and grows new plants in daylight.
 func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth, ambientCold, seasonPhase float64) {
 	w.updateWeather(rng, seasonGrowth)
+	w.DecayChemicals()
 	w.updateDangerZones(rng)
-	w.DecayScent()
 
-	naturalCount, sprouts := w.ageAndDecomposeFood(rng, ambientCold)
+	naturalCount, sprouts := w.ageAndDecomposeFood(rng, daylight, ambientCold)
 	for _, sp := range sprouts {
 		if naturalCount < w.MaxFood {
 			energy := w.FoodEnergy * (corpseSproutEnergyMinFrac + rng.Float64()*corpseSproutEnergySpanFrac)
@@ -591,12 +550,13 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool,
 	w.regrowPlants(rng, naturalCount, daylight, isNight, seasonGrowth)
 }
 
-func (w *World) ageAndDecomposeFood(rng *rand.Rand, ambientCold float64) (naturalCount int, sprouts []sproutPoint) {
+func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float64) (naturalCount int, sprouts []sproutPoint) {
 	plantAgeStep := uint16(plantAgeStepNormal)
 	if w.Weather == WeatherDrought {
 		plantAgeStep = plantAgeStepDrought
 	}
 	corpseAgeStep := uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*clamp(ambientCold, 0, 1))), 1, int(corpseDecayStepWarm)))
+	plantEmit := plantScentBase + plantScentDayAdd*clamp(daylight, 0, 1)
 
 	kept := w.Foods[:0]
 	for _, f := range w.Foods {
@@ -604,6 +564,9 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, ambientCold float64) (natura
 			continue
 		}
 		if f.Corpse {
+			// Carcasses emit decay volatiles (ChemDecay) — stronger when warm.
+			warmth := 1.0 - clamp(ambientCold, 0, 1)
+			w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth)
 			f.Age += corpseAgeStep
 			if f.Age >= CorpseDecayTicks {
 				w.enrichNearbyFoodZones(f.X, f.Y, corpseFertilityRadiusScale, corpseFertilityBonus)
@@ -613,6 +576,8 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, ambientCold float64) (natura
 				continue
 			}
 		} else {
+			// Living plants emit faint foliage volatiles (ChemPlant).
+			w.DepositChemical(ChemPlant, f.X, f.Y, plantEmit)
 			f.Age += plantAgeStep
 			if f.Age >= PlantMaxAgeTicks {
 				w.enrichNearbyFoodZones(f.X, f.Y, 1.0, wiltedPlantFertilityBonus)

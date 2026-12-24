@@ -277,7 +277,7 @@
       <div class="summary-card">
         <span class="k">Evolution &amp; Survival</span>
         <span class="big mono">Gen ${fmtInt(a.max_gen)} · ${(a.peak_hidden || 0).toFixed(2)} hid</span>
-        <span class="sub">Oldest ${fmtInt(a.oldest_age)}t · Torpor ${fmtPct(a.peak_torpor_share)} · Huddle ${fmtPct(a.peak_huddle_warmth)} · Cluster ${(a.peak_cluster_index || 1).toFixed(1)}×</span>
+        <span class="sub">Oldest ${fmtInt(a.oldest_age)}t · Diapause ${fmtPct(a.peak_torpor_share)} · Cluster ${fmtPct(a.peak_huddle_warmth)} · Swarm ${(a.peak_cluster_index || 1).toFixed(1)}×</span>
       </div>
       <div class="summary-card">
         <span class="k">Causes of Death (${fmtInt(dt.total)})</span>
@@ -373,7 +373,7 @@
       case "niche_extinct":
         return `${det.niche} disappeared`;
       case "torpor_surge":
-        return `${det.in_torpor} in torpor (${fmtPct(det.share)})`;
+        return `${det.in_torpor} in diapause (${fmtPct(det.share)})`;
       case "new_year":
         return `Year ${det.year} · gen ${det.max_gen} · hid ${(det.avg_hidden || 0).toFixed(2)}`;
       case "stagnant":
@@ -729,7 +729,7 @@
       true
     );
 
-    // 4. Behaviour, Hibernation, Huddling & Swarming (with Body Size & Vision in tooltip)
+    // 4. Behaviour, Diapause, Clustering & Swarming (with Body Size & Vision in tooltip)
     charts[3].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
@@ -738,15 +738,15 @@
         ],
         series: [
           lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#7dd3fc", { width: 1.6 }),
-          lineSeries("% In Torpor", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_torpor / r.pop) * 100).toFixed(1)) : 0]), "#38bdf8", { width: 2.0, area: "rgba(56, 189, 248, 0.14)" }),
-          lineSeries("Huddle Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#fb7185", { width: 1.8 }),
+          lineSeries("% In Diapause", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_torpor / r.pop) * 100).toFixed(1)) : 0]), "#38bdf8", { width: 2.0, area: "rgba(56, 189, 248, 0.14)" }),
+          lineSeries("Cluster Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#fb7185", { width: 1.8 }),
           lineSeries("Avg Body Size", rows.map((r) => [r.tick, Number((r.avg_body_size || 1).toFixed(2))]), "#34d399", { yAxisIndex: 1, width: 1.5, dash: true }),
-          lineSeries("Cluster Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.6 }),
+          lineSeries("Swarm Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.6 }),
         ],
         tooltipFmt: (name, val, r) => {
           if (name === "% In Cover") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_cover : 0)})`;
-          if (name === "% In Torpor") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_torpor : 0)})`;
-          if (name === "Huddle Warmth %") return `+${Number(val).toFixed(1)}% cold saved`;
+          if (name === "% In Diapause") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_torpor : 0)})`;
+          if (name === "Cluster Warmth %") return `+${Number(val).toFixed(1)}% chill saved`;
           if (name === "Avg Body Size") return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°)`;
           return `${Number(val).toFixed(2)}×`;
         },

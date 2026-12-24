@@ -129,3 +129,26 @@ func TestProposeNextConfigRespectsBounds(t *testing.T) {
 		t.Fatalf("expected bounds respected, got regrowth=%v maxEnergy=%v", next.World.FoodRegrowthRate, next.Population.MaxEnergy)
 	}
 }
+
+func TestProposeNextConfigUsesCollapseWindowOverWholeRunTotals(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	// Reproduces a long run where cumulative deaths were mostly starvation and dormant predators
+	// lingered until Autumn, even though the actual collapse was a Summer predation overshoot.
+	analysis := RunAnalysis{
+		FinalTick:      371491,
+		FinalSeason:    "Autumn",
+		CollapseSeason: "Summer",
+		YearsElapsed:   11.6,
+		PeakPop:        2640,
+		Deaths:         DeathTotals{Starvation: 217000, Predation: 87000, Total: 309000},
+		CollapseDeaths: DeathTotals{Starvation: 3600, Predation: 5470, Danger: 180, Total: 9250},
+	}
+
+	next, info := ProposeNextConfig(cfg, "exp-001-pred-overshoot", TriggerExtinction, analysis, nil)
+	if info.Diagnosis != "predation_or_hazard_collapse" {
+		t.Fatalf("expected predation_or_hazard_collapse from collapse window, got %q (%s)", info.Diagnosis, info.Reason)
+	}
+	if next.Population.ReproThreshold >= cfg.Population.ReproThreshold {
+		t.Fatalf("expected repro_threshold to decrease on predation collapse, got %v", next.Population.ReproThreshold)
+	}
+}

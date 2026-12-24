@@ -128,22 +128,33 @@ func ProposeNextConfig(
 		next.World.FoodDensity *= stagnantFoodTighten
 		next.Evolution.MutationRate *= stagnantMutationBoost
 	} else {
-		nonStarveDeaths := analysis.Deaths.Predation + analysis.Deaths.Danger
+		// Prefer the recent collapse window over whole-run totals so long runs aren't
+		// misdiagnosed by ancient deaths or a trailing tail of dormant survivors.
+		deaths := analysis.CollapseDeaths
+		if deaths.Total == 0 {
+			deaths = analysis.Deaths
+		}
+		collapseSeason := analysis.CollapseSeason
+		if collapseSeason == "" {
+			collapseSeason = analysis.FinalSeason
+		}
+
+		nonStarveDeaths := deaths.Predation + deaths.Danger
 		nonStarveShare := 0.0
-		if analysis.Deaths.Total > 0 {
-			nonStarveShare = float64(nonStarveDeaths) / float64(analysis.Deaths.Total)
+		if deaths.Total > 0 {
+			nonStarveShare = float64(nonStarveDeaths) / float64(deaths.Total)
 		}
 
 		switch {
-		case analysis.Deaths.Total > 0 && nonStarveShare >= nonStarveCollapseMinShare:
+		case deaths.Total > 0 && nonStarveShare >= nonStarveCollapseMinShare:
 			info.Diagnosis = "predation_or_hazard_collapse"
-			info.Reason = fmt.Sprintf("Extinction driven heavily by predation/hazards (%.0f%% of deaths); boosted food density and lowered reproduction threshold so prey can recover faster.", nonStarveShare*100)
+			info.Reason = fmt.Sprintf("Collapse in %s driven heavily by predation/hazards (%.0f%% of collapse deaths); boosted food density and lowered reproduction threshold so prey can recover faster.", collapseSeason, nonStarveShare*100)
 			next.World.FoodDensity *= predationFoodBoost
 			next.Population.ReproThreshold *= predationReproEase
 
-		case analysis.FinalSeason == "Winter" || analysis.FinalSeason == "Autumn":
+		case collapseSeason == "Winter" || collapseSeason == "Autumn":
 			info.Diagnosis = "winter_starvation"
-			info.Reason = fmt.Sprintf("Starvation collapse in %s (tick %d); nudged plant regrowth and max energy reserves upward so organisms can survive lean seasons and evolve torpor.", analysis.FinalSeason, analysis.FinalTick)
+			info.Reason = fmt.Sprintf("Starvation collapse in %s (tick %d); nudged plant regrowth and max energy reserves upward so insects can survive lean seasons and evolve winter diapause.", collapseSeason, analysis.FinalTick)
 			next.World.FoodRegrowthRate *= winterRegrowthBoost
 			next.Population.MaxEnergy *= winterMaxEnergyBoost
 

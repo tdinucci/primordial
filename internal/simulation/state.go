@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	stateFormatVersion = 11
+	stateFormatVersion = 13
 	loadTempPRNGSeed   = 1
 	stateFileMode      = 0o644
 )
@@ -39,9 +39,7 @@ type engineState struct {
 	DangerZones      []world.Zone                       `json:"danger_zones"`
 	SafeZones        []world.Zone                       `json:"safe_zones"`
 	Obstacles        []world.Zone                       `json:"obstacles"`
-	ScentHerb        []float32                          `json:"scent_herb"`
-	ScentCarr        []float32                          `json:"scent_carr"`
-	ScentCarn        []float32                          `json:"scent_carn"`
+	Chemicals        [world.NumChemicals][]float32      `json:"chemicals"`
 	LineageFounders  map[uint64]lineageFounder          `json:"lineage_founders"`
 	Foods            []world.Food                       `json:"foods"`
 	Organisms        []savedOrganism                    `json:"organisms"`
@@ -63,6 +61,8 @@ type savedOrganism struct {
 	MaxBioAge      float64         `json:"max_bio_age"`
 	PrevEnergy     float64         `json:"prev_energy"`
 	Stamina        float64         `json:"stamina"`
+	Dormancy       float64         `json:"dormancy,omitempty"`
+	Pain           float64         `json:"pain,omitempty"`
 	Maturity       float64         `json:"maturity"`
 	Age            uint64          `json:"age"`
 	AttackCooldown uint16          `json:"attack_cooldown,omitempty"`
@@ -106,6 +106,8 @@ func (e *Engine) Save(path string) error {
 			MaxBioAge:      o.MaxBioAge,
 			PrevEnergy:     o.PrevEnergy,
 			Stamina:        o.Stamina,
+			Dormancy:       o.Dormancy,
+			Pain:           o.Pain,
 			Maturity:       o.Maturity,
 			Age:            o.Age,
 			AttackCooldown: o.AttackCooldown,
@@ -115,6 +117,11 @@ func (e *Engine) Save(path string) error {
 			BrainState:     cloneSlice(o.Brain.State),
 			LearnedWeights: weightsCopy,
 		}
+	}
+
+	var savedChems [world.NumChemicals][]float32
+	for c := 0; c < world.NumChemicals; c++ {
+		savedChems[c] = cloneSlice(e.world.Chemicals[c])
 	}
 
 	st := engineState{
@@ -133,9 +140,7 @@ func (e *Engine) Save(path string) error {
 		DangerZones:      cloneSlice(e.world.DangerZones),
 		SafeZones:        cloneSlice(e.world.SafeZones),
 		Obstacles:        cloneSlice(e.world.Obstacles),
-		ScentHerb:        cloneSlice(e.world.ScentHerb),
-		ScentCarr:        cloneSlice(e.world.ScentCarr),
-		ScentCarn:        cloneSlice(e.world.ScentCarn),
+		Chemicals:        savedChems,
 		LineageFounders:  activeFounders,
 		Foods:            cloneSlice(e.world.Foods),
 		Organisms:        savedOrgs,
@@ -220,14 +225,12 @@ func (e *Engine) Load(path string) error {
 	w.SafeZones = st.SafeZones
 	w.Obstacles = st.Obstacles
 	nScent := world.ScentCols * world.ScentRows
-	if len(st.ScentHerb) == nScent && len(st.ScentCarr) == nScent && len(st.ScentCarn) == nScent {
-		w.ScentHerb = st.ScentHerb
-		w.ScentCarr = st.ScentCarr
-		w.ScentCarn = st.ScentCarn
-	} else {
-		w.ScentHerb = make([]float32, nScent)
-		w.ScentCarr = make([]float32, nScent)
-		w.ScentCarn = make([]float32, nScent)
+	for c := 0; c < world.NumChemicals; c++ {
+		if len(st.Chemicals[c]) == nScent {
+			w.Chemicals[c] = st.Chemicals[c]
+		} else {
+			w.Chemicals[c] = make([]float32, nScent)
+		}
 	}
 	w.Foods = st.Foods
 	w.NextFoodID = st.NextFoodID
@@ -261,6 +264,8 @@ func (e *Engine) Load(path string) error {
 		o.Brain.PlasticityEnabled = st.Config.Brain.PlasticityEnabled
 		o.Speed = so.Speed
 		o.Stamina = so.Stamina
+		o.Dormancy = so.Dormancy
+		o.Pain = so.Pain
 		o.Age = so.Age
 		o.AttackCooldown = so.AttackCooldown
 		o.FoodEaten = so.FoodEaten

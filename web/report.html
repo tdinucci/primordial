@@ -113,7 +113,7 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Behaviour, Hibernation, Huddling &amp; Swarming</span></div>
+          <div class="track-head"><span class="track-title">Behaviour, Diapause, Clustering &amp; Swarming</span></div>
           <div id="track-evo" class="echart-track h-195"></div>
         </div>
 
@@ -217,7 +217,7 @@
             </div>
             <div class="ref-zone-card cover">
               <div class="ref-zone-title">36 Cover Patches</div>
-              <p>5 large, 11 medium, 20 small shelters. Block sightlines, muffle emitted scent by <span class="mono">85%</span>, shield from cold, unlock <span class="mono">0.22×</span> rest and <span class="mono">0.30×</span> deep torpor, and sprout <span class="mono">12%</span> plants.</p>
+              <p>5 large, 11 medium, 20 small shelters (leaf litter/bark/burrows). Block sightlines, muffle scent by <span class="mono">85%</span>, shield from cold, calm metabolism (<span class="mono">0.60×</span>), and unlock ramping dormancy (shallow Summer rest → deep Winter diapause).</p>
             </div>
             <div class="ref-zone-card danger">
               <div class="ref-zone-title">5 Ephemeral Hazards</div>
@@ -253,9 +253,9 @@
           <div class="panel">
             <div class="panel-header">
               <h3>Energy Burn &amp; Expected Lifespan vs. Behaviour</h3>
-              <span class="muted mono">BioAge budget = 8,500 · Huddling cuts cold up to 45%</span>
+              <span class="muted mono">BioAge budget = 9,500 · Clustering cuts cold up to 45%</span>
             </div>
-            <p class="ref-desc">Aging follows a rate-of-living wear budget (<span class="mono">BioAge += energyCost + 0.08/t</span>). A day-forager that enters deep cover torpor at night lives ~1 full year; huddling within 6u of neighbors smoothly cuts exposed cold loss up to 45% (<span class="mono">45% × mass/(mass+3)</span>) and warms the brain's temperature sensor.</p>
+            <p class="ref-desc">Aging follows a rate-of-living wear budget (<span class="mono">BioAge += energyCost + 0.08/t</span>). Stillness in cover ramps gradually into shallow Summer quiescence (35%) or deep Winter diapause (100%, dulling speed &amp; bite until warmed up); clustering within 6u cuts exposed chill stress up to 45%.</p>
             <div id="ref-chart-energy" class="ref-chart h-260"></div>
           </div>
 
@@ -272,10 +272,10 @@
         <div class="ref-grid-3">
           <div class="panel">
             <div class="panel-header">
-              <h3>Body Size Allometry &amp; Bergmann's Rule</h3>
+              <h3>Body Size Allometry &amp; Thermal Scaling</h3>
               <span class="muted mono">0.75× – 1.45×</span>
             </div>
-            <p class="ref-desc">Larger bodies store more energy (<span class="mono">s^1.30</span>), live longer (<span class="mono">s^0.55</span>), and retain heat better (<span class="mono">s^-0.80</span> cold loss), trading against higher upkeep (<span class="mono">s^1.35</span>) and slower turning (<span class="mono">s^-0.35</span>).</p>
+            <p class="ref-desc">Larger insect bodies store more energy (<span class="mono">s^1.30</span>), live longer (<span class="mono">s^0.55</span>), and chill slower (<span class="mono">s^-0.80</span> cold loss), trading against higher upkeep (<span class="mono">s^1.35</span>) and slower turning (<span class="mono">s^-0.35</span>).</p>
             <div id="ref-chart-size" class="ref-chart h-230"></div>
           </div>
 
@@ -330,18 +330,17 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Brain Architecture &amp; Signal Flow</h3>
-            <span class="muted mono">31 Inputs → Evolvable Hidden Layer (tanh) → 4 Motor Outputs</span>
+            <span class="muted mono">31 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 4 Motor Outputs</span>
           </div>
           <div class="brain-arch">
             <div class="brain-col">
-              <div class="brain-col-title">31 Sensory Inputs <span class="mono muted">[0..30]</span></div>
-              <div class="channel-card"><span class="ch-idx mono">0–4</span><div><strong>Plant Vision</strong><span>5 FOV sectors (L2, L1, C, R1, R2)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">5–9</span><div><strong>Corpse Vision / Scent</strong><span>5 sectors; widens &amp; works at night with Carrion</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">10–14</span><div><strong>Organism Vision</strong><span>5 sectors; signed (+ prey / − larger predator threat)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">15–19</span><div><strong>Cover &amp; Hazard Vision</strong><span>5 sectors; + cover / − danger (thermal feel at night)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">20–23</span><div><strong>Internal State</strong><span>Energy, Stamina, Daylight, Zone Feel (cover − danger)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">24–29</span><div><strong>Scent Gradients</strong><span>Herbivore, Scavenger &amp; Predator trails (L/R &amp; Fwd)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">30</span><div><strong>Ambient Temperature</strong><span>+1.0 hot Summer noon → −1.0 freezing Winter night (warmed by close huddling)</span></div></div>
+              <div class="brain-col-title">31 Raw Sensory Inputs <span class="mono muted">[0..30]</span></div>
+              <div class="channel-card"><span class="ch-idx mono">0–4</span><div><strong>Compound Eye — Red</strong><span>5 FOV sectors (far-left .. far-right); nearest visible object's red light × proximity</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">5–9</span><div><strong>Compound Eye — Green</strong><span>5 FOV sectors; nearest visible object's green light × proximity</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">10–14</span><div><strong>Compound Eye — Blue</strong><span>5 FOV sectors; nearest visible object's blue light × proximity</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">15–24</span><div><strong>Left &amp; Right Antennae — Chem A..E</strong><span>5 unlabeled volatiles: A plant, B decay, C hazard, D &amp; E genome-blended insect cuticular odors</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">25–28</span><div><strong>Energy, Stamina, Light, Temp</strong><span>Internal fuel, fatigue, local brightness (dims in shade), felt temperature</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">29–30</span><div><strong>Touch &amp; Pain</strong><span>Neutral tactile contact (cover/rocks) and recent tissue damage (bites/hazards)</span></div></div>
             </div>
 
             <div class="brain-arrow">→</div>

@@ -457,7 +457,7 @@
     el.genAge.textContent = `${s.max_generation} / ${s.oldest_age}`;
     el.brain.textContent = `${s.avg_neurons.toFixed(1)} / ${s.avg_connections.toFixed(1)}`;
     const sexPct = s.total_births > 0 ? Math.round(((s.sexual_births || 0) / s.total_births) * 100) : 0;
-    el.sexBirths.textContent = `${sexPct}% (${s.juvenile_count || 0} juv)`;
+    el.sexBirths.textContent = `${sexPct}% (${s.juvenile_count || 0} nymph)`;
     const avgFertPct = Math.round((snap.avg_oasis_fertility || 0) * 100);
     el.climate.textContent = `${cold.toFixed(2)} / ${avgFertPct}%`;
     let totalInSafe = 0;
@@ -590,7 +590,7 @@
       popNum,
       popShare,
       linGen: makeRow("Lin / Gen"),
-      juvCover: makeRow("Juv / Cover"),
+      juvCover: makeRow("Nymph / Cover"),
       fovSize: makeRow("FOV / Size"),
       brain: makeRow("Brain (N/E)"),
       births: makeRow("Birth (Sex)"),
@@ -1185,7 +1185,7 @@
       drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * (z.aspect || 1) * cam.zoom, "rgba(186, 230, 253, 0.52)");
     });
 
-    // Diet-weighted movement/odor scent trails (green=herbivore, amber=scavenger, pink=predator).
+    // Cuticular pheromone & decay trails (teal=Chem D, amber=decay Chem B, pink=Chem E).
     if (snap.scent_herb && snap.scent_carr && snap.scent_carn && snap.scent_cols > 0 && snap.scent_rows > 0) {
       const cellW = cw / snap.scent_cols;
       const cellH = ch / snap.scent_rows;
@@ -1379,6 +1379,15 @@
         wctx.lineWidth = (isHighlighted ? 1.8 : 0.95) / cam.zoom;
         wctx.stroke();
 
+        // Frost-blue halo marks insects currently in deep winter diapause.
+        if ((o.dormancy || 0) >= 0.50) {
+          wctx.strokeStyle = `rgba(56, 189, 248, ${(0.45 + 0.45 * Math.min(1, o.dormancy)).toFixed(2)})`;
+          wctx.lineWidth = 1.4 / cam.zoom;
+          wctx.beginPath();
+          wctx.arc(px, py, r + 2.5 / cam.zoom, 0, Math.PI * 2);
+          wctx.stroke();
+        }
+
         const fovFrac = Math.max(0.1, Math.min(1, (o.vision_angle || Math.PI) / (Math.PI * 2)));
         const eyeSpread = 0.25 + fovFrac * 0.85;
         const eyeDist = r * 0.72;
@@ -1550,18 +1559,19 @@
     el.insEnergy.textContent = `${detail.energy.toFixed(1)} / ${detail.max_energy.toFixed(0)}`;
     el.insStamina.textContent = `${Math.round(detail.stamina || 0)}%${detail.sprinting ? " ⚡" : ""}`;
     const mat = detail.maturity !== undefined ? detail.maturity : 1.0;
-    const stageStr = mat >= 1.0 ? "Adult" : `Juv ${Math.round(mat * 100)}%`;
+    const stageStr = mat >= 1.0 ? "Adult" : `Nymph ${Math.round(mat * 100)}%`;
     const bSize = detail.body_size || 1;
     const heatMult = Math.pow(bSize, -0.80).toFixed(2);
-    el.insStage.textContent = `${stageStr} · ${bSize.toFixed(2)}× (${heatMult}× cold)`;
+    el.insStage.textContent = `${stageStr} · ${bSize.toFixed(2)}× (${heatMult}× chill)`;
     el.insFk.textContent = `${detail.food_eaten} / ${detail.offspring}`;
     const deg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
     el.insVision.textContent = `${deg}° r${(detail.vision_range || 0).toFixed(0)} / s${(detail.scent_range || 0).toFixed(0)}`;
-    const nightPct = Math.round((detail.night_vision_floor || 0.08) * 100);
     const covPctIns = Math.round((detail.cover_factor || 0) * 100);
-    const hudPctIns = Math.round((detail.huddle_warmth || 0) * 100);
-    const hudText = hudPctIns > 0 ? ` · +${hudPctIns}% huddle` : "";
-    el.insShelter.textContent = `${nightPct}% night · ${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${hudText}`;
+    const dormPct = Math.round((detail.dormancy || 0) * 100);
+    const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
+    const dormText = dormPct >= 50 ? ` · Diapause ${dormPct}%` : dormPct >= 5 ? ` · Rest ${dormPct}%` : "";
+    const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
+    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${dormText}${clusterText}`;
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
     const pDelta = detail.plastic_delta || 0;
     el.insMetab.textContent = `${detail.genome.metabolism.toFixed(2)} / Δ${pDelta.toFixed(2)}`;
@@ -1603,9 +1613,11 @@
       }
     };
 
-    layoutCol(inputs, 56);
-    if (hidden.length > 0) layoutCol(hidden, cw * 0.5);
-    layoutCol(outputs, cw - 56);
+    const inputX = 124;
+    const outputX = cw - 52;
+    layoutCol(inputs, inputX);
+    if (hidden.length > 0) layoutCol(hidden, (inputX + outputX) * 0.5);
+    layoutCol(outputs, outputX);
 
     for (let ci = 0; ci < conns.length; ci++) {
       const c = conns[ci];
@@ -1661,7 +1673,7 @@
         const label = (detail.input_names && detail.input_names[idx]) || `in${idx}`;
         bctx.fillStyle = "#8b9bb0";
         bctx.textAlign = "right";
-        bctx.fillText(label.slice(0, 7), p.x - 8, p.y);
+        bctx.fillText(label, p.x - 8, p.y);
       } else if (idx < hiddenStart) {
         const outIdx = idx - numInputs;
         const label = (detail.output_names && detail.output_names[outIdx]) || `out${outIdx}`;

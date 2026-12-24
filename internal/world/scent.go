@@ -2,16 +2,33 @@ package world
 
 import "math"
 
+// Five non-overlapping physical chemical plumes in the world.
+// The insect's brain only sees unnamed Chem A..E receptor intensities on its left and right antennae;
+// it must evolve or learn what each volatile predicts.
+//
+// Why two insect cuticular channels (ChemCuticle1 & ChemCuticle2)?
+// A single channel confounds distance/crowd size with identity (0.2 could be a strong scent far
+// away or a weak scent up close). With two channels weighted by a genome's ScentProfile p in [0, 1]
+// (D = amount*(1-p), E = amount*p), the sum (D + E) encodes distance/density while the ratio (D : E)
+// encodes lineage identity at any distance — just like RGB separates brightness from color.
+const (
+	ChemPlant    = 0 // Chem A: living plant foliage volatiles
+	ChemDecay    = 1 // Chem B: rotting carcass decay volatiles
+	ChemHazard   = 2 // Chem C: active hazard toxic/thermal fumes
+	ChemCuticle1 = 3 // Chem D: insect cuticular volatile 1 (weighted by 1 - ScentProfile)
+	ChemCuticle2 = 4 // Chem E: insect cuticular volatile 2 (weighted by ScentProfile)
+	NumChemicals = 5
+)
+
 const (
 	// Scent grid resolution (toroidal flat slice sized to match the 520x320 widescreen aspect).
 	ScentCols = 104
 	ScentRows = 64
 
-	scentDecayFloor        = 0.012
-	scentDecayFactor       = 0.968
-	scentSideProbeAngleRad = 0.65
-	scentSideProbeDist     = 9.0
-	scentForwardProbeDist  = 11.0
+	scentDecayFloor = 0.012
+	scentDecayRate  = 0.968
+	antennaAngleRad = 0.65 // Left/right antenna spread from heading (~37 deg each side)
+	antennaReach    = 9.0  // Sampling distance ahead-left / ahead-right
 )
 
 func (w *World) scentCell(x, y float64) int {
@@ -26,57 +43,48 @@ func (w *World) scentCell(x, y float64) int {
 	return cy*ScentCols + cx
 }
 
-// DepositScent adds a diet-weighted movement/odor deposit across the H/C/P scent channels (capped at 1.0).
-func (w *World) DepositScent(x, y, amount, herb, carr, carn float64) {
-	n := ScentCols * ScentRows
-	if amount <= 0 || len(w.ScentHerb) != n || len(w.ScentCarr) != n || len(w.ScentCarn) != n {
+// DepositChemical adds amount to one chemical plume grid at (x, y), capped at 1.0.
+func (w *World) DepositChemical(chem int, x, y, amount float64) {
+	if chem < 0 || chem >= NumChemicals || amount <= 0 {
+		return
+	}
+	grid := w.Chemicals[chem]
+	if len(grid) != ScentCols*ScentRows {
 		return
 	}
 	idx := w.scentCell(x, y)
-	add := func(grid []float32, weight float64) {
-		if weight <= 0 {
-			return
-		}
-		grid[idx] = float32(math.Min(1.0, float64(grid[idx])+amount*weight))
-	}
-	add(w.ScentHerb, herb)
-	add(w.ScentCarr, carr)
-	add(w.ScentCarn, carn)
+	grid[idx] = float32(math.Min(1.0, float64(grid[idx])+amount))
 }
 
-// DecayScent evaporates all three diet-specific scent channels smoothly so recent trails stay clear.
-func (w *World) DecayScent() {
-	decay := func(grid []float32) {
+// DecayChemicals evaporates all chemical plumes smoothly each tick.
+func (w *World) DecayChemicals() {
+	for c := 0; c < NumChemicals; c++ {
+		grid := w.Chemicals[c]
 		for i, v := range grid {
 			if v <= scentDecayFloor {
 				grid[i] = 0
 			} else {
-				grid[i] = v * scentDecayFactor
+				grid[i] = v * scentDecayRate
 			}
 		}
 	}
-	decay(w.ScentHerb)
-	decay(w.ScentCarr)
-	decay(w.ScentCarn)
 }
 
-// SenseScent samples the H/C/P toroidal scent channels ahead-left, ahead-right, and straight ahead.
-func (w *World) SenseScent(x, y, heading float64) (hLR, hFwd, cLR, cFwd, pLR, pFwd float64) {
+// SenseAntennae samples raw chemical concentrations [0, 1] at the insect's left and right antenna tips.
+func (w *World) SenseAntennae(x, y, heading float64) (left, right [NumChemicals]float64) {
 	n := ScentCols * ScentRows
-	if len(w.ScentHerb) != n || len(w.ScentCarr) != n || len(w.ScentCarn) != n {
-		return 0, 0, 0, 0, 0, 0
-	}
-	lx, ly := w.Wrap(x+math.Cos(heading-scentSideProbeAngleRad)*scentSideProbeDist, y+math.Sin(heading-scentSideProbeAngleRad)*scentSideProbeDist)
-	rx, ry := w.Wrap(x+math.Cos(heading+scentSideProbeAngleRad)*scentSideProbeDist, y+math.Sin(heading+scentSideProbeAngleRad)*scentSideProbeDist)
-	fx, fy := w.Wrap(x+math.Cos(heading)*scentForwardProbeDist, y+math.Sin(heading)*scentForwardProbeDist)
+	lx, ly := w.Wrap(x+math.Cos(heading-antennaAngleRad)*antennaReach, y+math.Sin(heading-antennaAngleRad)*antennaReach)
+	rx, ry := w.Wrap(x+math.Cos(heading+antennaAngleRad)*antennaReach, y+math.Sin(heading+antennaAngleRad)*antennaReach)
 	li := w.scentCell(lx, ly)
 	ri := w.scentCell(rx, ry)
-	fi := w.scentCell(fx, fy)
-	hLR = float64(w.ScentHerb[ri] - w.ScentHerb[li])
-	hFwd = float64(w.ScentHerb[fi])
-	cLR = float64(w.ScentCarr[ri] - w.ScentCarr[li])
-	cFwd = float64(w.ScentCarr[fi])
-	pLR = float64(w.ScentCarn[ri] - w.ScentCarn[li])
-	pFwd = float64(w.ScentCarn[fi])
-	return
+
+	for c := 0; c < NumChemicals; c++ {
+		grid := w.Chemicals[c]
+		if len(grid) != n {
+			continue
+		}
+		left[c] = float64(grid[li])
+		right[c] = float64(grid[ri])
+	}
+	return left, right
 }

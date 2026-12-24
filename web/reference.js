@@ -317,32 +317,33 @@
     });
   }
 
-  // Exact Go engine tick cost & aging helper for reference herbivore (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
-  function tickCostAndAging({ speedRatio, cover, ambientCold, huddleWarmth = 0, sprintEffort = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
+  // Exact Go engine tick cost & aging helper for reference insect (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
+  function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, sprintEffort = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12, carnivory = 0.10, carrion = 0.12 }) {
     let brainCost = hidden * 0.0006 + conns * 0.0005;
     let eyeCost = 0.06 * fovFrac;
     const dietUpkeep = 0.006 * carrion + 0.04 * Math.pow(carnivory, 1.85);
     let metab = (metabBase + dietUpkeep) * Math.pow(size, 1.35);
     let ageDrip = 0.08;
 
-    metab *= 1.0 - cover * (1.0 - 0.22);
-    let torpor = 0;
+    metab *= 1.0 - cover * (1.0 - 0.60);
+    let dormancy = 0;
     if (cover > 0 && speedRatio < 0.50) {
-      torpor = cover * clamp((0.50 - speedRatio) / (0.50 - 0.05), 0, 1);
+      const stillness = clamp((0.50 - speedRatio) / (0.50 - 0.05), 0, 1);
+      const coldDepth = 0.35 + 0.65 * clamp(ambientCold, 0, 1);
+      dormancy = cover * stillness * coldDepth;
     }
-    if (torpor > 0) {
-      const costScale = 1.0 - torpor * (1.0 - 0.30);
-      const ageScale = 1.0 - torpor * (1.0 - 0.15);
-      metab *= costScale;
-      brainCost *= costScale;
-      eyeCost *= costScale;
-      ageDrip *= ageScale;
+    if (dormancy > 0) {
+      metab *= 1.0 - dormancy * (1.0 - 0.12);
+      const neuralScale = 1.0 - dormancy * (1.0 - 0.25);
+      brainCost *= neuralScale;
+      eyeCost *= neuralScale;
+      ageDrip *= 1.0 - dormancy * (1.0 - 0.15);
     }
     const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
     const coldSens = 0.28 + 0.32 * Math.pow(carnivory, 1.40);
     const sizeHeatLoss = Math.pow(size, -0.80);
-    const huddleShield = 1.0 - clamp(huddleWarmth, 0, 0.45);
-    const coldExposure = 0.65 * coldSens * sizeHeatLoss * coldStress * (1.0 - cover) * huddleShield;
+    const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.45);
+    const coldExposure = 0.65 * coldSens * sizeHeatLoss * coldStress * (1.0 - cover) * clusterShield;
     const moveCost = 0.22 * speedRatio * speedRatio;
     const sprintEnergy = 0.32 * sprintEffort;
     const cost = metab + coldExposure + brainCost + eyeCost + sprintEnergy + moveCost;
@@ -354,24 +355,24 @@
     const ch = initOrGetChart("ref-chart-energy");
     if (!ch) return;
 
-    const bioBudget = 8500.0;
+    const bioBudget = 9500.0;
     const tank = rc.baseMaxEnergy;
 
     const dayForage = tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 });
-    const nightTorpor = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.65 });
-    const huddle6Warmth = 0.45 * (4.8 / (4.8 + 3.0)); // ~6 close neighbors (~27.7% cold savings)
+    const nightDiapause = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.68 });
+    const cluster6Warmth = 0.45 * (4.8 / (4.8 + 3.0)); // ~6 close neighbors (~27.7% chill savings)
 
     const regimes = [
-      { label: "Deep Torpor\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
-      { label: "Cover Rest\n(Cover, 50%)", res: tickCostAndAging({ speedRatio: 0.50, cover: 1, ambientCold: 0.65 }) },
+      { label: "Winter Diapause\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
+      { label: "Summer Rest\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.0 }) },
       {
-        label: "Day Forage +\nNight Torpor",
+        label: "Day Forage +\nNight Shelter",
         res: {
-          cost: (dayForage.cost + nightTorpor.cost) * 0.5,
-          bioAgePerTick: (dayForage.bioAgePerTick + nightTorpor.bioAgePerTick) * 0.5,
+          cost: (dayForage.cost + nightDiapause.cost) * 0.5,
+          bioAgePerTick: (dayForage.bioAgePerTick + nightDiapause.bioAgePerTick) * 0.5,
         },
       },
-      { label: "Winter Huddle\n(Open, 6 peers)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0, huddleWarmth: huddle6Warmth }) },
+      { label: "Winter Cluster\n(Open, 6 peers)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0, clusterWarmth: cluster6Warmth }) },
       { label: "Winter Solo\n(Exposed, 10%)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0 }) },
       { label: "Constant Cruise\n(Open, 70%)", res: tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 }) },
       { label: "Full Sprint\n(Open, 100%)", res: tickCostAndAging({ speedRatio: 1.0, cover: 0, ambientCold: 0.25, sprintEffort: 1.0 }) },
@@ -433,7 +434,7 @@
     });
   }
 
-  // 2B. Lifecycle Curve: Juvenile Growth -> Adult Prime -> Elder Senescence
+  // 2B. Lifecycle Curve: Nymph Growth -> Adult Prime -> Elder Senescence
   function renderLifecycleChart() {
     const ch = initOrGetChart("ref-chart-lifecycle");
     if (!ch) return;
@@ -469,7 +470,7 @@
       tooltip: baseTooltip((params) => {
         if (!params.length) return "";
         const pct = params[0].value[0];
-        const stage = pct < 10 ? "Juvenile" : pct < 70 ? "Prime Adult" : "Elder Senescence";
+        const stage = pct < 10 ? "Nymph" : pct < 70 ? "Prime Adult" : "Elder Senescence";
         const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(1)}%</strong></div>`);
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>${pct}% BioAge</strong> · ${stage}</div>${rows.join("")}`;
       }),
@@ -487,7 +488,7 @@
             silent: true,
             label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
             data: [
-              [{ xAxis: 0, itemStyle: { color: "rgba(56, 189, 248, 0.08)" }, name: "Juvenile" }, { xAxis: 10 }],
+              [{ xAxis: 0, itemStyle: { color: "rgba(56, 189, 248, 0.08)" }, name: "Nymph" }, { xAxis: 10 }],
               [{ xAxis: 70, itemStyle: { color: "rgba(167, 139, 250, 0.10)" }, name: "Senescence (70–100%)" }, { xAxis: 100 }],
             ],
           },
@@ -672,9 +673,10 @@
     tbody.dataset.populated = "1";
 
     const traits = [
-      ["Metabolism", "0.24", "0.15 – 0.80", "σ = 0.02", "Baseline idle energy burn per tick (scales with BodySize^1.35 and cover/torpor discounts)."],
-      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling + Bergmann's rule: larger = bigger tank, BioAge, bite & better cold retention; smaller = cheaper upkeep & faster turns."],
+      ["Metabolism", "0.24", "0.15 – 0.80", "σ = 0.02", "Baseline idle energy burn per tick (scales with BodySize^1.35 and shelter/dormancy discounts)."],
+      ["BodySize", "0.90 – 1.12", "0.75 – 1.45", "1.5× rate, σ = 0.06", "Allometric scaling: larger insects store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
       ["VisionAngle", "99° – 261°", "20° – 360°", "2.0× rate, σ = 16°", "Fixed-budget optics: narrow cones see up to 2.2× farther for less eye cost; wide cones watch 360°."],
+      ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Cuticular odor blend across Chem D (1−p) and Chem E (p): sum encodes distance, ratio encodes lineage identity."],
       ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves, bite power, carrion night-scent, and upkeep."],
       ["ReproductionThreshold", "130", "90 – 260", "σ = 5.0", "Energy level needed to trigger reproduction (scaled by diet capacity; sexual mates share cost)."],
       ["MutationRate", "config (0.04)", "0.002 – 0.20", "0.5× rate, σ = 0.005", "Self-evolving evolvability gene controlling how strongly offspring mutate weights and traits."],

@@ -42,14 +42,11 @@ const (
 	seasonChillWeight        = 0.65 // Seasonal share of ambientCold (Winter noon ~0.65)
 	nightChillWeight         = 0.35 // Diurnal share of ambientCold (Summer midnight ~0.35)
 
-	// Sensory, scent deposit, predation, plasticity, and reproduction parameters.
-	corpseFOVCarrionScale    = 0.35
-	corpseFOVCarrionBonusRad = 0.85
-	envMinSenseRangeFrac     = 0.65
+	// Scent deposit, predation, plasticity, and reproduction parameters.
 	scentDepositBase         = 0.018
 	scentDepositSpeedScale   = 0.055
 	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
-	huddleRadius             = 6.0  // Close-proximity radius for social huddling warmth
+	clusterWarmthRadius      = 6.0  // Close-proximity radius for social clustering warmth
 	biteReachPadding         = 0.50
 	killBonusPerBodySize     = 26.0
 	biteDrainYieldFrac       = 0.80
@@ -57,12 +54,7 @@ const (
 	plasticityRewardDivisor  = 10.0
 	offspringSpawnRadiusMult = 2.05
 
-	// Threat perception, palatability, and kin-protection parameters.
-	threatCarnivoryStart         = 0.10
-	threatCarnivorySpan          = 0.45
-	threatPowerRatioStart        = 0.50
-	threatPowerRatioSpan         = 0.60
-	minThreatSelfBiteFloor       = 1.0
+	// Palatability and kin-protection parameters.
 	palatabilityCarrionPenalty   = 0.50
 	palatabilityCarnivoryPenalty = 0.40
 	palatabilityMinFloor         = 0.35
@@ -198,7 +190,7 @@ func (e *Engine) seedPrimordialPopulation() {
 			heading,
 			initEnergy,
 			cfg.Population.MaxEnergy,
-			1.0, // Initial founders start mature; all offspring begin as juveniles.
+			1.0, // Initial founders start mature; all offspring begin as nymphs.
 			genome,
 		)
 		org.Brain.PlasticityEnabled = cfg.Brain.PlasticityEnabled
@@ -276,13 +268,17 @@ func (e *Engine) Step() {
 		}
 
 		coverFactor := e.world.CoverFactor(o.X, o.Y)
-		dangerIntensity := e.world.DangerIntensity(o.X, o.Y)
-		huddleWarmth := e.huddleWarmthAt(i, o.X, o.Y)
-		feltCold := ambientCold * (1.0 - huddleWarmth)
-		inputs := e.buildInputs(i, o, visionRange, daylight, feltCold, coverFactor, dangerIntensity)
+		clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
+		inputs := e.buildInputs(i, o, visionRange, daylight, ambientCold, coverFactor, clusterWarmth)
 
 		o.PrevEnergy = o.Energy
-		dx, dy := o.Step(inputs, maxSpeed, daylight, ambientCold, coverFactor, huddleWarmth)
+		dx, dy := o.Step(inputs, organism.Environment{
+			MaxSpeed:      maxSpeed,
+			Daylight:      daylight,
+			AmbientCold:   ambientCold,
+			CoverFactor:   coverFactor,
+			ClusterWarmth: clusterWarmth,
+		})
 		o.X, o.Y = e.world.Wrap(o.X+dx, o.Y+dy)
 		o.X, o.Y = e.world.ResolveObstacles(o.X, o.Y, o.Radius())
 
@@ -328,12 +324,12 @@ func (e *Engine) rebuildOrganismGrid() [numNiches]int {
 	return nichePop
 }
 
-// huddleWarmthAt computes smooth social warmth [0, HuddleWarmthMax) from nearby living neighbors.
+// clusterWarmthAt computes smooth social warmth [0, ClusterWarmthMax) from nearby living neighbors.
 // Requires e.orgGrid to be populated for the current tick.
-func (e *Engine) huddleWarmthAt(selfIdx int, x, y float64) float64 {
-	rSq := huddleRadius * huddleRadius
-	huddleMass := 0.0
-	e.orgGrid.VisitRange(x, y, huddleRadius, func(j int) {
+func (e *Engine) clusterWarmthAt(selfIdx int, x, y float64) float64 {
+	rSq := clusterWarmthRadius * clusterWarmthRadius
+	neighborMass := 0.0
+	e.orgGrid.VisitRange(x, y, clusterWarmthRadius, func(j int) {
 		if j == selfIdx {
 			return
 		}
@@ -346,61 +342,14 @@ func (e *Engine) huddleWarmthAt(selfIdx int, x, y float64) float64 {
 		if d2 >= rSq {
 			return
 		}
-		proximity := 1.0 - math.Sqrt(d2)/huddleRadius
+		proximity := 1.0 - math.Sqrt(d2)/clusterWarmthRadius
 		size := other.Genome.BodySize
 		if size <= 0 {
 			size = 1.0
 		}
-		huddleMass += proximity * size
+		neighborMass += proximity * size
 	})
-	return organism.HuddleWarmth(huddleMass)
-}
-
-func (e *Engine) buildInputs(
-	selfIdx int,
-	o *organism.Organism,
-	visionRange, daylight, ambientCold, coverFactor, dangerIntensity float64,
-) [organism.NumInputs]float64 {
-	var inputs [organism.NumInputs]float64
-
-	orgVision := o.VisionRange(visionRange, daylight)
-	halfFOV := o.Genome.VisionAngle * 0.5
-
-	// Night-proof carrion scent range and FOV widen smoothly with Genome.Carrion.
-	scentRange := o.ScentRange(visionRange)
-	corpseRange := math.Max(orgVision, scentRange)
-	corpseHalfFOV := math.Min(math.Pi, halfFOV*(1.0+corpseFOVCarrionScale*o.Genome.Carrion)+o.Genome.Carrion*corpseFOVCarrionBonusRad)
-
-	plantSectors := e.world.SenseFoodSectors(o.X, o.Y, o.Heading, halfFOV, orgVision, false)
-	corpseSectors := e.world.SenseFoodSectors(o.X, o.Y, o.Heading, corpseHalfFOV, corpseRange, true)
-	orgSectors := e.senseOrganismSectors(selfIdx, o, orgVision, halfFOV)
-
-	// Cover and hazards remain detectable at night (thermal/spatial feel) even as visual range dims.
-	envRange := math.Max(orgVision, visionRange*envMinSenseRangeFrac)
-	envSectors := e.world.SenseEnvironmentSectors(o.X, o.Y, o.Heading, halfFOV, envRange, e.world.SafeZones)
-
-	for s := 0; s < world.NumVisionSectors; s++ {
-		inputs[organism.InputPlantStart+s] = plantSectors[s]
-		inputs[organism.InputCorpseStart+s] = corpseSectors[s]
-		inputs[organism.InputOrganismStart+s] = orgSectors[s]
-		inputs[organism.InputEnvStart+s] = envSectors[s]
-	}
-
-	inputs[organism.InputEnergy] = clamp01(o.Energy / o.MaxEnergy)
-	inputs[organism.InputStamina] = clamp01(o.Stamina / organism.MaxStamina)
-	inputs[organism.InputDaylight] = daylight
-	inputs[organism.InputZoneFeel] = coverFactor - dangerIntensity
-
-	hLR, hFwd, cLR, cFwd, pLR, pFwd := e.world.SenseScent(o.X, o.Y, o.Heading)
-	inputs[organism.InputScentHerbLR] = hLR
-	inputs[organism.InputScentHerbFwd] = hFwd
-	inputs[organism.InputScentCarrLR] = cLR
-	inputs[organism.InputScentCarrFwd] = cFwd
-	inputs[organism.InputScentCarnLR] = pLR
-	inputs[organism.InputScentCarnFwd] = pFwd
-	inputs[organism.InputTemp] = 1.0 - 2.0*ambientCold
-
-	return inputs
+	return organism.ClusterWarmth(neighborMass)
 }
 
 func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFactor float64) {
@@ -413,7 +362,9 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFacto
 	}
 	muffle := 1.0 - clamp01(coverFactor)*coverScentMuffleFrac
 	amount := (scentDepositBase + scentDepositSpeedScale*(o.Speed/maxSpeed)) * size * muffle
-	e.world.DepositScent(o.X, o.Y, amount, o.Genome.Herbivory, o.Genome.Carrion, o.Genome.Carnivory)
+	p := clamp01(o.Genome.ScentProfile)
+	e.world.DepositChemical(world.ChemCuticle1, o.X, o.Y, amount*(1.0-p))
+	e.world.DepositChemical(world.ChemCuticle2, o.X, o.Y, amount*p)
 }
 
 func (e *Engine) handleForaging(o *organism.Organism) {
@@ -464,7 +415,7 @@ func (e *Engine) applyLifetimePlasticity(o *organism.Organism, coverFactor float
 	}
 	delta := o.Energy - o.PrevEnergy
 	if delta < 0 && coverFactor > 0 {
-		// Calm resting/hibernation in cover should not negatively reinforce resting circuits;
+		// Calm resting/dormancy in cover should not negatively reinforce resting circuits;
 		// heavy damage (combat or danger zones) still yields negative reward.
 		delta = math.Min(0, delta+coverFactor*plasticityCoverOffset)
 	}
@@ -562,58 +513,6 @@ func (e *Engine) reapDeadOrganisms() {
 		e.world.AddFood(o.X, o.Y, o.CorpseEnergy(killedByPred), true)
 	}
 	e.organisms = append(alive, e.newborns...)
-}
-
-// senseOrganismSectors scans nearby living organisms once and projects them onto 5 angular sectors.
-// Signal smoothly blends from +proximity (harmless/edible) through 0 to -proximity (dangerous carnivore).
-func (e *Engine) senseOrganismSectors(selfIdx int, self *organism.Organism, maxRange, halfFOV float64) [world.NumVisionSectors]float64 {
-	var sectors [world.NumVisionSectors]float64
-	if maxRange <= 0 || halfFOV <= 0 {
-		return sectors
-	}
-	rangeSq := maxRange * maxRange
-	invRange := 1.0 / maxRange
-	invFOV := 1.0 / (2.0 * halfFOV)
-	selfBiteFloor := math.Max(minThreatSelfBiteFloor, self.BiteDamage())
-
-	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
-		if otherIdx == selfIdx {
-			return
-		}
-		other := e.organisms[otherIdx]
-		if !other.Alive {
-			return
-		}
-		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
-		d2 := odx*odx + ody*ody
-		if d2 > rangeSq {
-			return
-		}
-		rel := wrapAngle(math.Atan2(ody, odx) - self.Heading)
-		if math.Abs(rel) > halfFOV {
-			return
-		}
-		if !e.world.HasLineOfSight(self.X, self.Y, other.X, other.Y) {
-			return
-		}
-		sec := int((rel + halfFOV) * invFOV * float64(world.NumVisionSectors))
-		if sec >= world.NumVisionSectors {
-			sec = world.NumVisionSectors - 1
-		}
-		if sec < 0 {
-			sec = 0
-		}
-		prox := 1.0 - math.Sqrt(d2)*invRange
-		carnThreat := clamp01((other.Genome.Carnivory - threatCarnivoryStart) / threatCarnivorySpan)
-		powerRatio := other.BiteDamage() / selfBiteFloor
-		relPower := clamp01((powerRatio - threatPowerRatioStart) / threatPowerRatioSpan)
-		threat := carnThreat * relPower
-		val := prox * (1.0 - 2.0*threat)
-		if math.Abs(val) > math.Abs(sectors[sec]) {
-			sectors[sec] = val
-		}
-	})
-	return sectors
 }
 
 func targetPalatability(g genetics.Genome) float64 {

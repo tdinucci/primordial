@@ -10,10 +10,9 @@ import (
 )
 
 const (
-	primordialModeName   = "primordial"
-	torporCountThreshold = 0.50 // TorporDepth >= 0.50 counts as resting in torpor for telemetry
-	clusterSenseRadius   = 12.0 // Neighbor radius used to measure herding/swarming density
-	radToDeg             = 180.0 / math.Pi
+	primordialModeName = "primordial"
+	clusterSenseRadius = 12.0 // Neighbor radius used to measure swarming/clustering density
+	radToDeg           = 180.0 / math.Pi
 )
 
 // TelemetrySample is a compact per-window summary used for long-run logging and analysis.
@@ -120,7 +119,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		return sample
 	}
 
-	maxSpeed := e.cfg.Population.MaxSpeed
 	lineages := make(map[uint64]struct{}, initialNewbornCap)
 	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumVision float64
 	var sumHidden, sumConns, sumRecurrent, sumPlastic, sumLR, sumFR float64
@@ -151,16 +149,11 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			sample.Omnivores++
 		}
 
-		cover := e.world.CoverFactor(o.X, o.Y)
-		if cover > 0 {
+		if e.world.CoverFactor(o.X, o.Y) > 0 {
 			sample.InCover++
-			speedRatio := 0.0
-			if maxSpeed > 0 {
-				speedRatio = o.Speed / maxSpeed
-			}
-			if organism.TorporDepth(speedRatio, cover) >= torporCountThreshold {
-				sample.InTorpor++
-			}
+		}
+		if o.Dormancy >= organism.DormancyDeepThreshold {
+			sample.InTorpor++
 		}
 
 		sumAge += float64(o.Age)
@@ -211,17 +204,17 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgCarrion = sumC / popF
 	sample.AvgCarnivory = sumP / popF
 	sample.ClusterIndex = e.computeClusterIndex()
-	sample.AvgHuddleWarmth = e.computeAvgHuddleWarmth()
+	sample.AvgHuddleWarmth = e.computeAvgClusterWarmth()
 	return sample
 }
 
-func (e *Engine) computeAvgHuddleWarmth() float64 {
+func (e *Engine) computeAvgClusterWarmth() float64 {
 	if len(e.organisms) < 2 {
 		return 0
 	}
 	sum := 0.0
 	for i, o := range e.organisms {
-		sum += e.huddleWarmthAt(i, o.X, o.Y)
+		sum += e.clusterWarmthAt(i, o.X, o.Y)
 	}
 	return sum / float64(len(e.organisms))
 }
@@ -281,6 +274,7 @@ type OrganismSnapshot struct {
 	Vitality     float64 `json:"vitality"`
 	Stamina      float64 `json:"stamina"`
 	Sprinting    bool    `json:"sprinting,omitempty"`
+	Dormancy     float64 `json:"dormancy,omitempty"`
 	Maturity     float64 `json:"maturity"`
 	BodySize     float64 `json:"body_size"`
 	Age          uint64  `json:"age"`
@@ -307,35 +301,35 @@ type FoodSnapshot struct {
 
 // WorldSnapshot captures an immutable view of the simulation state at a point in time.
 type WorldSnapshot struct {
-	ExperimentID  string             `json:"experiment_id"`
-	Seed          uint64             `json:"seed"`
-	StartMode     string             `json:"start_mode"`
-	Tick          uint64             `json:"tick"`
-	DayNumber     uint64             `json:"day_number"`
-	DayPhase      float64            `json:"day_phase"`
-	Daylight      float64            `json:"daylight"`
-	IsNight       bool               `json:"is_night"`
+	ExperimentID      string             `json:"experiment_id"`
+	Seed              uint64             `json:"seed"`
+	StartMode         string             `json:"start_mode"`
+	Tick              uint64             `json:"tick"`
+	DayNumber         uint64             `json:"day_number"`
+	DayPhase          float64            `json:"day_phase"`
+	Daylight          float64            `json:"daylight"`
+	IsNight           bool               `json:"is_night"`
 	Season            string             `json:"season"`
 	SeasonGrowth      float64            `json:"season_growth"`
 	AmbientCold       float64            `json:"ambient_cold"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
 	Weather           string             `json:"weather"`
-	WeatherFactor float64            `json:"weather_factor"`
-	Width         float64            `json:"width"`
-	Height        float64            `json:"height"`
-	Stats         evolution.Stats    `json:"stats"`
-	FoodZones     []world.Zone       `json:"food_zones"`
-	DangerZones   []world.Zone       `json:"danger_zones"`
-	SafeZones     []world.Zone       `json:"safe_zones"`
-	Obstacles     []world.Zone       `json:"obstacles"`
-	ScentCols     int                `json:"scent_cols"`
-	ScentRows     int                `json:"scent_rows"`
-	ScentHerb     []float32          `json:"scent_herb"`
-	ScentCarr     []float32          `json:"scent_carr"`
-	ScentCarn     []float32          `json:"scent_carn"`
-	Organisms     []OrganismSnapshot `json:"organisms"`
-	Foods         []FoodSnapshot     `json:"foods"`
+	WeatherFactor     float64            `json:"weather_factor"`
+	Width             float64            `json:"width"`
+	Height            float64            `json:"height"`
+	Stats             evolution.Stats    `json:"stats"`
+	FoodZones         []world.Zone       `json:"food_zones"`
+	DangerZones       []world.Zone       `json:"danger_zones"`
+	SafeZones         []world.Zone       `json:"safe_zones"`
+	Obstacles         []world.Zone       `json:"obstacles"`
+	ScentCols         int                `json:"scent_cols"`
+	ScentRows         int                `json:"scent_rows"`
+	ScentHerb         []float32          `json:"scent_herb"`
+	ScentCarr         []float32          `json:"scent_carr"`
+	ScentCarn         []float32          `json:"scent_carn"`
+	Organisms         []OrganismSnapshot `json:"organisms"`
+	Foods             []FoodSnapshot     `json:"foods"`
 }
 
 // OrganismDetail provides full inspectable genome and live activation state for one organism.
@@ -395,7 +389,7 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		for i := range e.organisms {
 			e.orgGrid.Insert(i, e.organisms[i].X, e.organisms[i].Y)
 		}
-		avgHuddle = e.computeAvgHuddleWarmth()
+		avgHuddle = e.computeAvgClusterWarmth()
 	}
 
 	return WorldSnapshot{
@@ -414,20 +408,20 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		AvgHuddleWarmth:   avgHuddle,
 		Weather:           e.world.Weather.String(),
 		WeatherFactor:     e.world.Weather.GrowthFactor(),
-		Width:         e.world.Width,
-		Height:        e.world.Height,
-		Stats:         evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
-		FoodZones:     cloneSlice(e.world.FoodZones),
-		DangerZones:   cloneSlice(e.world.DangerZones),
-		SafeZones:     cloneSlice(e.world.SafeZones),
-		Obstacles:     cloneSlice(e.world.Obstacles),
-		ScentCols:     world.ScentCols,
-		ScentRows:     world.ScentRows,
-		ScentHerb:     cloneSlice(e.world.ScentHerb),
-		ScentCarr:     cloneSlice(e.world.ScentCarr),
-		ScentCarn:     cloneSlice(e.world.ScentCarn),
-		Organisms:     orgs,
-		Foods:         foods,
+		Width:             e.world.Width,
+		Height:            e.world.Height,
+		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
+		FoodZones:         cloneSlice(e.world.FoodZones),
+		DangerZones:       cloneSlice(e.world.DangerZones),
+		SafeZones:         cloneSlice(e.world.SafeZones),
+		Obstacles:         cloneSlice(e.world.Obstacles),
+		ScentCols:         world.ScentCols,
+		ScentRows:         world.ScentRows,
+		ScentHerb:         cloneSlice(e.world.Chemicals[world.ChemCuticle1]),
+		ScentCarr:         cloneSlice(e.world.Chemicals[world.ChemDecay]),
+		ScentCarn:         cloneSlice(e.world.Chemicals[world.ChemCuticle2]),
+		Organisms:         orgs,
+		Foods:             foods,
 	}
 }
 
@@ -450,7 +444,7 @@ func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 				NumOutputs:       organism.NumOutputs,
 				NightVisionFloor: o.NightVisionFloor(),
 				CoverFactor:      e.world.CoverFactor(o.X, o.Y),
-				HuddleWarmth:     e.huddleWarmthAt(idx, o.X, o.Y),
+				HuddleWarmth:     e.clusterWarmthAt(idx, o.X, o.Y),
 				InputNames:       organism.InputNames[:],
 				OutputNames:      organism.OutputNames[:],
 				Genome:           o.Genome.Clone(o.Genome.ID),
@@ -484,6 +478,7 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		Vitality:     o.Vitality(),
 		Stamina:      o.Stamina,
 		Sprinting:    o.Sprinting,
+		Dormancy:     o.Dormancy,
 		Maturity:     o.Maturity,
 		BodySize:     o.Genome.BodySize,
 		Age:          o.Age,
