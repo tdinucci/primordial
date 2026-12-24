@@ -33,17 +33,19 @@ const (
 	eyeAcuitySofteningRad = 0.14
 	eyeAcuityExponent     = 0.72
 
-	// Digestion, mandible bite power, and carcass drop curves.
-	dietDigestionExponent  = 1.38
-	plantEfficiencyMax     = 1.06
-	corpseEfficiencyMax    = 1.45
-	meatEfficiencyMax      = 1.35
-	biteDamageMax          = 116.0
-	biteDamageExponent     = 1.35
-	predatedCorpseBase     = 24.0
-	predatedCorpsePerSize  = 14.0
-	naturalCorpseBase      = 30.0
-	naturalCorpsePerSize   = 24.0
+	// Digestion, mandible bite power, and conserved structural biomass curves.
+	// Trophic transfer stays strictly < 1.0 so cannibalism and corpse-farming
+	// are always thermodynamically net-negative.
+	dietDigestionExponent   = 1.38
+	plantEfficiencyMax      = 1.06
+	corpseEfficiencyMax     = 0.95
+	meatEfficiencyMax       = 1.00
+	biteDamageMax           = 116.0
+	biteDamageExponent      = 1.35
+	bodyBiomassBase         = 36.0 // Structural tissue paid at birth (scales with BodySize^1.30)
+	predationBiomassFrac    = 0.50 // Share of victim structural tissue consumed on a lethal bite
+	naturalCorpseEnergyFrac = 0.50 // Share of remaining energy reserve preserved in a non-predated carcass
+	minReproBiomassMult     = 2.0  // Physical floor: parent must hold >= 2x daughter biomass to divide
 
 	// Locomotion, neural/eye upkeep, and exposed chill stress.
 	speedSmoothingPrev       = 0.60
@@ -189,13 +191,31 @@ func (o *Organism) BiteDamage() float64 {
 	return biteDamageMax * math.Pow(p, biteDamageExponent) * o.bodySize() * metabPower
 }
 
-// CorpseEnergy returns the carcass energy dropped when this organism dies.
+// BodyBiomassForGenome returns the structural body tissue energy required to build an organism
+// of this genome's BodySize (scales identically with MaxEnergy so conservation holds at all sizes).
+func BodyBiomassForGenome(g genetics.Genome) float64 {
+	return bodyBiomassBase * math.Pow(effectiveBodySize(g), bodySizeEnergyExponent)
+}
+
+// BodyBiomass returns this organism's structural tissue energy paid for at birth.
+func (o *Organism) BodyBiomass() float64 {
+	return BodyBiomassForGenome(o.Genome)
+}
+
+// PredationKillBiomass returns the portion of structural tissue consumed directly by a predator
+// on a lethal bite; the remainder drops as a predated carcass.
+func (o *Organism) PredationKillBiomass() float64 {
+	return o.BodyBiomass() * predationBiomassFrac
+}
+
+// CorpseEnergy returns the conserved carcass energy dropped when this organism dies.
+// Predated victims drop only the unconsumed share of their structural tissue; natural deaths
+// drop their full structural tissue plus half of any unspent energy reserve.
 func (o *Organism) CorpseEnergy(killedByPredation bool) float64 {
-	size := o.bodySize()
 	if killedByPredation {
-		return predatedCorpseBase + predatedCorpsePerSize*size
+		return o.BodyBiomass() * (1.0 - predationBiomassFrac)
 	}
-	return naturalCorpseBase + naturalCorpsePerSize*size
+	return o.BodyBiomass() + math.Max(0, o.Energy)*naturalCorpseEnergyFrac
 }
 
 // --- Social Clustering & Chill ---
@@ -342,7 +362,8 @@ func (o *Organism) Feed(amount float64) {
 }
 
 func (o *Organism) effectiveReproThreshold() float64 {
-	return o.Genome.ReproductionThreshold * math.Pow(o.bodySize(), bodySizeEnergyExponent)
+	geneThresh := o.Genome.ReproductionThreshold * math.Pow(o.bodySize(), bodySizeEnergyExponent)
+	return math.Max(geneThresh, o.BodyBiomass()*minReproBiomassMult)
 }
 
 // CanReproduce reports whether this organism has accumulated enough energy to divide.
@@ -350,13 +371,21 @@ func (o *Organism) CanReproduce() bool {
 	return o.Alive && o.Energy >= o.effectiveReproThreshold()
 }
 
-// Reproduce performs asexual reproduction, producing an offspring with a mutated genome and freshly zeroed Brain.
+// Reproduce performs asexual reproduction, paying the daughter's structural biomass up front
+// and splitting the remaining energy reserve with metabolic overhead.
 func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy float64, allowRecurrent bool, rng *rand.Rand) *Organism {
 	childGenome := o.Genome.Clone(childGenomeID)
 	childGenome.Mutate(rng, NumInputs, NumOutputs, allowRecurrent)
 
-	childEnergy := o.Energy * reproChildEnergyFrac
-	o.Energy = math.Max(0, o.Energy-o.Energy*(reproChildEnergyFrac+reproOverheadFrac))
+	childBiomass := BodyBiomassForGenome(childGenome)
+	if childBiomass >= o.Energy {
+		// Parent cannot physically construct a larger mutated body than its own energy reserve.
+		childGenome.BodySize = o.Genome.BodySize
+		childBiomass = BodyBiomassForGenome(childGenome)
+	}
+	remaining := math.Max(0, o.Energy-childBiomass)
+	childEnergy := remaining * reproChildEnergyFrac
+	o.Energy = math.Max(0, remaining*(1.0-reproChildEnergyFrac-reproOverheadFrac))
 	o.Offspring++
 
 	childHeading := wrapAngle(o.Heading + (rng.Float64()*2.0-1.0)*childHeadingJitter)

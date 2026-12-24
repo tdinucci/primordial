@@ -194,3 +194,71 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 			inpChem[organism.InputChemCRight], inpChem[organism.InputChemDRight])
 	}
 }
+
+// Verifies that a closed system of pure carnivores biting each other cannot generate free energy
+// or sustain an indefinite cannibalistic population explosion without plant input.
+func TestCannibalismCannotGenerateFreeEnergy(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 40
+	cfg.World.Height = 40
+	cfg.World.FoodDensity = 0
+	cfg.World.FoodRegrowthRate = 0
+	cfg.Population.InitialSize = 40
+	cfg.Population.InitialEnergy = 180
+	cfg.Population.MaxEnergy = 400
+	cfg.Population.ReproThreshold = 150
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.DangerZones = nil
+	eng.world.Obstacles = nil
+	eng.world.RebuildFoodIndex()
+
+	// Pack pure carnivores together with strong constant bite bias (OutputBite = neuron 22).
+	for i, o := range eng.organisms {
+		o.Genome.Herbivory = 0
+		o.Genome.Carrion = 0
+		o.Genome.Carnivory = 1.0
+		o.Genome.BodySize = 1.35
+		o.Genome.NormalizeDiet()
+		if len(o.Genome.Biases) >= organism.NumInputs+organism.NumOutputs {
+			o.Genome.Biases[organism.NumInputs+organism.OutputBite] = 4.0
+		}
+		if len(o.Brain.Biases) >= organism.NumInputs+organism.NumOutputs {
+			o.Brain.Biases[organism.NumInputs+organism.OutputBite] = 4.0
+		}
+		o.X = 20.0 + float64(i%6)*1.5
+		o.Y = 20.0 + float64(i/6)*1.5
+		o.MaxEnergy = organism.MaxEnergyForGenome(cfg.Population.MaxEnergy, o.Genome)
+		o.Energy = 260
+		o.Brain.PlasticityEnabled = false
+	}
+
+	totalSystemEnergy := func() float64 {
+		sum := 0.0
+		for _, o := range eng.organisms {
+			if o.Alive {
+				sum += o.Energy + o.BodyBiomass()
+			}
+		}
+		for _, f := range eng.world.Foods {
+			sum += f.Energy
+		}
+		return sum
+	}
+
+	initialEnergy := totalSystemEnergy()
+	for tick := 0; tick < 300; tick++ {
+		eng.Step()
+		if cur := totalSystemEnergy(); cur > initialEnergy+1e-6 {
+			t.Fatalf("tick %d: closed cannibal swarm gained free energy (%.2f > initial %.2f, pop=%d)",
+				tick, cur, initialEnergy, len(eng.organisms))
+		}
+	}
+	if predDeaths := eng.nicheCounters[int(organism.NichePredator)].Deaths.Predation; predDeaths == 0 {
+		t.Fatalf("expected active cannibal predation during test, got 0 predation deaths")
+	}
+}

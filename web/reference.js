@@ -572,8 +572,8 @@
       const w = pct / 100;
       const above = clamp((w - 0.05) / 0.95, 0, 1);
       plant.push([pct, Number((Math.pow(above, 1.38) * 1.06).toFixed(2))]);
-      corpse.push([pct, Number((Math.pow(above, 1.38) * 1.45).toFixed(2))]);
-      meat.push([pct, Number((Math.pow(above, 1.38) * 1.35).toFixed(2))]);
+      corpse.push([pct, Number((Math.pow(above, 1.38) * 0.95).toFixed(2))]);
+      meat.push([pct, Number((Math.pow(above, 1.38) * 1.00).toFixed(2))]);
       bite.push([pct, Number((116.0 * Math.pow(above, 1.35)).toFixed(1))]);
       coldSens.push([pct, Number((0.28 + 0.32 * Math.pow(w, 1.40)).toFixed(2))]);
     }

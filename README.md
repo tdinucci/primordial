@@ -47,4 +47,4 @@ go run ./cmd/observer -config configs/baseline.json -addr :8080
 go run ./cmd/primordial -config configs/baseline.json -ticks 5000 -report 500 -record data/runs
 ```
 
-See [docs/project_plan.md](docs/project_plan.md) for the full design and roadmap, and [docs/evolvable_species_design.md](docs/evolvable_species_design.md) for how species and niches work.
+See [docs/project_plan.md](docs/project_plan.md) for the full design and roadmap, [docs/evolvable_species_design.md](docs/evolvable_species_design.md) for how species and niches work, and [docs/discoveries.md](docs/discoveries.md) for evolutionary discoveries and case studies from past runs.

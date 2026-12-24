@@ -48,8 +48,7 @@ const (
 	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
 	clusterWarmthRadius      = 6.0  // Close-proximity radius for social clustering warmth
 	biteReachPadding         = 0.50
-	killBonusPerBodySize     = 26.0
-	biteDrainYieldFrac       = 0.80
+	biteDrainYieldFrac       = 0.85 // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
 	plasticityCoverOffset    = 0.15
 	plasticityRewardDivisor  = 10.0
 	offspringSpawnRadiusMult = 2.05
@@ -387,11 +386,11 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	o.PayBiteCost(effort)
 	killed, drained := target.TakeBiteDamage(damage)
 
-	killBonus := 0.0
+	consumed := drained
 	if killed {
-		killBonus = killBonusPerBodySize * target.Genome.BodySize
+		consumed += target.PredationKillBiomass()
 	}
-	gain := (drained*biteDrainYieldFrac + killBonus) * o.MeatEfficiency()
+	gain := consumed * biteDrainYieldFrac * o.MeatEfficiency()
 	o.Feed(gain)
 }
 

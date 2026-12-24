@@ -322,3 +322,72 @@ func TestMetabolismOpticsAndReproduction(t *testing.T) {
 		t.Fatalf("expected organism above size-scaled threshold to reproduce")
 	}
 }
+
+// Verifies strict conservation of energy across reproduction, predation, and scavenging:
+// neither cannibalism nor corpse-farming can ever produce net free energy at any body size
+// or reproduction threshold.
+func TestTrophicEnergyConservation(t *testing.T) {
+	sizes := []float64{0.5, 1.0, 1.5, 2.5}
+	thresholds := []float64{0.01, 50.0, 175.0}
+
+	for _, sz := range sizes {
+		for _, rth := range thresholds {
+			// Pure predator reproducing at its effective threshold and immediately killing its newborn.
+			predG := genetics.Genome{
+				ID:                    100,
+				NeuronCount:           NumInputs + NumOutputs,
+				Metabolism:            DefaultMetabolism,
+				ReproductionThreshold: rth,
+				VisionAngle:           math.Pi,
+				BodySize:              sz,
+				Herbivory:             0.0,
+				Carrion:               0.0,
+				Carnivory:             1.0,
+			}
+			pred := New(1, 0, 1, 0, 50, 50, 0, 1.0, 280, predG)
+			startE := pred.effectiveReproThreshold()
+			pred.Energy = startE
+			if !pred.CanReproduce() {
+				t.Fatalf("sz=%v rth=%v: expected CanReproduce at effective threshold %v", sz, rth, startE)
+			}
+
+			// Simulate zero-mutation clone division to test worst-case identical-size cannibalism.
+			childBiomass := BodyBiomassForGenome(predG)
+			remaining := math.Max(0, pred.Energy-childBiomass)
+			childE := remaining * reproChildEnergyFrac
+			parentAfter := remaining * (1.0 - reproChildEnergyFrac - reproOverheadFrac)
+			energySpentToCreateChild := startE - parentAfter
+
+			// 1. Exact energy accounting at division.
+			if got := parentAfter + childE + childBiomass; got >= startE {
+				t.Fatalf("sz=%v rth=%v: division created energy: after=%v >= start=%v", sz, rth, got, startE)
+			}
+
+			// 2. Non-lethal bite drain cannot exceed drained energy.
+			if mult := pred.MeatEfficiency(); mult > 1.0 {
+				t.Fatalf("expected MeatEfficiency <= 1.0, got %v", mult)
+			}
+
+			// 3. Lethal cannibalism + scavenging the leftover corpse still loses energy.
+			child := New(2, 1, 1, 1, 51, 50, 0, childE, 280, predG)
+			scavG := predG
+			scavG.Carnivory, scavG.Carrion = 0.0, 1.0
+			scav := New(3, 0, 3, 0, 52, 50, 0, 100, 280, scavG)
+
+			predExtract := (child.Energy + child.PredationKillBiomass()) * pred.MeatEfficiency()
+			corpseExtract := child.CorpseEnergy(true) * scav.CorpseEfficiency()
+			if total := predExtract + corpseExtract; total >= energySpentToCreateChild {
+				t.Fatalf("sz=%v rth=%v: pred+scav extraction (%v) >= birth cost (%v)",
+					sz, rth, total, energySpentToCreateChild)
+			}
+
+			// 4. Starved baby corpse-farming by a pure scavenger loses energy.
+			child.Energy = 0
+			naturalExtract := child.CorpseEnergy(false) * scav.CorpseEfficiency()
+			if naturalExtract >= energySpentToCreateChild {
+				t.Fatalf("sz=%v rth=%v: starved corpse extraction (%v) >= birth cost (%v)",
+					sz, rth, naturalExtract, energySpentToCreateChild)
+			}
+		}
+	}
+}
