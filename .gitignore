@@ -1,6 +1,5 @@
 # Runtime data & local checkpoint queue
-data/*
-!data/.gitkeep
+data/
 
 # Compiled binaries
 /primordial

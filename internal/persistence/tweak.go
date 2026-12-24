@@ -81,8 +81,9 @@ func ProposeNextConfig(
 
 	if trigger == TriggerStagnant {
 		info.Diagnosis = "stagnant_monoculture"
-		info.Reason = "3 consecutive single-niche years with flat traits; tightened plant density and nudged mutation rate up."
-		next.World.FoodDensity *= 0.90
+		info.Reason = "Persistent single-niche monoculture; tightened plant density slightly while keeping regrowth healthy and nudged mutation rate up."
+		next.World.FoodDensity *= 0.92
+		next.World.FoodRegrowthRate *= 1.04
 		next.Evolution.MutationRate *= 1.20
 	} else {
 		deaths := analysis.CollapseDeaths

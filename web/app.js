@@ -1508,8 +1508,14 @@
       wctx.fill();
 
       if (!isDimmed) {
-        wctx.strokeStyle = isSelected ? "#ffffff" : isHighlighted ? "rgba(255, 255, 255, 0.72)" : "rgba(8, 12, 17, 0.65)";
-        wctx.lineWidth = (isSelected ? 1.9 : isHighlighted ? 1.35 : 0.95) / cam.zoom;
+        const armor = o.armor || 0;
+        if (!isSelected && !isHighlighted && armor >= 0.18) {
+          wctx.strokeStyle = `rgba(203, 213, 225, ${Math.min(0.95, 0.30 + armor * 0.65).toFixed(2)})`;
+          wctx.lineWidth = (1.1 + armor * 1.35) / cam.zoom;
+        } else {
+          wctx.strokeStyle = isSelected ? "#ffffff" : isHighlighted ? "rgba(255, 255, 255, 0.72)" : "rgba(8, 12, 17, 0.65)";
+          wctx.lineWidth = (isSelected ? 1.9 : isHighlighted ? 1.35 : 0.95) / cam.zoom;
+        }
         wctx.stroke();
 
         const maxEyeRad = (125 * Math.PI) / 180;
@@ -1771,7 +1777,8 @@
     el.insAge.textContent = `${detail.age.toLocaleString()}t`;
     el.insEnergy.textContent = `${detail.energy.toFixed(0)} / ${detail.max_energy.toFixed(0)}`;
     const bSize = detail.body_size || 1;
-    el.insSize.textContent = `${bSize.toFixed(2)}×`;
+    const armPct = Math.round((detail.armor || 0) * 100);
+    el.insSize.textContent = `${bSize.toFixed(2)}× · Arm ${armPct}%`;
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
     const coneDeg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
     const aimDeg = Math.round(((detail.eye_angle || 0) * 180) / Math.PI);
@@ -1844,7 +1851,7 @@
     move: "Speed: −1 stop/rest · +1 full speed (convex energy cost)",
     thrust: "Speed: −1 stop · +1 full speed",
     turn: "Steering: −1 left (CCW) · +1 right (CW)",
-    bite: "Mandibles: ≥0.05 strikes nearby targets",
+    bite: "Mandibles: ≥0.05 strikes targets in forward jaw cone",
   };
 
   const brainViews = {
@@ -2109,7 +2116,7 @@
     if (kind === "bite") {
       return {
         title: `${name} (Mandibles)`,
-        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 strike nearby organisms (damage scales with Carnivory, BodySize, and arousal); below +0.05 jaws stay idle.`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 snap mandibles inside the ±45° forward jaw cone (spends energy & cooldown even on a miss; armed targets fight back head-on); below +0.05 jaws stay idle.`,
       };
     }
     return {

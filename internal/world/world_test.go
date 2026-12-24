@@ -71,6 +71,11 @@ func TestLineOfSightAndScent(t *testing.T) {
 	if rightAfter[ChemPlant] >= right[ChemPlant] {
 		t.Fatalf("expected chemical plume to decay: before=%v after=%v", right[ChemPlant], rightAfter[ChemPlant])
 	}
+	// Verify spatial diffusion spreads a portion of the plume into neighboring cells.
+	cellW := w.Width / float64(ScentCols)
+	if neighbor := w.ChemicalAt(ChemPlant, 57+cellW, 56); neighbor <= 0 {
+		t.Fatalf("expected ChemPlant to diffuse into adjacent cell, got %v", neighbor)
+	}
 }
 
 // Verifies circular zone hit-testing and smooth interior depth ramping.

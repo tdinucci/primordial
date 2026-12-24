@@ -104,8 +104,8 @@
     for (let i = 0; i <= steps; i++) {
       const sp = i / steps;
       const tick = Math.round(sp * year);
-      const wave = Math.sin(sp * 2 * Math.PI);
-      const seasonGrowth = wave >= 0 ? 1.0 + 0.50 * wave : 1.0 + 0.70 * wave;
+      const wave = Math.sin((sp - 0.125) * 2 * Math.PI);
+      const seasonGrowth = wave >= 0 ? 1.0 + 0.50 * wave : 1.0 + 0.52 * wave;
       const gMild = Math.max(0.22, seasonGrowth * 1.00);
       const gRain = Math.max(0.22, seasonGrowth * 1.65);
       const gDrought = Math.max(0.22, seasonGrowth * 0.42);
@@ -336,8 +336,11 @@
     }
     const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
     const sizeHeatLoss = Math.pow(size, -0.80);
-    const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.45);
-    const coldExposure = 0.18 * sizeHeatLoss * coldStress * (1.0 - cover) * clusterShield;
+    const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.65);
+    let coldExposure = 0.26 * sizeHeatLoss * coldStress * (1.0 - 0.70 * cover) * clusterShield;
+    if (rest > 0) {
+      coldExposure *= 1.0 - rest * (1.0 - 0.05);
+    }
     const moveCost = 0.25 * Math.pow(speedRatio, 2.5);
     const cost = metab + coldExposure + brainCost + eyeCost + moveCost;
     return { cost, bioAgePerTick: cost + ageDrip };
@@ -353,7 +356,7 @@
 
     const dayForage = tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 });
     const nightDiapause = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.68 });
-    const cluster6Warmth = 0.45 * (4.8 / (4.8 + 3.0)); // ~6 close neighbors (~27.7% chill savings)
+    const cluster6Warmth = 0.65 * (4.5 / (4.5 + 1.5)); // ~6 close neighbors (~48.8% chill savings)
 
     const regimes = [
       { label: "Winter Diapause\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
@@ -571,11 +574,11 @@
     for (let pct = 0; pct <= 100; pct += 2) {
       const w = pct / 100;
       const above = clamp((w - 0.05) / 0.95, 0, 1);
-      plant.push([pct, Number((Math.pow(above, 1.38) * 1.06).toFixed(2))]);
-      corpse.push([pct, Number((Math.pow(above, 1.38) * 0.95).toFixed(2))]);
-      meat.push([pct, Number((Math.pow(above, 1.38) * 1.00).toFixed(2))]);
-      bite.push([pct, Number((116.0 * Math.pow(above, 1.35)).toFixed(1))]);
-      coldSens.push([pct, Number((0.28 + 0.32 * Math.pow(w, 1.40)).toFixed(2))]);
+      plant.push([pct, Number((Math.pow(above, 1.15) * 1.06).toFixed(2))]);
+      corpse.push([pct, Number((Math.pow(above, 1.00) * 0.95).toFixed(2))]);
+      meat.push([pct, Number((Math.pow(above, 0.85) * 1.00).toFixed(2))]);
+      bite.push([pct, Number((116.0 * Math.pow(above, 0.82)).toFixed(1))]);
+      coldSens.push([pct, Number((0.05 + 0.95 * Math.pow(1 - w, 3.0)).toFixed(2))]);
     }
 
     ch.setOption({
@@ -681,10 +684,11 @@
     const traits = [
       ["Metabolism", "0.24", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
       ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
+      ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: cuts incoming bite damage (up to 65%) and cold drain (25%), paid for by +45% birth biomass, -30% speed, -20% turn rate, and +45% move burn."],
       ["VisionAngle", "70° – 120° / eye", "0° – 140° / eye", "2.0× rate, σ = 12.6°", "Per-eye diffraction-limited cone width: narrower cones boost range & cut upkeep; 0° evolves blind eyes."],
       ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
-      ["Herbivory / Carrion / Carnivory", "0.78 / 0.12 / 0.10", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves and mandible bite power."],
+      ["Herbivory / Carrion / Carnivory", "0.72 / 0.15 / 0.13", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves and mandible bite power."],
       ["ReproductionThreshold", "175", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division."],
       ["MutationRate", "config (0.02)", "10⁻⁴ – 1.0", "0.5× rate, ±15% log-normal", "Self-evolving evolvability gene bounded only by physical DNA copy noise and probability ≤ 1."],
       ["LearningRate", "0.01", "≥ 0 (uncapped)", "σ = 0.005", "Hebbian plasticity gain with smooth homeostatic synaptic damping."],

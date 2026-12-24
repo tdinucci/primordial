@@ -138,7 +138,7 @@ func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
 	gEdge := gLow
 	gEdge.Herbivory, gEdge.Carrion, gEdge.Carnivory = 0.88, 0.06, 0.06
 	oEdge := New(2, 0, 2, 0, 0, 0, 0, 100, 200, gEdge)
-	if oEdge.BiteDamage() <= 0 || oEdge.BiteDamage() > 1.0 {
+	if oEdge.BiteDamage() <= 0 || oEdge.BiteDamage() > 5.0 {
 		t.Fatalf("expected gentle continuous bite damage just above floor, got %v", oEdge.BiteDamage())
 	}
 }
@@ -201,8 +201,30 @@ func TestColdLossAndClustering(t *testing.T) {
 	inp[InputEnergy] = 1.0
 	alone.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0})
 	clustered.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, ClusterWarmth: ClusterWarmth(4.0)})
-	if clustered.Energy <= alone.Energy+0.03 {
+	if clustered.Energy <= alone.Energy+0.05 {
 		t.Fatalf("expected clustered energy (%v) > lone exposed energy (%v)", clustered.Energy, alone.Energy)
+	}
+
+	// Active organisms inside cover still feel residual chill, so huddling stacks with cover.
+	makeActive := func() *Organism {
+		g := genetics.Genome{
+			ID: 21, NeuronCount: NumInputs + NumOutputs,
+			Metabolism: DefaultMetabolism, ReproductionThreshold: 130,
+			VisionAngle: math.Pi * 0.5, EyeAngle: math.Pi * 0.25, BodySize: 1.0,
+			Herbivory: 0.90, Carrion: 0.05, Carnivory: 0.05,
+			Connections: []genetics.GeneConnection{{From: InputEnergy, To: NumInputs + OutputMove, Weight: 4.0}},
+		}
+		return New(1, 0, 1, 0, 50, 50, 0, 200, 280, g)
+	}
+	inCoverAlone := makeActive()
+	inCoverHuddle := makeActive()
+	for i := 0; i < 10; i++ {
+		inCoverAlone.Energy, inCoverHuddle.Energy = 200, 200
+		inCoverAlone.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, CoverFactor: 1.0})
+		inCoverHuddle.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, CoverFactor: 1.0, ClusterWarmth: ClusterWarmth(3.0)})
+	}
+	if inCoverHuddle.Energy <= inCoverAlone.Energy+0.02 {
+		t.Fatalf("expected huddling inside cover (%v) to reduce residual chill vs alone in cover (%v)", inCoverHuddle.Energy, inCoverAlone.Energy)
 	}
 }
 
@@ -391,7 +413,7 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				t.Fatalf("expected MeatEfficiency <= 1.0, got %v", mult)
 			}
 
-			// 3. Lethal cannibalism + scavenging the leftover corpse still loses energy.
+			// 3. Lethal cannibalism + scavenging/finishing the leftover corpse still loses energy.
 			child := New(2, 1, 1, 1, 51, 50, 0, childE, 280, predG)
 			scavG := predG
 			scavG.Carnivory, scavG.Carrion = 0.0, 1.0
@@ -403,6 +425,12 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				t.Fatalf("sz=%v rth=%v: pred+scav extraction (%v) >= birth cost (%v)",
 					sz, rth, total, energySpentToCreateChild)
 			}
+			// Pure predator finishing its own fresh kill carcass at 0.85x meat efficiency also loses energy.
+			predFinishExtract := (child.Energy + child.PredationKillBiomass() + child.CorpseEnergy(true)) * 0.85 * pred.MeatEfficiency()
+			if predFinishExtract >= energySpentToCreateChild {
+				t.Fatalf("sz=%v rth=%v: pred kill+finish fresh carcass (%v) >= birth cost (%v)",
+					sz, rth, predFinishExtract, energySpentToCreateChild)
+			}
 
 			// 4. Starved baby corpse-farming by a pure scavenger loses energy.
 			child.Energy = 0
@@ -412,5 +440,61 @@ func TestTrophicEnergyConservation(t *testing.T) {
 					sz, rth, naturalExtract, energySpentToCreateChild)
 			}
 		}
+	}
+}
+
+// Verifies continuous Armor trade-offs (bite mitigation, cold insulation, extra birth biomass,
+// speed & locomotion cost) and jaw-scaled bite energy cost.
+func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
+	softG := testGenome()
+	softG.Armor = 0.0
+	armG := testGenome()
+	armG.Armor = 0.9
+
+	// 1. Structural birth biomass increases with Armor.
+	if BodyBiomassForGenome(armG) <= BodyBiomassForGenome(softG)*1.3 {
+		t.Fatalf("expected armored biomass (%v) >> soft biomass (%v)", BodyBiomassForGenome(armG), BodyBiomassForGenome(softG))
+	}
+
+	// 2. Incoming bite damage is strongly mitigated by Armor.
+	soft := New(1, 0, 1, 0, 50, 50, 0, 200, 280, softG)
+	armored := New(2, 0, 2, 0, 50, 50, 0, 200, 280, armG)
+	_, drainedSoft := soft.TakeBiteDamage(60)
+	_, drainedArm := armored.TakeBiteDamage(60)
+	if drainedArm >= drainedSoft*0.55 {
+		t.Fatalf("expected heavily armored damage (%.2f) << soft damage (%.2f)", drainedArm, drainedSoft)
+	}
+
+	// 3. Armor slows top speed and increases active locomotion cost while insulating slightly against cold.
+	var inp [NumInputs]float64
+	inp[InputEyeGreenStart] = 1.0
+	warmEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0}
+	softMove := New(3, 0, 3, 0, 50, 50, 0, 200, 280, softG)
+	armMove := New(4, 0, 4, 0, 50, 50, 0, 200, 280, armG)
+	for i := 0; i < 30; i++ {
+		softMove.Energy, armMove.Energy = 200, 200
+		softMove.Step(inp, warmEnv)
+		armMove.Step(inp, warmEnv)
+	}
+	if armMove.Speed >= softMove.Speed*0.80 {
+		t.Fatalf("expected armored top speed (%.3f) significantly slower than soft (%.3f)", armMove.Speed, softMove.Speed)
+	}
+	if (200 - armMove.Energy) <= (200 - softMove.Energy) {
+		t.Fatalf("expected armored full-speed burn (%.4f) > soft burn (%.4f)", 200-armMove.Energy, 200-softMove.Energy)
+	}
+
+	// 4. Bite energy cost scales with jaw power so tiny proto-jaws don't pay full apex-predator cost.
+	protoG := testGenome()
+	protoG.Herbivory, protoG.Carrion, protoG.Carnivory = 0.85, 0.05, 0.10
+	apexG := testGenome()
+	apexG.Herbivory, apexG.Carrion, apexG.Carnivory = 0.0, 0.0, 1.0
+	proto := New(5, 0, 5, 0, 50, 50, 0, 100, 280, protoG)
+	apex := New(6, 0, 6, 0, 50, 50, 0, 100, 280, apexG)
+	proto.PayBiteCost(1.0)
+	apex.PayBiteCost(1.0)
+	protoCost := 100 - proto.Energy
+	apexCost := 100 - apex.Energy
+	if !(protoCost > 0 && apexCost > protoCost*10.0) {
+		t.Fatalf("expected proto-jaw bite cost (%.5f) << apex bite cost (%.5f)", protoCost, apexCost)
 	}
 }

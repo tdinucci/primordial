@@ -20,8 +20,10 @@ const (
 
 	// CorpseDecayTicks is the accumulated decay age at which an uneaten carcass decomposes.
 	// Warm corpses advance +4/tick (450t in Summer), slowing smoothly down to +1/tick (1,800t frozen in Winter).
+	// Fresh carcasses stay clean for CorpseSpoilStartAge decay units (180t in peak Summer, 720t in Winter)
+	// before rotting begins, giving predators time to finish eating a fresh kill.
 	CorpseDecayTicks       = 1800
-	CorpseSpoilStartAge    = 300
+	CorpseSpoilStartAge    = 720
 	corpseSpoilWarmFloor   = 0.35
 	corpseDecayStepWarm    = 4.0
 	corpseDecayStepColdSub = 3.0
@@ -37,7 +39,7 @@ const (
 	weatherMildGrowthFactor    = 1.00
 	weatherRainGrowthFactor    = 1.65
 	weatherDroughtGrowthFactor = 0.42
-	weatherSeasonGrowthMin     = 0.30
+	weatherSeasonGrowthMin     = 0.48
 	weatherSeasonGrowthMax     = 1.50
 	weatherRainChanceMin       = 0.14
 	weatherRainChanceSpan      = 0.22
@@ -62,18 +64,19 @@ const (
 	obstacleRadiusMinFrac    = 0.024
 	obstacleRadiusSpanFrac   = 0.028
 
-	// Oasis fertility dynamics: seasonal bloom waves rotate across oases so foragers must migrate.
+	// Oasis fertility dynamics: seasonal bloom waves rotate across oases and overgrazed patches
+	// dry down before recovering, rewarding migration across open ground.
 	oasisInitFertMin       = 0.55
 	oasisInitFertSpan      = 0.45
-	oasisFertFloor         = 0.25
+	oasisFertFloor         = 0.15
 	oasisRadiusBase        = 0.50
 	oasisRadiusSpan        = 0.50
 	oasisDroughtDrain      = 0.00025
 	oasisDormantDrain      = 0.00045
-	oasisFertRecoveryRate  = 0.00180
+	oasisFertRecoveryRate  = 0.00340
 	oasisBloomMinFactor    = 0.15
 	oasisBloomSpanFactor   = 2.60
-	oasisSpawnDepletion    = 0.0015
+	oasisSpawnDepletion    = 0.0019
 	rainMoistureMultiplier = 2.4
 
 	// Ephemeral danger zone lifecycle.
@@ -86,8 +89,8 @@ const (
 	// Chemical emissions from plants and carcasses.
 	plantScentBase     = 0.004
 	plantScentDayAdd   = 0.008
-	corpseScentMin     = 0.004
-	corpseScentWarmAdd = 0.008
+	corpseScentMin     = 0.012
+	corpseScentWarmAdd = 0.010
 
 	// Food spawning, aging, decomposition, and logistic regrowth.
 	plantAgeStepNormal         = 1
@@ -111,7 +114,7 @@ const (
 	regrowthFertStockWeight    = 0.65
 	regrowthPlantStockWeight   = 1.05
 	regrowthDaylightScale      = 1.9
-	minCombinedClimateGrowth   = 0.22 // Prevents Winter + Drought compounding into a total food wipeout
+	minCombinedClimateGrowth   = 0.30 // Prevents Winter + Drought compounding into a total food wipeout
 )
 
 // WeatherKind represents the stochastic global weather regime.
@@ -203,6 +206,7 @@ type World struct {
 	Obstacles   []Zone
 
 	Chemicals     [NumChemicals][]float32
+	scentScratch  []float32
 	Foods         []Food
 	NextFoodID    uint64
 	RegrowthAccum float64
@@ -239,6 +243,7 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 	for c := 0; c < NumChemicals; c++ {
 		w.Chemicals[c] = make([]float32, ScentCols*ScentRows)
 	}
+	w.scentScratch = make([]float32, ScentCols*ScentRows)
 
 	w.initTerrainAndZones(rng)
 
@@ -490,6 +495,37 @@ func (w *World) NearestFoodByKind(x, y, maxRange float64, wantCorpse bool) (idx 
 	return idx, dx, dy, dist
 }
 
+// NearestCorpse finds the closest active carcass within maxRange. When freshOnly is true,
+// only unspoiled carcasses (Age <= CorpseSpoilStartAge) are considered.
+func (w *World) NearestCorpse(x, y, maxRange float64, freshOnly bool) (idx int, dx, dy, dist float64) {
+	idx = -1
+	bestDistSq := maxRange * maxRange
+	rangeSq := bestDistSq
+
+	w.foodGrid.VisitRange(x, y, maxRange, func(i int) {
+		f := w.Foods[i]
+		if f.Energy <= 0 || !f.Corpse {
+			return
+		}
+		if freshOnly && f.Age > CorpseSpoilStartAge {
+			return
+		}
+		fdx, fdy := w.Delta(x, y, f.X, f.Y)
+		d2 := fdx*fdx + fdy*fdy
+		if d2 <= rangeSq && (d2 < bestDistSq || (d2 == bestDistSq && (idx < 0 || f.ID < w.Foods[idx].ID))) {
+			bestDistSq = d2
+			idx = i
+			dx = fdx
+			dy = fdy
+		}
+	})
+
+	if idx >= 0 {
+		dist = math.Sqrt(bestDistSq)
+	}
+	return idx, dx, dy, dist
+}
+
 // VisitFoodInRange invokes fn for every active plant or corpse within maxRange of (x, y).
 func (w *World) VisitFoodInRange(x, y, maxRange float64, fn func(Food)) {
 	if maxRange <= 0 {
@@ -548,7 +584,8 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 		}
 		if f.Corpse {
 			warmth := 1.0 - clamp(ambientCold, 0, 1)
-			w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth)
+			spoilage := CorpseSpoilage(f.Age, ambientCold)
+			w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth*spoilage)
 			f.Age += corpseAgeStep
 			if f.Age >= CorpseDecayTicks {
 				w.enrichNearbyFoodZones(f.X, f.Y, corpseFertilityRadiusScale, corpseFertilityBonus)

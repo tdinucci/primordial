@@ -354,7 +354,7 @@ func TestCorpseExposureIllnessAndScavengerResistance(t *testing.T) {
 	})
 	eng.world.RebuildFoodIndex()
 
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 60; i++ {
 		eng.handleCorpseExposure(herb, 0.0)
 		eng.handleCorpseExposure(scav, 0.0)
 	}
@@ -375,5 +375,223 @@ func TestCorpseExposureIllnessAndScavengerResistance(t *testing.T) {
 	if herb.Alive || herb.DeathCause != organism.DeathIllness {
 		t.Fatalf("expected ill organism with depleted energy to die of DeathIllness, got alive=%v cause=%v",
 			herb.Alive, herb.DeathCause)
+	}
+}
+
+// Verifies directional forward jaw cone, rear offspring spawning (neither parent nor newborn
+// starts inside the other's jaw cone), and predators finishing fresh carcasses while ignoring rotten ones.
+func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.World.FoodRegrowthRate = 0
+	cfg.Population.InitialSize = 3
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.DangerZones = nil
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+
+	pred := eng.organisms[0]
+	pred.Genome.Herbivory, pred.Genome.Carrion, pred.Genome.Carnivory = 0.05, 0.05, 0.90
+	pred.Genome.BodySize = 1.0
+	pred.X, pred.Y, pred.Heading = 50, 50, 0
+	pred.Energy = 120
+	pred.BiteEffort = 1.0
+	pred.AttackCooldown = 0
+
+	// 1. Targets behind (-180°) or on flank (+90°) are outside the forward jaw cone.
+	behind := eng.organisms[1]
+	behind.X, behind.Y = 48.0, 50.0
+	flank := eng.organisms[2]
+	flank.X, flank.Y = 50.0, 52.0
+	eng.rebuildOrganismGrid()
+
+	if idx, ok := eng.nearestBiteTarget(0, pred); ok {
+		t.Fatalf("expected targets behind/flanking predator not to be biteable, got idx=%d", idx)
+	}
+
+	// Moving target in front (+30°) brings it into the forward jaw cone; lethal bite drops fresh carcass.
+	flank.X = 50.0 + 2.0*math.Cos(math.Pi/6.0)
+	flank.Y = 50.0 + 2.0*math.Sin(math.Pi/6.0)
+	flank.Energy = 20.0
+	eng.rebuildOrganismGrid()
+
+	eng.handlePredation(0, pred)
+	if flank.Alive {
+		t.Fatalf("expected forward target inside jaw cone to be killed by predator")
+	}
+	eng.reapDeadOrganisms()
+	eng.world.RebuildFoodIndex()
+	if len(eng.world.Foods) != 1 || !eng.world.Foods[0].Corpse {
+		t.Fatalf("expected lethal bite to leave 1 fresh carcass, got %+v", eng.world.Foods)
+	}
+
+	// 2. Predator can finish eating the fresh carcass (Age <= CorpseSpoilStartAge) with zero illness,
+	//    even when a closer rotting carcass is also nearby; pure predator ignores rotten carcasses alone.
+	pred.X, pred.Y = eng.world.Foods[0].X, eng.world.Foods[0].Y
+	pred.Energy = 100
+	eng.world.Foods = append(eng.world.Foods, world.Food{
+		ID: 999, X: pred.X, Y: pred.Y, Energy: 30, Corpse: true, Age: world.CorpseSpoilStartAge + 200,
+	})
+	eng.world.RebuildFoodIndex()
+
+	eng.handleForaging(pred, 0.0)
+	if pred.Energy <= 100 {
+		t.Fatalf("expected predator to finish eating fresh carcass, got energy=%.2f", pred.Energy)
+	}
+	if pred.Illness != 0 {
+		t.Fatalf("expected eating fresh carcass to cause zero illness, got %.3f", pred.Illness)
+	}
+	// The rotting carcass should remain untouched by the pure predator.
+	if eng.world.Foods[1].Energy <= 0 {
+		t.Fatalf("expected pure predator to ignore rotting carcass, got energy=%.2f", eng.world.Foods[1].Energy)
+	}
+
+	// 3. Rear offspring spawning: neither parent nor newborn starts inside the other's forward jaw cone.
+	pred.X, pred.Y, pred.Heading = 50, 50, 0.7
+	pred.Energy = pred.MaxEnergy
+	eng.organisms = []*organism.Organism{pred}
+	eng.newborns = eng.newborns[:0]
+	child := eng.spawnOffspring(pred)
+	eng.organisms = append(eng.organisms, child)
+	eng.rebuildOrganismGrid()
+
+	if _, ok := eng.nearestBiteTarget(0, pred); ok {
+		t.Fatalf("expected newborn spawned behind parent to be outside parent's forward jaw cone")
+	}
+	if _, ok := eng.nearestBiteTarget(1, child); ok {
+		t.Fatalf("expected parent to be outside newborn's forward jaw cone")
+	}
+}
+
+// Verifies physical bite whiff cost/cooldown and armed defensive counter-injury
+// (head-on predator clash is net-negative and painful; rear ambush and unarmed herbivores inflict zero retaliation).
+func TestBiteWhiffCostAndArmedDefensiveRetaliation(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.World.FoodRegrowthRate = 0
+	cfg.Population.InitialSize = 3
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.DangerZones = nil
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+
+	pred := eng.organisms[0]
+	pred.Genome.Herbivory, pred.Genome.Carrion, pred.Genome.Carnivory = 0.0, 0.0, 1.0
+	pred.Genome.BodySize = 1.0
+	pred.MaxEnergy = organism.MaxEnergyForGenome(cfg.Population.MaxEnergy, pred.Genome)
+	pred.X, pred.Y, pred.Heading = 50, 50, 0
+	pred.Energy = 180
+	pred.BiteEffort = 1.0
+	pred.AttackCooldown = 0
+
+	// 1. Whiffing on empty air pays lighter energy and triggers a short whiff cooldown.
+	eng.organisms[1].X, eng.organisms[1].Y = 80, 80
+	eng.organisms[2].X, eng.organisms[2].Y = 90, 90
+	eng.rebuildOrganismGrid()
+
+	eng.handlePredation(0, pred)
+	if pred.AttackCooldown != organism.BiteWhiffCooldownTicks {
+		t.Fatalf("expected whiffed bite to trigger whiff cooldown %d, got %d", organism.BiteWhiffCooldownTicks, pred.AttackCooldown)
+	}
+	whiffCost := 180 - pred.Energy
+	if whiffCost <= 0 || whiffCost >= organism.BiteEnergyCost*0.5 {
+		t.Fatalf("expected whiffed bite to spend lighter energy, got %.4f", whiffCost)
+	}
+
+	// 2. Biting an unarmed herbivore head-on inflicts zero defensive retaliation and zero pain.
+	herb := eng.organisms[1]
+	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 1.0, 0.0, 0.0
+	herb.Genome.BodySize = 1.0
+	herb.X, herb.Y, herb.Heading = 52.0, 50.0, math.Pi
+	herb.Energy = 200
+	pred.Energy = 140
+	pred.Pain = 0
+	pred.AttackCooldown = 0
+	eng.rebuildOrganismGrid()
+
+	eng.handlePredation(0, pred)
+	if pred.Pain != 0 {
+		t.Fatalf("expected biting unarmed herbivore to cause 0 pain, got %.3f", pred.Pain)
+	}
+	if pred.Energy <= 140 {
+		t.Fatalf("expected biting herbivore to yield net energy gain, got %.2f", pred.Energy)
+	}
+
+	// 3. Biting an equally armed healthy predator head-on causes heavy counter-injury, pain, and net energy loss.
+	rival := eng.organisms[2]
+	rival.Genome.Herbivory, rival.Genome.Carrion, rival.Genome.Carnivory = 0.0, 0.0, 1.0
+	rival.Genome.BodySize = 1.0
+	rival.MaxEnergy = organism.MaxEnergyForGenome(cfg.Population.MaxEnergy, rival.Genome)
+	rival.X, rival.Y, rival.Heading = 52.0, 50.0, math.Pi // Facing predator head-on
+	rival.Energy = 200
+	herb.X, herb.Y = 80, 80
+	pred.Energy = 160
+	pred.Pain = 0
+	pred.AttackCooldown = 0
+	eng.rebuildOrganismGrid()
+
+	eng.handlePredation(0, pred)
+	if pred.Pain <= 0.5 {
+		t.Fatalf("expected head-on clash with armed predator to spike pain, got %.3f", pred.Pain)
+	}
+	if pred.Energy >= 160 {
+		t.Fatalf("expected head-on clash with equally armed healthy predator to be net-negative, got %.2f", pred.Energy)
+	}
+
+	// 4. Ambushing the same armed predator from directly behind inflicts zero counter-injury.
+	rival.Heading = 0 // Facing away from predator
+	rival.Energy = 200
+	pred.Energy = 140
+	pred.Pain = 0
+	pred.AttackCooldown = 0
+	eng.rebuildOrganismGrid()
+
+	eng.handlePredation(0, pred)
+	if pred.Pain != 0 {
+		t.Fatalf("expected pure rear ambush to incur 0 counter-injury pain, got %.3f", pred.Pain)
+	}
+	if pred.Energy <= 140 {
+		t.Fatalf("expected rear ambush to yield net energy gain, got %.2f", pred.Energy)
+	}
+}
+
+// Verifies seasonal climate phase aligns peak warmth/growth to mid-Summer and deepest cold to mid-Winter.
+func TestSeasonalClimatePhaseAlignment(t *testing.T) {
+	const (
+		dayCycle    = 400
+		seasonCycle = 32000
+	)
+	// Noon (tick % 400 == 100) near mid-Summer (phase ~0.375 -> tick 12100) and mid-Winter (phase ~0.875 -> tick 28100).
+	_, _, _, _, sumName, _, sumGrowth, sumCold := ClimateAtTick(12100, dayCycle, seasonCycle)
+	_, _, _, _, winName, _, winGrowth, winCold := ClimateAtTick(28100, dayCycle, seasonCycle)
+	if sumName != "Summer" || winName != "Winter" {
+		t.Fatalf("expected Summer/Winter at ticks 12100/28100, got %s/%s", sumName, winName)
+	}
+	if sumGrowth < 1.49 || sumCold > 0.02 {
+		t.Fatalf("expected peak warmth/growth at mid-Summer, got growth=%.3f cold=%.3f", sumGrowth, sumCold)
+	}
+	if winGrowth > 0.49 || winCold < 0.64 {
+		t.Fatalf("expected deepest cold/min growth at mid-Winter, got growth=%.3f cold=%.3f", winGrowth, winCold)
+	}
+	// Late Summer (tick 15300, phase ~0.478) should still be warmer/higher-growth than mid-Autumn (tick 20100, phase ~0.628).
+	_, _, _, _, lateSum, _, lateSumGrowth, lateSumCold := ClimateAtTick(15300, dayCycle, seasonCycle)
+	_, _, _, _, midAut, _, midAutGrowth, midAutCold := ClimateAtTick(20100, dayCycle, seasonCycle)
+	if lateSum != "Summer" || midAut != "Autumn" || lateSumGrowth <= midAutGrowth || lateSumCold >= midAutCold {
+		t.Fatalf("expected late Summer (%s g=%.2f c=%.2f) warmer than mid Autumn (%s g=%.2f c=%.2f)",
+			lateSum, lateSumGrowth, lateSumCold, midAut, midAutGrowth, midAutCold)
 	}
 }

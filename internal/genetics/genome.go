@@ -39,6 +39,7 @@ const (
 	bodySizeDistanceWeight  = 0.5
 	visionFOVDistanceWeight = 0.4
 	eyeAngleDistanceWeight  = 0.4
+	armorDistanceWeight     = 0.4
 
 	// Synapse weight and neuron bias mutation parameters (unbounded; tanh naturally saturates).
 	weightMutateRateScale = 4.0
@@ -78,6 +79,11 @@ const (
 
 	bodySizeRateScale = 1.5
 	bodySizeLogStdDev = 0.06
+
+	armorRateScale = 1.5
+	armorStdDev    = 0.06
+	initArmorMin   = 0.02
+	initArmorMax   = 0.14
 
 	scentProfileRateScale = 2.0
 	scentProfileStdDev    = 0.08
@@ -129,6 +135,7 @@ type Genome struct {
 	VisionAngle           float64          `json:"vision_angle"`  // Per-eye cone width in radians [0, MaxVisionAngle] (0 = blind)
 	EyeAngle              float64          `json:"eye_angle"`     // Outward eye-axis angle from straight ahead [0, MaxEyeAngle]
 	BodySize              float64          `json:"body_size"`     // Relative body size (>0, bounded naturally by allometry)
+	Armor                 float64          `json:"armor,omitempty"` // Continuous carapace/shell investment [0, 1]
 	ScentProfile          float64          `json:"scent_profile"` // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
 	Herbivory             float64          `json:"herbivory"`     // Plant digestion affinity (H+C+P = 1)
 	Carrion               float64          `json:"carrion"`      // Corpse digestion affinity (H+C+P = 1)
@@ -166,6 +173,7 @@ func NewInitial(
 		VisionAngle:           randRange(rng, initVisionAngleMin, initVisionAngleMax),
 		EyeAngle:              randRange(rng, initEyeAngleMin, initEyeAngleMax),
 		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
+		Armor:                 randRange(rng, initArmorMin, initArmorMax),
 		ScentProfile:          randRange(rng, initScentProfileMin, initScentProfileMax),
 		Herbivory:             defaultHerbivory,
 		Carrion:               defaultCarrion,
@@ -292,7 +300,8 @@ func (g Genome) GenomeDistance(other Genome) float64 {
 	sizeDist := math.Abs(math.Log(sa / sb))
 	fovDist := math.Abs(g.VisionAngle-other.VisionAngle) / MaxVisionAngle
 	eyeDist := math.Abs(g.EyeAngle-other.EyeAngle) / MaxEyeAngle
-	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight + eyeDist*eyeAngleDistanceWeight
+	armorDist := math.Abs(g.Armor - other.Armor)
+	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight + eyeDist*eyeAngleDistanceWeight + armorDist*armorDistanceWeight
 }
 
 // Clone returns an independent deep copy of the genome with a new ID.
@@ -329,6 +338,9 @@ func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 		if !allowRecurrent && !isFeedForward(c.From, c.To, numInputs, numOutputs) {
 			return fmt.Errorf("connection %d (%d -> %d) is recurrent while recurrence is disabled", i, c.From, c.To)
 		}
+	}
+	if isInvalidNonNeg(g.Armor) || g.Armor > 1.0 {
+		return fmt.Errorf("invalid armor value %v (must be in [0, 1])", g.Armor)
 	}
 	if isInvalidNonNeg(g.Herbivory) || isInvalidNonNeg(g.Carrion) || isInvalidNonNeg(g.Carnivory) {
 		return fmt.Errorf("invalid diet values (H=%v C=%v P=%v)", g.Herbivory, g.Carrion, g.Carnivory)
@@ -413,6 +425,9 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 			g.BodySize = 1.0
 		}
 		g.BodySize = math.Max(minPositiveTrait, g.BodySize*math.Exp(rng.NormFloat64()*bodySizeLogStdDev))
+	}
+	if rng.Float64() < rate*armorRateScale {
+		g.Armor = clamp(g.Armor+rng.NormFloat64()*armorStdDev, 0, 1)
 	}
 	if rng.Float64() < rate*scentProfileRateScale {
 		g.ScentProfile = clamp(g.ScentProfile+rng.NormFloat64()*scentProfileStdDev, 0, 1)

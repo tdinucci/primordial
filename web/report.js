@@ -908,12 +908,14 @@
         series: [
           lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#7dd3fc", { width: 1.8, area: "rgba(125, 211, 252, 0.14)" }),
           lineSeries("Cluster Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#fb7185", { width: 1.8 }),
+          lineSeries("Avg Armor %", rows.map((r) => [r.tick, Number(((r.avg_armor || 0) * 100).toFixed(1))]), "#94a3b8", { width: 1.6, dash: true }),
           lineSeries("Avg Body Size", rows.map((r) => [r.tick, Number((r.avg_body_size || 1).toFixed(2))]), "#34d399", { yAxisIndex: 1, width: 1.5, dash: true }),
           lineSeries("Swarm Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.6 }),
         ],
         tooltipFmt: (name, val, r) => {
           if (name === "% In Cover") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_cover : 0)})`;
           if (name === "Cluster Warmth %") return `+${Number(val).toFixed(1)}% chill saved`;
+          if (name === "Avg Armor %") return `${Number(val).toFixed(1)}% carapace`;
           if (name === "Avg Body Size") {
             const aim = r && r.avg_eye_angle_deg ? ` @ ±${Math.round(r.avg_eye_angle_deg)}°` : "";
             return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°${aim})`;

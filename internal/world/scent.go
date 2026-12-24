@@ -22,10 +22,11 @@ const (
 	ScentCols = 104
 	ScentRows = 64
 
-	scentDecayFloor = 0.002
-	scentDecayRate  = 0.968
-	antennaAngleRad = 0.65 // Left/right antenna spread from heading (~37 deg each side)
-	antennaReach    = 9.0  // Sampling distance ahead-left / ahead-right
+	scentDecayFloor    = 0.002
+	scentDecayRate     = 0.968
+	scentDiffusionRate = 0.10 // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
+	antennaAngleRad    = 0.65 // Left/right antenna spread from heading (~37 deg each side)
+	antennaReach       = 9.0  // Sampling distance ahead-left / ahead-right
 )
 
 func (w *World) scentCell(x, y float64) int {
@@ -53,17 +54,47 @@ func (w *World) DepositChemical(chem int, x, y, amount float64) {
 	grid[idx] = float32(math.Min(1.0, float64(grid[idx])+amount))
 }
 
-// DecayChemicals evaporates all chemical plumes smoothly each tick.
+// DecayChemicals diffuses and evaporates all chemical plumes smoothly across the toroidal grid.
 func (w *World) DecayChemicals() {
+	const n = ScentCols * ScentRows
+	if len(w.scentScratch) != n {
+		w.scentScratch = make([]float32, n)
+	}
+	const (
+		selfWeight     = float32((1.0 - scentDiffusionRate) * scentDecayRate)
+		neighborWeight = float32((scentDiffusionRate * 0.25) * scentDecayRate)
+		floor          = float32(scentDecayFloor)
+	)
 	for c := 0; c < NumChemicals; c++ {
-		grid := w.Chemicals[c]
-		for i, v := range grid {
-			if v <= scentDecayFloor {
-				grid[i] = 0
-			} else {
-				grid[i] = v * scentDecayRate
+		src := w.Chemicals[c]
+		if len(src) != n {
+			continue
+		}
+		dst := w.scentScratch
+		for row := 0; row < ScentRows; row++ {
+			rowOff := row * ScentCols
+			upOff := ((row + ScentRows - 1) % ScentRows) * ScentCols
+			downOff := ((row + 1) % ScentRows) * ScentCols
+			for col := 0; col < ScentCols; col++ {
+				left := col - 1
+				if left < 0 {
+					left = ScentCols - 1
+				}
+				right := col + 1
+				if right == ScentCols {
+					right = 0
+				}
+				idx := rowOff + col
+				v := src[idx]*selfWeight +
+					(src[rowOff+left]+src[rowOff+right]+src[upOff+col]+src[downOff+col])*neighborWeight
+				if v <= floor {
+					dst[idx] = 0
+				} else {
+					dst[idx] = v
+				}
 			}
 		}
+		w.Chemicals[c], w.scentScratch = dst, src
 	}
 }
 

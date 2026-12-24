@@ -133,8 +133,8 @@ func TestUnboundedTraitMutation(t *testing.T) {
 		if g.MutationRate < dnaCopyNoiseFloor || g.MutationRate > 1.0 {
 			t.Fatalf("step %d MutationRate out of [noiseFloor, 1]: %v", step, g.MutationRate)
 		}
-		if g.ForgetRate < 0 || g.ForgetRate > 1.0 || g.LearningRate < 0 || g.ScentProfile < 0 || g.ScentProfile > 1.0 {
-			t.Fatalf("step %d invalid plasticity/scent rates: lr=%v fr=%v scent=%v", step, g.LearningRate, g.ForgetRate, g.ScentProfile)
+		if g.ForgetRate < 0 || g.ForgetRate > 1.0 || g.LearningRate < 0 || g.ScentProfile < 0 || g.ScentProfile > 1.0 || g.Armor < 0 || g.Armor > 1.0 {
+			t.Fatalf("step %d invalid plasticity/scent/armor rates: lr=%v fr=%v scent=%v armor=%v", step, g.LearningRate, g.ForgetRate, g.ScentProfile, g.Armor)
 		}
 	}
 }

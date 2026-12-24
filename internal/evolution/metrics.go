@@ -48,6 +48,7 @@ type SpeciesStats struct {
 	AvgVisionDeg   float64        `json:"avg_vision_deg"`
 	AvgEyeAngleDeg float64        `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64        `json:"avg_body_size"`
+	AvgArmor       float64        `json:"avg_armor,omitempty"`
 	AvgHerbivory   float64        `json:"avg_herbivory"`
 	AvgCarrion     float64        `json:"avg_carrion"`
 	AvgCarnivory   float64        `json:"avg_carnivory"`
@@ -71,6 +72,7 @@ type LineageStats struct {
 	AvgVisionDeg   float64 `json:"avg_vision_deg"`
 	AvgEyeAngleDeg float64 `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64 `json:"avg_body_size"`
+	AvgArmor       float64 `json:"avg_armor,omitempty"`
 	AvgHerbivory   float64 `json:"avg_herbivory"`
 	AvgCarrion     float64 `json:"avg_carrion"`
 	AvgCarnivory   float64 `json:"avg_carnivory"`
@@ -120,6 +122,7 @@ type groupAccum struct {
 	sumVision   float64
 	sumEyeAngle float64
 	sumSize     float64
+	sumArmor    float64
 	sumHerb    float64
 	sumCarr    float64
 	sumCarn    float64
@@ -150,6 +153,7 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngle
 	a.sumVision += visionDeg
 	a.sumEyeAngle += eyeAngleDeg
 	a.sumSize += bodySize
+	a.sumArmor += o.Genome.Armor
 	a.sumHerb += o.Genome.Herbivory
 	a.sumCarr += o.Genome.Carrion
 	a.sumCarn += o.Genome.Carnivory
@@ -182,6 +186,7 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool) Lin
 		AvgVisionDeg:   a.sumVision / c,
 		AvgEyeAngleDeg: a.sumEyeAngle / c,
 		AvgBodySize:    a.sumSize / c,
+		AvgArmor:       a.sumArmor / c,
 		AvgHerbivory:   ah,
 		AvgCarrion:     ac,
 		AvgCarnivory:   ap,
@@ -301,6 +306,7 @@ func ComputeStats(
 			ss.AvgVisionDeg = sa.sumVision / c
 			ss.AvgEyeAngleDeg = sa.sumEyeAngle / c
 			ss.AvgBodySize = sa.sumSize / c
+			ss.AvgArmor = sa.sumArmor / c
 			ss.AvgHerbivory = sa.sumHerb / c
 			ss.AvgCarrion = sa.sumCarr / c
 			ss.AvgCarnivory = sa.sumCarn / c

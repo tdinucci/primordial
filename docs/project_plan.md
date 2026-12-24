@@ -15,21 +15,21 @@ It starts on a laptop for quick iteration and is designed to eventually run unat
 ## 3. Architecture
 1. **Simulation core** (`internal/world`, `organism`, `brain`, `genetics`, `evolution`, `simulation`, `experiment`): pure deterministic engine with no networking or I/O.
 2. **Observer server & UI** (`cmd/observer`, `web/`): HTTP/JSON API for live snapshots, playback controls, run reports, and organism/brain inspection.
-3. **Persistence & migration** (`internal/persistence`, `internal/migration`): telemetry/event logs, rolling gzipped checkpoints, and planned cross-worker transfer.
+3. **Persistence** (`internal/persistence`): telemetry/event logs, rolling gzipped checkpoints, and unattended auto-restart.
 
 ## 4. How the Simulation Works Today
 
 ### World & Climate (`internal/world`, `internal/simulation`)
 - **520×320 toroidal map** with circular terrain zones (soft 25% rim ramp for cover and hazards).
-- **8 pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave (`0.25–1.00`) and radius expands/contracts with fertility.
+- **8 pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave (`0.08–1.00`) and overgrazed patches dry up, forcing migration as radius expands/contracts with fertility.
 - **36 cover zones** (`SafeZones`): block line of sight across boundaries (organisms inside the same zone can see each other), muffle scent by `85%`, shield from cold, and calm metabolism (`0.60×`).
 - **10 rock barriers** (`Obstacles`): block movement and line of sight.
 - **5 ephemeral hazards** (`DangerZones`): fade in over 80 ticks, drain energy (`3.0/t` at core), fade out, and respawn elsewhere.
 - **4-channel chemical plumes** (`scent.go`): `104×64` toroidal grids for **Chem A** (living plants), **Chem B** (decaying carcasses), and **Phero 1 & 2 (`Chem C & D`)** (passive body odors blended by an evolvable `ScentProfile` gene so sum encodes proximity and ratio encodes lineage identity), sensed directly by Left and Right antennae.
-- **Day/night & seasons:** `400` ticks/day, `32,000` ticks/year (`8,000` ticks/season). Summer growth peaks at `1.50×`; Winter drops to `0.30×`. Ambient cold combines season (`65%`) and night (`35%`).
+- **Day/night & seasons:** `400` ticks/day, `32,000` ticks/year (`8,000` ticks/season). Summer growth peaks mid-Summer at `1.50×`; Winter bottoms mid-Winter at `0.48×`. Ambient cold combines season (`65%`) and night (`35%`).
 
 ### Minimal Organisms (`internal/organism`)
-- **Decoupled traits:** Diet genes (`Herbivory`, `Carrion`, `Carnivory`) strictly control digestion efficiencies and mandible bite damage — with no hidden speed, size, energy, vision, or night-vision bonuses. `BodySize`, `Metabolism`, `VisionAngle`, `ReproductionThreshold`, `MutationRate`, `LearningRate`, and `ForgetRate` evolve independently with no artificial caps.
+- **Decoupled traits:** Diet genes (`Herbivory`, `Carrion`, `Carnivory`) strictly control digestion efficiencies and mandible bite damage — with no hidden speed, size, energy, vision, or night-vision bonuses. `BodySize`, `Armor`, `Metabolism`, `VisionAngle`, `EyeAngle`, `ReproductionThreshold`, `MutationRate`, `LearningRate`, and `ForgetRate` evolve independently.
 - **Convex movement cost:** `OutputMove` (`-1..+1`) maps smoothly to `0%..100%` speed with a convex `speed^2.5` energy cost (no separate stamina or sprint state).
 - **Stateless shelter conservation:** Slowing down inside cover smoothly cuts basal metabolism, neural upkeep, and aging drip — allowing well-fed organisms to survive winter unfed without a separate dormancy state machine.
 - **Rate-of-living lifespan:** Every organism has a `BioAge` budget (`9,500 × BodySize^0.55`) depleted by energy spent plus a small time drip (`0.08`/tick).

@@ -21,6 +21,7 @@ const (
 	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints
 	DefaultBottleneckPop      = 30   // Log a bottleneck event below this population
 	DefaultStagnationYears    = 3    // Flag stagnation after 3 consecutive flat single-niche years
+	DefaultMonocultureYears   = 5    // Flag stagnation after 5 consecutive single-niche years with flat diet regardless of neutral drift
 
 	bottleneckRecoveryMult  = 2
 	nicheEmergeMinPop       = 5
@@ -118,6 +119,7 @@ type yearDigest struct {
 	sumHidden      float64
 	sumMetab       float64
 	sumBodySize    float64
+	sumArmor       float64
 	sumDietH       float64
 	sumDietC       float64
 	sumDietP       float64
@@ -141,6 +143,7 @@ func (y *yearDigest) add(s simulation.TelemetrySample) {
 	y.sumHidden += s.AvgHidden
 	y.sumMetab += s.AvgMetabolism
 	y.sumBodySize += s.AvgBodySize
+	y.sumArmor += s.AvgArmor
 	y.sumDietH += s.AvgHerbivory
 	y.sumDietC += s.AvgCarrion
 	y.sumDietP += s.AvgCarnivory
@@ -152,6 +155,7 @@ type yearSummary struct {
 	avgHidden   float64
 	avgMetab    float64
 	avgBodySize float64
+	avgArmor    float64
 	dietH       float64
 	dietC       float64
 	dietP       float64
@@ -168,6 +172,7 @@ func (y yearDigest) finish() yearSummary {
 		avgHidden:   y.sumHidden / n,
 		avgMetab:    y.sumMetab / n,
 		avgBodySize: y.sumBodySize / n,
+		avgArmor:    y.sumArmor / n,
 		dietH:       y.sumDietH / n,
 		dietC:       y.sumDietC / n,
 		dietP:       y.sumDietP / n,
@@ -478,13 +483,7 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 	if windowYears <= 0 || len(history) < windowYears {
 		return false
 	}
-	win := history[len(history)-windowYears:]
-	for _, y := range win {
-		if !y.singleNiche {
-			return false
-		}
-	}
-	spread := func(get func(yearSummary) float64) float64 {
+	spread := func(win []yearSummary, get func(yearSummary) float64) float64 {
 		lo, hi := get(win[0]), get(win[0])
 		for _, y := range win[1:] {
 			v := get(y)
@@ -497,20 +496,42 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 		}
 		return hi - lo
 	}
-	if spread(func(y yearSummary) float64 { return y.avgHidden }) >= stagnantMaxHiddenDrift {
-		return false
+	allSingleNiche := func(win []yearSummary) bool {
+		for _, y := range win {
+			if !y.singleNiche {
+				return false
+			}
+		}
+		return true
 	}
-	if spread(func(y yearSummary) float64 { return y.avgMetab }) >= stagnantMaxTraitDrift ||
-		spread(func(y yearSummary) float64 { return y.avgBodySize }) >= stagnantMaxTraitDrift ||
-		spread(func(y yearSummary) float64 { return y.dietH }) >= stagnantMaxTraitDrift ||
-		spread(func(y yearSummary) float64 { return y.dietC }) >= stagnantMaxTraitDrift ||
-		spread(func(y yearSummary) float64 { return y.dietP }) >= stagnantMaxTraitDrift {
-		return false
+
+	// 1. Short window (default 3 years): single niche AND all tracked traits/behaviors flat.
+	win := history[len(history)-windowYears:]
+	if allSingleNiche(win) &&
+		spread(win, func(y yearSummary) float64 { return y.avgHidden }) < stagnantMaxHiddenDrift &&
+		spread(win, func(y yearSummary) float64 { return y.avgMetab }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.avgBodySize }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.avgArmor }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.dietH }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.dietC }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.dietP }) < stagnantMaxTraitDrift &&
+		spread(win, func(y yearSummary) float64 { return y.coverShare }) < stagnantMaxBehaviorDrift {
+		return true
 	}
-	if spread(func(y yearSummary) float64 { return y.coverShare }) >= stagnantMaxBehaviorDrift {
-		return false
+
+	// 2. Long monoculture guard (default 5+ years): persistent single niche with flat diet,
+	//    even if neutral mutation noise wobbles hidden neurons or body size.
+	monoYears := max(DefaultMonocultureYears, windowYears+2)
+	if len(history) >= monoYears {
+		longWin := history[len(history)-monoYears:]
+		if allSingleNiche(longWin) &&
+			spread(longWin, func(y yearSummary) float64 { return y.dietH }) < stagnantMaxTraitDrift &&
+			spread(longWin, func(y yearSummary) float64 { return y.dietC }) < stagnantMaxTraitDrift &&
+			spread(longWin, func(y yearSummary) float64 { return y.dietP }) < stagnantMaxTraitDrift {
+			return true
+		}
 	}
-	return true
+	return false
 }
 
 func (r *Recorder) writeEvent(s simulation.TelemetrySample, eventType string, details map[string]any) error {

@@ -74,32 +74,36 @@ const (
 	// Metabolism, shelter, stateless rest conservation, and cold chill.
 	DefaultMetabolism       = 0.24
 	ShelterMetabolismFactor = 0.60 // Cover calms baseline metabolism by 40%
+	CoverColdShieldMax      = 0.70 // Cover shields 70% of ambient cold (residual chill rewards huddling even inside cover)
 	RestSpeedCutoff         = 0.40 // Slowing below 40% speed inside cover smoothly conserves energy
 	RestMetabFactor         = 0.12 // Full stillness in cover reduces basal metabolism (0.60 * 0.12 = 0.072x)
 	RestNeuralFactor        = 0.25 // Full stillness in cover reduces brain & eye upkeep
 	RestAgingFactor         = 0.15 // Full stillness in cover slows chronological BioAge drip
-	ColdExposureCostMax     = 0.18
+	RestColdFactor          = 0.05 // Full stillness/tucking deep inside cover sheds 95% of residual cold
+	ColdExposureCostMax     = 0.26
 	ColdSpeedPenalty        = 0.30 // Ectotherm chill: exposed freezing cold slows movement by up to 30%
 	ColdStressStart         = 0.18 // Ambient cold in [0, 1] below which exposed chill stress is 0
 	NightLightFloor         = 0.12 // Faint moonlight/starlight floor at midnight (88% dimmer than noon)
-	ClusterWarmthMax        = 0.45 // Max exposed cold reduction from close social clustering
-	ClusterWarmthHalfSat    = 3.0  // Distance-weighted neighbor mass for half-max cluster warmth
+	ClusterWarmthMax        = 0.65 // Max cold reduction from close social clustering
+	ClusterWarmthHalfSat    = 1.5  // Distance-weighted neighbor mass for half-max cluster warmth
 
 	// Rate-of-living aging.
 	BaseBioAgeBudget = 9500.0
 	BioAgeTimeDrip   = 0.08
 
 	// Digestion and mandible combat.
-	DietZeroFloor     = 0.05 // Smooth zero-start floor for digestion & bite power
-	BiteMinEffort     = 0.05
-	BiteCooldownTicks = 22
-	BiteEnergyCost    = 0.35
+	DietZeroFloor          = 0.05 // Smooth zero-start floor for digestion & bite power
+	BiteMinEffort          = 0.05
+	BiteCooldownTicks      = 22
+	BiteWhiffCooldownTicks = 7
+	BiteEnergyCost         = 0.35
+	BiteWhiffCostFrac      = 0.25
 
 	// Hazard drain and carcass-exposure illness.
 	DangerDrainPerTick    = 3.0
 	CorpseExposureRadius  = 4.5
-	CorpseProximityLoad   = 0.014
-	CorpseEatLoad         = 0.45
+	CorpseProximityLoad   = 0.008
+	CorpseEatLoad         = 0.18
 	IllnessSickThreshold  = 0.15
 	IllnessEnergyDrainMax = 0.28
 	IllnessSpeedPenalty   = 0.35

@@ -23,8 +23,7 @@ primordial/
 │   ├── simulation/             # Tick loop, snapshots, and deterministic JSON Save/Load
 │   ├── evolution/              # Equal per-niche metrics, death causes, lineage rankings
 │   ├── experiment/             # Config loading, defaults, and validation
-│   ├── persistence/            # Run telemetry/event logs, rolling gzipped checkpoints, auto-restart
-│   └── migration/              # Planned Phase 5 cross-worker organism transfer
+│   └── persistence/            # Run telemetry/event logs, rolling gzipped checkpoints, auto-restart
 ├── web/                        # Vanilla HTML/CSS/JS Canvas observer & report UI
 ├── configs/baseline.json       # Default experiment configuration
 ├── docs/                       # Project plan and species design notes

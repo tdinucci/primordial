@@ -232,6 +232,21 @@ func TestStagnationWindowDetection(t *testing.T) {
 	if isWindowStagnant(multiNiche, 4) {
 		t.Fatal("expected multi-niche year to prevent stagnation flag")
 	}
+
+	// Persistent 5+ year single-niche monoculture with flat diet should flag stagnation even if
+	// neutral mutation noise wobbles avgHidden or avgBodySize.
+	noisyMono := []yearSummary{flatYear, flatYear, flatYear, flatYear, flatYear}
+	noisyMono[1].avgHidden = 0.2
+	noisyMono[3].avgHidden = 1.6
+	noisyMono[2].avgBodySize = 1.25
+	if !isWindowStagnant(noisyMono, 3) {
+		t.Fatal("expected 5-year single-niche flat-diet monoculture to flag stagnation despite neutral hidden/size drift")
+	}
+	noisyMono[4].dietH = 0.85
+	noisyMono[4].dietC = 0.11
+	if isWindowStagnant(noisyMono, 3) {
+		t.Fatal("expected active diet shift to prevent monoculture stagnation flag")
+	}
 }
 
 // Verifies climate backfill handles both legacy weather-only logs and weatherless logs accurately.
@@ -247,8 +262,8 @@ func TestBackfillClimateFieldsLegacyRuns(t *testing.T) {
 	if withWeather[0].WeatherFactor != 1.65 || withWeather[0].ClimateGrowth <= 1.60 {
 		t.Fatalf("expected Rain factor=1.65 and boosted climate_growth, got %+v", withWeather[0])
 	}
-	if withWeather[1].WeatherFactor != 0.42 || withWeather[1].ClimateGrowth != 0.22 {
-		t.Fatalf("expected Winter+Drought floor climate_growth=0.22, got %+v", withWeather[1])
+	if withWeather[1].WeatherFactor != 0.42 || withWeather[1].ClimateGrowth != 0.30 {
+		t.Fatalf("expected Winter+Drought floor climate_growth=0.30, got %+v", withWeather[1])
 	}
 	if withWeather[1].AmbientCold <= withWeather[0].AmbientCold {
 		t.Fatalf("expected Winter night ambient_cold (%.2f) > Spring noon ambient_cold (%.2f)",

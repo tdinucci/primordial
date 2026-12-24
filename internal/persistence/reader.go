@@ -29,6 +29,7 @@ const (
 	seasonalHuddleDiffMin     = 0.04
 	meaningfulHiddenGain      = 0.35
 	meaningfulMetabDrift      = 0.025
+	meaningfulArmorDrift      = 0.15
 	meaningfulVisionDriftDeg  = 18.0
 	meaningfulPlasticActivity = 0.08
 	meaningfulRecurrentShare  = 0.25
@@ -679,6 +680,13 @@ func buildBehaviorInsights(
 				dir = "rose"
 			}
 			evoParts = append(evoParts, fmt.Sprintf("metabolism %s %.3f -> %.3f", dir, first.AvgMetabolism, lastLiving.AvgMetabolism))
+		}
+		if math.Abs(lastLiving.AvgArmor-first.AvgArmor) >= meaningfulArmorDrift {
+			dir := "lightened"
+			if lastLiving.AvgArmor > first.AvgArmor {
+				dir = "thickened"
+			}
+			evoParts = append(evoParts, fmt.Sprintf("carapace armor %s %.0f%% -> %.0f%%", dir, first.AvgArmor*100, lastLiving.AvgArmor*100))
 		}
 		if first.AvgVisionDeg > 0 && math.Abs(lastLiving.AvgVisionDeg-first.AvgVisionDeg) >= meaningfulVisionDriftDeg {
 			dir := "narrowed (longer range)"

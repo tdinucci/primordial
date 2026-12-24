@@ -23,9 +23,19 @@ const (
 	// Pace-of-life metabolic trade-off exponents (relative to DefaultMetabolism = 0.24):
 	// higher metabolism grants faster movement, bite power, and cold resistance —
 	// paid for by higher energy burn and faster BioAge wear.
-	metabSpeedExponent  = 0.35
+	metabSpeedExponent  = 0.55
 	metabBiteExponent   = 0.25
-	metabWarmthExponent = 0.35
+	metabWarmthExponent = 0.70
+
+	// Continuous carapace/armor trade-offs (Armor in [0, 1]):
+	// reduces bite damage and slightly insulates against cold, paid for by heavier
+	// structural biomass at birth, slower speed/turning, and higher locomotion energy cost.
+	armorDamageReductionMax = 0.65 // Full armor cuts incoming bite damage by 65%
+	armorColdInsulationMax  = 0.25 // Full armor cuts exposed cold drain by 25%
+	armorBiomassWeight      = 0.45 // Full armor adds +45% structural biomass cost at birth
+	armorSpeedPenalty       = 0.30 // Full armor cuts top speed by 30%
+	armorTurnPenalty        = 0.20 // Full armor cuts turn rate by 20%
+	armorMoveCostWeight     = 0.45 // Full armor adds +45% locomotion energy burn
 
 	// Physical two-eye compound-eye optics (uniform across all diets; no hard angle floor).
 	eyeApertureRad        = 0.18
@@ -38,14 +48,18 @@ const (
 
 	// Digestion, mandible bite power, and conserved structural biomass curves.
 	// Trophic transfer stays strictly < 1.0 so cannibalism and corpse-farming
-	// are always thermodynamically net-negative.
-	dietDigestionExponent   = 1.38
+	// are always thermodynamically net-negative. Plant digestion stays mildly convex
+	// while carrion/meat/bite curves avoid an insurmountable double-exponent valley
+	// so omnivore/scavenger/predator stepping stones remain viable.
+	dietDigestionExponent   = 1.15
+	corpseDigestionExponent = 1.00
+	meatDigestionExponent   = 0.85
 	plantEfficiencyMax      = 1.06
 	corpseEfficiencyMax     = 0.95
 	meatEfficiencyMax       = 1.00
 	biteDamageMax           = 116.0
-	biteDamageExponent      = 1.35
-	bodyBiomassBase         = 36.0 // Structural tissue paid at birth (scales with BodySize^1.30)
+	biteDamageExponent      = 0.82
+	bodyBiomassBase         = 50.0 // Structural tissue paid at birth (scales with BodySize^1.30 and Armor)
 	predationBiomassFrac    = 0.50 // Share of victim structural tissue consumed on a lethal bite
 	naturalCorpseEnergyFrac = 0.50 // Share of remaining energy reserve preserved in a non-predated carcass
 	minReproBiomassMult     = 2.0  // Physical floor: parent must hold >= 2x daughter biomass to divide
@@ -76,7 +90,7 @@ const (
 
 	// Carcass-exposure susceptibility and recovery scaling.
 	illnessMinSusceptibility  = 0.05
-	illnessCarrionExponent    = 1.60
+	illnessCarrionExponent    = 3.00
 	illnessRestRecoveryBonus  = 1.50
 	illnessMetabRecovExponent = 0.25
 )
@@ -197,7 +211,7 @@ func (o *Organism) CorpseEfficiency() float64 {
 	if c <= 0 {
 		return 0
 	}
-	return math.Pow(c, dietDigestionExponent) * corpseEfficiencyMax
+	return math.Pow(c, corpseDigestionExponent) * corpseEfficiencyMax
 }
 
 // MeatEfficiency returns the fresh-meat digestion multiplier, ramping smoothly from 0 above DietZeroFloor.
@@ -206,7 +220,7 @@ func (o *Organism) MeatEfficiency() float64 {
 	if p <= 0 {
 		return 0
 	}
-	return math.Pow(p, dietDigestionExponent) * meatEfficiencyMax
+	return math.Pow(p, meatDigestionExponent) * meatEfficiencyMax
 }
 
 // BiteDamage returns peak mandible attack damage ramping smoothly from 0 above DietZeroFloor,
@@ -221,9 +235,10 @@ func (o *Organism) BiteDamage() float64 {
 }
 
 // BodyBiomassForGenome returns the structural body tissue energy required to build an organism
-// of this genome's BodySize (scales identically with MaxEnergy so conservation holds at all sizes).
+// of this genome's BodySize and Armor (paid up front at birth so energy stays conserved).
 func BodyBiomassForGenome(g genetics.Genome) float64 {
-	return bodyBiomassBase * math.Pow(effectiveBodySize(g), bodySizeEnergyExponent)
+	armor := clamp(g.Armor, 0, 1)
+	return bodyBiomassBase * math.Pow(effectiveBodySize(g), bodySizeEnergyExponent) * (1.0 + armorBiomassWeight*armor)
 }
 
 // BodyBiomass returns this organism's structural tissue energy paid for at birth.
@@ -260,7 +275,7 @@ func ClusterWarmth(neighborMass float64) float64 {
 
 func exposedColdStress(env Environment) float64 {
 	coldStress := clamp((env.AmbientCold-ColdStressStart)/(1.0-ColdStressStart), 0, 1)
-	exposure := 1.0 - clamp(env.CoverFactor, 0, 1)
+	exposure := 1.0 - CoverColdShieldMax*clamp(env.CoverFactor, 0, 1)
 	clusterShield := 1.0 - clamp(env.ClusterWarmth, 0, ClusterWarmthMax)
 	return coldStress * exposure * clusterShield
 }
@@ -269,12 +284,14 @@ func exposedColdStress(env Environment) float64 {
 
 func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio float64) {
 	size := o.bodySize()
+	armor := clamp(o.Genome.Armor, 0, 1)
 	metabSpeed := math.Pow(o.metabolicRatio(), metabSpeedExponent)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)
 	illnessScale := 1.0 - IllnessSpeedPenalty*clamp(o.Illness, 0, 1)
-	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale * illnessScale
+	armorSpeedScale := 1.0 - armorSpeedPenalty*armor
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale * illnessScale * armorSpeedScale
 
-	turnLimit := MaxTurnRate / math.Pow(size, bodySizeTurnExponent)
+	turnLimit := (MaxTurnRate / math.Pow(size, bodySizeTurnExponent)) * (1.0 - armorTurnPenalty*armor)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)
 
 	speedFrac := clamp((move+1.0)*0.5, 0, 1)
@@ -343,11 +360,16 @@ func (o *Organism) tickEnergyAndAging(speedRatio float64, env Environment) (cost
 		}
 	}
 
+	armor := clamp(o.Genome.Armor, 0, 1)
 	sizeHeatLoss := math.Pow(size, -coldSizeHeatLossExponent)
 	metabColdScale := math.Pow(o.metabolicRatio(), -metabWarmthExponent)
-	coldExposure := ColdExposureCostMax * sizeHeatLoss * metabColdScale * exposedColdStress(env)
+	armorColdScale := 1.0 - armorColdInsulationMax*armor
+	coldExposure := ColdExposureCostMax * sizeHeatLoss * metabColdScale * armorColdScale * exposedColdStress(env)
+	if rest > 0 {
+		coldExposure *= 1.0 - rest*(1.0-RestColdFactor)
+	}
 
-	moveCost := movementCostFactor * math.Pow(speedRatio, movementCostExponent)
+	moveCost := movementCostFactor * math.Pow(speedRatio, movementCostExponent) * (1.0 + armorMoveCostWeight*armor)
 	cost = metab + coldExposure + brainCost + eyeCost + moveCost + illnessCost
 	return cost, ageDrip
 }
@@ -390,31 +412,52 @@ func (o *Organism) DrainEnergy(amount float64) {
 	}
 }
 
-// TakeBiteDamage removes energy from an attacked organism, registers pain, and returns (killed, actualDrained).
+// TakeBiteDamage removes energy from an attacked organism (mitigated by physical Armor),
+// registers pain, and returns (killed, actualDrained).
 func (o *Organism) TakeBiteDamage(damage float64) (killed bool, drained float64) {
 	if damage <= 0 || !o.Alive {
 		return false, 0
 	}
-	o.Pain = clamp(o.Pain+damage/painDamageScale, 0, 1)
-	if damage >= o.Energy {
+	armor := clamp(o.Genome.Armor, 0, 1)
+	effectiveDamage := damage * (1.0 - armorDamageReductionMax*armor)
+	if effectiveDamage <= 0 {
+		return false, 0
+	}
+	o.Pain = clamp(o.Pain+effectiveDamage/painDamageScale, 0, 1)
+	if effectiveDamage >= o.Energy {
 		drained = o.Energy
 		o.Energy = 0
 		o.Alive = false
 		o.DeathCause = DeathPredation
 		return true, drained
 	}
-	o.Energy -= damage
-	return false, damage
+	o.Energy -= effectiveDamage
+	return false, effectiveDamage
 }
 
-// PayBiteCost applies the metabolic cost of attempting a mandible bite scaled by effort in [0, 1].
+// PayBiteCost applies the full metabolic cost and recovery cooldown of a mandible strike
+// scaled by effort in [0, 1] and physical jaw investment.
 func (o *Organism) PayBiteCost(effort float64) {
+	o.applyBiteCost(effort, 1.0, BiteCooldownTicks)
+}
+
+// PayBiteWhiffCost applies a lighter muscular cost and short recovery cooldown when snapping
+// mandibles on empty air so early proto-predator mutations aren't purged before brains wire up biting.
+func (o *Organism) PayBiteWhiffCost(effort float64) {
+	o.applyBiteCost(effort, BiteWhiffCostFrac, BiteWhiffCooldownTicks)
+}
+
+func (o *Organism) applyBiteCost(effort, costMult float64, cooldown uint16) {
 	eff := clamp(effort, 0, 1)
-	energyCost := BiteEnergyCost * eff
+	jawScale := o.BiteDamage() / biteDamageMax
+	if jawScale <= 0 {
+		return
+	}
+	energyCost := BiteEnergyCost * costMult * eff * jawScale
 	o.Energy = math.Max(0, o.Energy-energyCost)
 	o.EnergySpent += energyCost
 	o.BioAge += energyCost
-	o.AttackCooldown = BiteCooldownTicks
+	o.AttackCooldown = cooldown
 	if o.Energy <= 0 {
 		o.Alive = false
 		o.DeathCause = DeathStarvation
@@ -448,8 +491,9 @@ func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy 
 
 	childBiomass := BodyBiomassForGenome(childGenome)
 	if childBiomass >= o.Energy {
-		// Parent cannot physically construct a larger mutated body than its own energy reserve.
+		// Parent cannot physically construct a heavier mutated body/carapace than its own energy reserve.
 		childGenome.BodySize = o.Genome.BodySize
+		childGenome.Armor = o.Genome.Armor
 		childBiomass = BodyBiomassForGenome(childGenome)
 	}
 	remaining := math.Max(0, o.Energy-childBiomass)
@@ -457,7 +501,8 @@ func (o *Organism) Reproduce(childID, childGenomeID uint64, x, y, baseMaxEnergy 
 	o.Energy = math.Max(0, remaining*(1.0-reproChildEnergyFrac-reproOverheadFrac))
 	o.Offspring++
 
-	childHeading := wrapAngle(o.Heading + (rng.Float64()*2.0-1.0)*childHeadingJitter)
+	// Face daughter away from parent's tail so dividing bodies naturally separate.
+	childHeading := wrapAngle(o.Heading + math.Pi + (rng.Float64()*2.0-1.0)*childHeadingJitter)
 	return New(
 		childID,
 		o.ID,

@@ -9,7 +9,7 @@ import (
 func TestProposeNextConfigDiagnoses(t *testing.T) {
 	cfg := experiment.DefaultConfig()
 
-	// Stagnant monoculture tightens plant density and bumps mutation rate.
+	// Stagnant monoculture tightens plant density slightly while keeping regrowth healthy and bumps mutation rate.
 	stagNext, stagInfo := ProposeNextConfig(cfg, "exp-001-stag", TriggerStagnant, RunAnalysis{
 		FinalTick:    96000,
 		FinalSeason:  "Winter",
@@ -22,9 +22,9 @@ func TestProposeNextConfigDiagnoses(t *testing.T) {
 	if stagInfo.Diagnosis != "stagnant_monoculture" {
 		t.Fatalf("expected stagnant_monoculture, got %q", stagInfo.Diagnosis)
 	}
-	if stagNext.Seed != cfg.Seed+1 || stagNext.World.FoodDensity >= cfg.World.FoodDensity || stagNext.Evolution.MutationRate <= cfg.Evolution.MutationRate {
-		t.Fatalf("unexpected stagnant tweaks: seed=%d density=%v mut=%v",
-			stagNext.Seed, stagNext.World.FoodDensity, stagNext.Evolution.MutationRate)
+	if stagNext.Seed != cfg.Seed+1 || stagNext.World.FoodDensity >= cfg.World.FoodDensity || stagNext.World.FoodRegrowthRate <= cfg.World.FoodRegrowthRate || stagNext.Evolution.MutationRate <= cfg.Evolution.MutationRate {
+		t.Fatalf("unexpected stagnant tweaks: seed=%d density=%v regrowth=%v mut=%v",
+			stagNext.Seed, stagNext.World.FoodDensity, stagNext.World.FoodRegrowthRate, stagNext.Evolution.MutationRate)
 	}
 
 	// Predation collapse boosts plant density and lowers reproduction threshold.

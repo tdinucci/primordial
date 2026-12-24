@@ -44,6 +44,7 @@ type TelemetrySample struct {
 	AvgSpeed          float64 `json:"avg_speed"`
 	AvgMetabolism     float64 `json:"avg_metabolism"`
 	AvgBodySize       float64 `json:"avg_body_size"`
+	AvgArmor          float64 `json:"avg_armor,omitempty"`
 	AvgVisionDeg      float64 `json:"avg_vision_deg"`
 	AvgEyeAngleDeg    float64 `json:"avg_eye_angle_deg,omitempty"`
 	AvgBlindSpotDeg   float64 `json:"avg_blind_spot_deg,omitempty"`
@@ -127,7 +128,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	}
 
 	lineages := make(map[uint64]struct{}, initialNewbornCap)
-	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumVision, sumEyeAngle, sumBlindSpot float64
+	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumArmor, sumVision, sumEyeAngle, sumBlindSpot float64
 	var sumHidden, sumConns, sumRecurrent, sumPlastic, sumLR, sumFR float64
 	var sumH, sumC, sumP float64
 	recurrentOrgs := 0
@@ -169,6 +170,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			size = 1.0
 		}
 		sumSize += size
+		sumArmor += o.Genome.Armor
 		sumVision += o.Genome.VisionAngle * radToDeg
 		sumEyeAngle += o.Genome.EyeAngle * radToDeg
 		sumBlindSpot += o.FrontalBlindSpotAngle() * radToDeg
@@ -198,6 +200,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgSpeed = sumSpeed / popF
 	sample.AvgMetabolism = sumMetab / popF
 	sample.AvgBodySize = sumSize / popF
+	sample.AvgArmor = sumArmor / popF
 	sample.AvgVisionDeg = sumVision / popF
 	sample.AvgEyeAngleDeg = sumEyeAngle / popF
 	sample.AvgBlindSpotDeg = sumBlindSpot / popF
@@ -279,8 +282,9 @@ type OrganismSnapshot struct {
 	EnergySpent  float64 `json:"energy_spent"`
 	BioAge       float64 `json:"bio_age"`
 	MaxBioAge    float64 `json:"max_bio_age"`
-	BodySize     float64 `json:"body_size"`
-	Age          uint64  `json:"age"`
+	BodySize       float64 `json:"body_size"`
+	Armor          float64 `json:"armor,omitempty"`
+	Age            uint64  `json:"age"`
 	FoodEaten    uint32  `json:"food_eaten"`
 	Offspring    uint32  `json:"offspring"`
 	Neurons      int     `json:"neurons"`
@@ -478,8 +482,9 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		EnergySpent:  o.EnergySpent,
 		BioAge:       o.BioAge,
 		MaxBioAge:    o.MaxBioAge,
-		BodySize:     o.Genome.BodySize,
-		Age:          o.Age,
+		BodySize:       o.Genome.BodySize,
+		Armor:          o.Genome.Armor,
+		Age:            o.Age,
 		FoodEaten:    o.FoodEaten,
 		Offspring:    o.Offspring,
 		Neurons:      o.Brain.NumNeurons(),

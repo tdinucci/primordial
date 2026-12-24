@@ -20,13 +20,13 @@ const (
 	initialNewbornCap  = 64
 	numNiches          = 4
 
-	// Primordial starter population diet weights and initial variation.
-	primordialHerbivory  = 0.78
-	primordialCarrion    = 0.12
-	primordialCarnivory  = 0.10
-	primordialHerbJitter = 0.06
-	primordialCarrJitter = 0.05
-	primordialCarnJitter = 0.04
+	// Primordial starter population diet weights and initial standing variation.
+	primordialHerbivory  = 0.72
+	primordialCarrion    = 0.15
+	primordialCarnivory  = 0.13
+	primordialHerbJitter = 0.12
+	primordialCarrJitter = 0.09
+	primordialCarnJitter = 0.08
 
 	// Day/night and seasonal climate parameters.
 	fallbackDayCycleTicks    = 400
@@ -37,8 +37,9 @@ const (
 	springEndPhase           = 0.25
 	summerEndPhase           = 0.50
 	autumnEndPhase           = 0.75
-	summerGrowthBonus        = 0.50 // Peak Summer growth = 1.50x
-	winterGrowthDrop         = 0.70 // Deep Winter growth = 0.30x
+	seasonWavePhaseShift     = 0.125 // Aligns peak warmth/growth to mid-Summer (0.375) and deepest cold to mid-Winter (0.875)
+	summerGrowthBonus        = 0.50  // Peak Summer growth = 1.50x
+	winterGrowthDrop         = 0.52  // Deep Winter growth = 0.48x
 	seasonChillWeight        = 0.65 // Seasonal share of ambientCold (Winter noon ~0.65)
 	nightChillWeight         = 0.35 // Diurnal share of ambientCold (Summer midnight ~0.35)
 
@@ -46,12 +47,16 @@ const (
 	scentDepositBase         = 0.018
 	scentDepositSpeedScale   = 0.055
 	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
-	clusterWarmthRadius      = 6.0  // Close-proximity radius for social clustering warmth
-	biteReachPadding         = 0.50
-	biteDrainYieldFrac       = 0.85 // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
+	clusterWarmthRadius      = 8.0  // Close-proximity radius for social clustering warmth
+	biteReachPadding           = 0.65          // Mandible reach beyond physical body contact
+	biteHalfConeRad            = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
+	biteDrainYieldFrac         = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
+	biteRetaliationFrac        = 0.90          // Head-on defensive injury share of an armed target's BiteDamage
+	biteRetaliationVitalityRef = 0.50          // Defender energy fraction for full defensive strength
 	plasticityCoverOffset    = 0.15
 	plasticityRewardDivisor  = 10.0
 	offspringSpawnRadiusMult = 2.05
+	offspringSpawnRearJitter = 0.60 // ±~34° behind parent's tail so newborn never spawns in front of jaws
 
 	// Body-separation collision solver parameters.
 	collisionIterations    = 3
@@ -78,6 +83,7 @@ type lineageFounder struct {
 	Carrion     float64 `json:"c"`
 	Carnivory   float64 `json:"p"`
 	BodySize    float64 `json:"s"`
+	Armor       float64 `json:"a,omitempty"`
 	VisionAngle float64 `json:"v"`
 	EyeAngle    float64 `json:"e,omitempty"`
 }
@@ -89,10 +95,11 @@ type Engine struct {
 	rng       *rand.Rand
 	world     *world.World
 	orgGrid   *world.SpatialGrid
-	organisms []*organism.Organism
-	newborns  []*organism.Organism
-	pushX     []float64
-	pushY     []float64
+	organisms    []*organism.Organism
+	newborns     []*organism.Organism
+	pushX        []float64
+	pushY        []float64
+	maxOrgRadius float64
 
 	tick            uint64
 	nextOrgID       uint64
@@ -221,7 +228,7 @@ func ClimateAtTick(tick, dayCycle, seasonCycle uint64) (dayNum uint64, dayPhase,
 		seasonCycle = fallbackSeasonCycleTicks
 	}
 	seasonPhase = float64(tick%seasonCycle) / float64(seasonCycle)
-	seasonWave := math.Sin(seasonPhase * 2 * math.Pi)
+	seasonWave := math.Sin((seasonPhase - seasonWavePhaseShift) * 2 * math.Pi)
 	if seasonWave >= 0 {
 		seasonGrowth = 1.0 + summerGrowthBonus*seasonWave
 	} else {
@@ -308,9 +315,13 @@ func (e *Engine) Step() {
 
 func (e *Engine) rebuildOrganismGrid() {
 	e.orgGrid.Clear()
+	e.maxOrgRadius = 0
 	for i, o := range e.organisms {
 		if o.Alive {
 			e.orgGrid.Insert(i, o.X, o.Y)
+			if r := o.Radius(); r > e.maxOrgRadius {
+				e.maxOrgRadius = r
+			}
 		}
 	}
 }
@@ -367,13 +378,23 @@ func (e *Engine) handleForaging(o *organism.Organism, ambientCold float64) {
 			}
 		}
 	}
-	if corpseEff := o.CorpseEfficiency(); corpseEff > 0 {
-		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, true); eatIdx >= 0 {
+	corpseEff := o.CorpseEfficiency()
+	freshMeatEff := o.MeatEfficiency() * biteDrainYieldFrac
+	if corpseEff > 0 || freshMeatEff > 0 {
+		freshOnly := corpseEff <= 0
+		if eatIdx, _, _, _ := e.world.NearestCorpse(o.X, o.Y, eatRange, freshOnly); eatIdx >= 0 {
 			corpseAge := e.world.Foods[eatIdx].Age
-			if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
-				o.Feed(raw * corpseEff)
-				if spoilage := world.CorpseSpoilage(corpseAge, ambientCold); spoilage > 0 {
-					o.ApplyIllnessExposure(organism.CorpseEatLoad * spoilage)
+			spoilage := world.CorpseSpoilage(corpseAge, ambientCold)
+			eff := corpseEff
+			if spoilage == 0 && freshMeatEff > eff {
+				eff = freshMeatEff
+			}
+			if eff > 0 {
+				if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
+					o.Feed(raw * eff)
+					if spoilage > 0 {
+						o.ApplyIllnessExposure(organism.CorpseEatLoad * spoilage)
+					}
 				}
 			}
 		}
@@ -409,16 +430,36 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	if o.BiteEffort <= organism.BiteMinEffort || o.AttackCooldown != 0 || o.BiteDamage() <= 0 {
 		return
 	}
-	biteRange := math.Max(o.Radius()+organism.BaseBodyRadius+biteReachPadding, organism.AttackRadius)
-	targetIdx, found := e.nearestBiteTarget(selfIdx, o, biteRange)
+	effort := o.BiteEffort
+	targetIdx, found := e.nearestBiteTarget(selfIdx, o)
 	if !found {
+		// Air snaps spend lighter muscular effort and a short recovery cooldown.
+		o.PayBiteWhiffCost(effort)
+		return
+	}
+	// Contact strikes expend full mandible effort and full recovery cooldown.
+	o.PayBiteCost(effort)
+	if !o.Alive {
 		return
 	}
 
 	target := e.organisms[targetIdx]
-	effort := o.BiteEffort
+	// Armed victims physically resist close-quarters bites (mandible clash / defensive counter-injury).
+	// Scales with defender's physical BiteDamage, vitality, and whether attacker is in front of defender's jaws
+	// (full head-on, tapering smoothly to 0 on a pure rear ambush).
+	var counterDamage float64
+	if defDamage := target.BiteDamage(); defDamage > 0 && target.MaxEnergy > 0 {
+		vitality := clamp01(target.Energy / (target.MaxEnergy * biteRetaliationVitalityRef))
+		facing := 1.0
+		ddx, ddy := e.world.Delta(target.X, target.Y, o.X, o.Y)
+		if ddx*ddx+ddy*ddy > collisionOverlapEpsSq {
+			relDef := math.Abs(wrapAngle(math.Atan2(ddy, ddx) - target.Heading))
+			facing = 0.5 * (1.0 + math.Cos(relDef))
+		}
+		counterDamage = defDamage * biteRetaliationFrac * facing * vitality
+	}
+
 	damage := o.BiteDamage() * effort
-	o.PayBiteCost(effort)
 	killed, drained := target.TakeBiteDamage(damage)
 
 	consumed := drained
@@ -427,6 +468,9 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	}
 	gain := consumed * biteDrainYieldFrac * o.MeatEfficiency()
 	o.Feed(gain)
+	if counterDamage > 0 {
+		o.TakeBiteDamage(counterDamage)
+	}
 }
 
 func (e *Engine) applyLifetimePlasticity(o *organism.Organism, coverFactor float64) {
@@ -453,7 +497,7 @@ func (e *Engine) spawnOffspring(parent *organism.Organism) *organism.Organism {
 	childID := e.nextOrgID
 	e.nextOrgID++
 
-	offsetAngle := (e.rng.Float64()*2.0 - 1.0) * math.Pi
+	offsetAngle := wrapAngle(parent.Heading + math.Pi + (e.rng.Float64()*2.0-1.0)*offspringSpawnRearJitter)
 	spawnDist := parent.Radius() * offspringSpawnRadiusMult
 	cx, cy := e.world.Wrap(
 		parent.X+math.Cos(offsetAngle)*spawnDist,
@@ -501,14 +545,20 @@ func (e *Engine) reapDeadOrganisms() {
 	e.organisms = append(alive, e.newborns...)
 }
 
-// nearestBiteTarget finds the closest living organism within maxRange (no hardcoded
-// palatability or kin-protection rules — prey selection must emerge from evolution).
-func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism, maxRange float64) (bestIdx int, found bool) {
+// nearestBiteTarget finds the closest living organism within edge-to-edge mandible reach
+// and inside the organism's physical forward jaw cone (no hardcoded palatability or kin-protection
+// rules — prey selection must emerge from evolution).
+func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism) (bestIdx int, found bool) {
+	maxOtherR := e.maxOrgRadius
+	if maxOtherR <= 0 {
+		maxOtherR = organism.BaseBodyRadius
+	}
+	searchRange := self.Radius() + maxOtherR + biteReachPadding
 	bestIdx = -1
-	bestDistSq := maxRange * maxRange
+	bestDistSq := searchRange * searchRange
 	bestID := uint64(0)
 
-	e.orgGrid.VisitRange(self.X, self.Y, maxRange, func(otherIdx int) {
+	e.orgGrid.VisitRange(self.X, self.Y, searchRange, func(otherIdx int) {
 		if otherIdx == selfIdx {
 			return
 		}
@@ -518,7 +568,17 @@ func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism, maxRang
 		}
 		odx, ody := e.world.Delta(self.X, self.Y, other.X, other.Y)
 		d2 := odx*odx + ody*ody
-		if d2 <= bestDistSq && (!found || d2 < bestDistSq || other.ID < bestID) {
+		maxReach := self.Radius() + other.Radius() + biteReachPadding
+		if d2 > maxReach*maxReach || d2 > bestDistSq {
+			return
+		}
+		if d2 > collisionOverlapEpsSq {
+			rel := wrapAngle(math.Atan2(ody, odx) - self.Heading)
+			if math.Abs(rel) > biteHalfConeRad {
+				return
+			}
+		}
+		if !found || d2 < bestDistSq || other.ID < bestID {
 			found = true
 			bestIdx = otherIdx
 			bestDistSq = d2
@@ -613,13 +673,14 @@ func founderFromGenome(g genetics.Genome) lineageFounder {
 		Carrion:     g.Carrion,
 		Carnivory:   g.Carnivory,
 		BodySize:    g.BodySize,
+		Armor:       g.Armor,
 		VisionAngle: g.VisionAngle,
 		EyeAngle:    g.EyeAngle,
 	}
 }
 
 // maybeForkLineage assigns a newborn its own LineageID when it diverges substantially
-// from its lineage founder's diet, body size, or vision optics.
+// from its lineage founder's diet, body size, armor, or vision optics.
 func (e *Engine) maybeForkLineage(child *organism.Organism) {
 	f, ok := e.lineageFounders[child.LineageID]
 	if !ok {
@@ -631,6 +692,7 @@ func (e *Engine) maybeForkLineage(child *organism.Organism) {
 		Carrion:     f.Carrion,
 		Carnivory:   f.Carnivory,
 		BodySize:    f.BodySize,
+		Armor:       f.Armor,
 		VisionAngle: f.VisionAngle,
 		EyeAngle:    f.EyeAngle,
 	}
