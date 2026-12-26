@@ -535,10 +535,10 @@ func TestSeasonalClimatePhaseAlignment(t *testing.T) {
 	if sumName != "Summer" || winName != "Winter" {
 		t.Fatalf("expected Summer/Winter at ticks 12100/28100, got %s/%s", sumName, winName)
 	}
-	if sumGrowth < 1.29 || sumCold > 0.02 {
+	if sumGrowth < 1.44 || sumCold > 0.02 {
 		t.Fatalf("expected peak warmth/growth at mid-Summer, got growth=%.3f cold=%.3f", sumGrowth, sumCold)
 	}
-	if winGrowth > 0.76 || winCold < 0.64 {
+	if winGrowth > 0.32 || winCold < 0.64 {
 		t.Fatalf("expected deepest cold/min growth at mid-Winter, got growth=%.3f cold=%.3f", winGrowth, winCold)
 	}
 	// Late Summer (tick 15300, phase ~0.478) should still be warmer/higher-growth than mid-Autumn (tick 20100, phase ~0.628).

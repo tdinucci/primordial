@@ -44,8 +44,8 @@ const (
 	summerEndPhase           = 0.50
 	autumnEndPhase           = 0.75
 	seasonWavePhaseShift     = 0.125 // Aligns peak warmth/growth to mid-Summer (0.375) and deepest cold to mid-Winter (0.875)
-	summerGrowthBonus        = 0.30  // Peak Summer growth = 1.30x
-	winterGrowthDrop         = 0.40  // Deep Winter growth = 0.60x (real seasonal rhythm now that burrows & reserves carry organisms through Winter)
+	summerGrowthBonus        = 0.45  // Peak Summer growth = 1.45x
+	winterGrowthDrop         = 0.70  // Deep Winter growth = 0.30x (true lean Winter rewarding burrow torpor, huddling & frozen-carcass scavenging)
 	seasonChillWeight        = 0.65  // Seasonal share of ambientCold (Winter noon ~0.65)
 	nightChillWeight         = 0.35  // Diurnal share of ambientCold (Summer midnight ~0.35)
 

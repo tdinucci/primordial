@@ -105,7 +105,7 @@
       const sp = i / steps;
       const tick = Math.round(sp * year);
       const wave = Math.sin((sp - 0.125) * 2 * Math.PI);
-      const seasonGrowth = wave >= 0 ? 1.0 + 0.50 * wave : 1.0 + 0.52 * wave;
+      const seasonGrowth = wave >= 0 ? 1.0 + 0.45 * wave : 1.0 + 0.70 * wave;
       const gMild = Math.max(0.22, seasonGrowth * 1.00);
       const gRain = Math.max(0.22, seasonGrowth * 1.65);
       const gDrought = Math.max(0.22, seasonGrowth * 0.42);
