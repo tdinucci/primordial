@@ -25,60 +25,68 @@ func testGenome() genetics.Genome {
 	}
 }
 
-// Verifies a well-fed organism resting still inside cover survives an 8,000-tick Winter unfed,
-// while an under-fed organism runs out mid-Winter (stateless energy conservation).
-func TestCoverRestSurvivesFullWinter(t *testing.T) {
-	g := genetics.Genome{
-		ID:                    2,
-		NeuronCount:           NumInputs + NumOutputs,
-		Metabolism:            DefaultMetabolism,
-		ReproductionThreshold: 130,
-		VisionAngle:           math.Pi * 0.5,
-		EyeAngle:              math.Pi * 0.25,
-		BodySize:              1.0,
-		Herbivory:             0.90,
-		Carrion:               0.05,
-		Carnivory:             0.05,
-		Connections: []genetics.GeneConnection{
-			{From: InputEnergy, To: NumInputs + OutputMove, Weight: -5.0},
-		},
-	}
-	var inputs [NumInputs]float64
-	inputs[InputEnergy] = 1.0
-	winterCover := Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, CoverFactor: 1.0}
-
-	wellFed := New(1, 0, 1, 0, 50, 50, 0, 250, 280, g)
-	for tick := 0; tick < 8000; tick++ {
-		wellFed.Step(inputs, winterCover)
-		if !wellFed.Alive {
-			t.Fatalf("well-fed resting organism died at tick %d (cause=%v, energy=%v, bioAge=%v/%v)",
-				tick, wellFed.DeathCause, wellFed.Energy, wellFed.BioAge, wellFed.MaxBioAge)
-		}
-	}
-	if wellFed.Energy <= 0 || wellFed.BioAge >= wellFed.MaxBioAge {
-		t.Fatalf("expected positive energy and remaining lifespan after Winter, got energy=%v bioAge=%v/%v",
-			wellFed.Energy, wellFed.BioAge, wellFed.MaxBioAge)
+// Verifies rate-of-living BioAge scales with BodySize, rewards energy conservation,
+// and kills organisms cleanly once their metabolic-wear budget is exhausted.
+func TestRateOfLivingLifespanAndMaturity(t *testing.T) {
+	smallG := testGenome()
+	smallG.BodySize = 0.8
+	largeG := testGenome()
+	largeG.BodySize = 1.6
+	small := New(1, 0, 1, 0, 50, 50, 0, 200, 280, smallG)
+	large := New(2, 0, 2, 0, 50, 50, 0, 200, 280, largeG)
+	if large.MaxBioAge <= small.MaxBioAge {
+		t.Fatalf("expected larger body wear budget (%.1f) > smaller (%.1f)", large.MaxBioAge, small.MaxBioAge)
 	}
 
-	underFed := New(2, 0, 1, 0, 50, 50, 0, 110, 280, g)
-	for tick := 0; tick < 8000 && underFed.Alive; tick++ {
-		underFed.Step(inputs, winterCover)
+	// Juvenile cannot reproduce before MinReproAge even with full energy.
+	small.Energy = small.MaxEnergy
+	if small.CanReproduce() {
+		t.Fatalf("expected newborn (age=%d < %d) not to reproduce", small.Age, MinReproAge)
 	}
-	if underFed.Alive {
-		t.Fatalf("expected under-fed organism (110/280) to require mid-Winter foraging, got %v energy left", underFed.Energy)
+	small.Age = MinReproAge
+	if !small.CanReproduce() {
+		t.Fatalf("expected mature well-fed organism (age=%d) to reproduce", small.Age)
+	}
+
+	// Sprinting in exposed winter accumulates BioAge noticeably faster than resting in cover.
+	gFast := testGenome()
+	gFast.Connections = []genetics.GeneConnection{{From: InputEnergy, To: NumInputs + OutputMove, Weight: 4.0}}
+	gRest := testGenome()
+	gRest.Connections = []genetics.GeneConnection{{From: InputEnergy, To: NumInputs + OutputMove, Weight: -4.0}}
+	sprinter := New(3, 0, 3, 0, 50, 50, 0, 200, 280, gFast)
+	rester := New(4, 0, 4, 0, 50, 50, 0, 200, 280, gRest)
+	var inp [NumInputs]float64
+	inp[InputEnergy] = 1.0
+	for i := 0; i < 40; i++ {
+		sprinter.Energy = 200
+		rester.Energy = 200
+		sprinter.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.7, CoverFactor: 0.0})
+		rester.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.7, CoverFactor: 1.0})
+	}
+	if sprinter.BioAge <= rester.BioAge*1.8 {
+		t.Fatalf("expected sprinting exposed (BioAge=%.2f) to age much faster than resting in cover (BioAge=%.2f)",
+			sprinter.BioAge, rester.BioAge)
+	}
+
+	// Organism exhausting MaxBioAge with plenty of energy dies of DeathOldAge.
+	small.Energy = small.MaxEnergy
+	small.BioAge = small.MaxBioAge - 0.01
+	small.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 1.0})
+	if small.Alive || small.DeathCause != DeathOldAge {
+		t.Fatalf("expected organism at MaxBioAge to die of DeathOldAge, got alive=%v cause=%v", small.Alive, small.DeathCause)
 	}
 }
 
-// Verifies slowing down inside cover, entering cover depth, convex movement cost, and diet curves are smooth.
+// Verifies cover shelter ramp, convex movement cost, and smooth diet curves.
 func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
-	makeAtSpeed := func(weight, coverFactor, ambientCold float64) (energyBurn, bioAgeDelta float64) {
+	makeAtSpeed := func(weight, coverFactor, ambientCold float64) float64 {
 		g := genetics.Genome{
 			ID:                    10,
 			NeuronCount:           NumInputs + NumOutputs,
 			Metabolism:            DefaultMetabolism,
 			ReproductionThreshold: 130,
 			VisionAngle:           math.Pi * 0.5,
-		EyeAngle:              math.Pi * 0.25,
+			EyeAngle:              math.Pi * 0.25,
 			BodySize:              1.0,
 			Herbivory:             0.90,
 			Carrion:               0.05,
@@ -93,47 +101,46 @@ func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
 		env := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: ambientCold, CoverFactor: coverFactor}
 		for i := 0; i < 30; i++ {
 			o.Energy = 200
-			o.BioAge = 0
 			o.Step(inputs, env)
 		}
-		return 200 - o.Energy, o.BioAge
+		return 200 - o.Energy
 	}
 
-	bFast, aFast := makeAtSpeed(0.0, 1.0, 0.65)
-	bSlow, aSlow := makeAtSpeed(-1.0, 1.0, 0.65)
-	bStill, aStill := makeAtSpeed(-4.0, 1.0, 0.65)
+	bFast := makeAtSpeed(0.0, 1.0, 0.65)
+	bSlow := makeAtSpeed(-1.0, 1.0, 0.65)
+	bStill := makeAtSpeed(-4.0, 1.0, 0.65)
 	if !(bFast > bSlow && bSlow > bStill) {
 		t.Fatalf("expected strictly decreasing burn when slowing in cover: fast=%v slow=%v still=%v", bFast, bSlow, bStill)
 	}
-	if !(aFast > aSlow && aSlow > aStill) {
-		t.Fatalf("expected strictly decreasing BioAge delta when slowing in cover: fast=%v slow=%v still=%v", aFast, aSlow, aStill)
-	}
 
-	bOut, _ := makeAtSpeed(-4.0, 0.0, 0.65)
-	bRim, _ := makeAtSpeed(-4.0, 0.5, 0.65)
+	bOut := makeAtSpeed(-4.0, 0.0, 0.65)
+	bRim := makeAtSpeed(-4.0, 0.5, 0.65)
 	if !(bOut > bRim && bRim > bStill) {
 		t.Fatalf("expected smooth shelter ramp across cover rim: out=%v rim=%v deep=%v", bOut, bRim, bStill)
 	}
 
-	bSummerDay, _ := makeAtSpeed(0.0, 0.0, 0.0)
-	bWinterDay, _ := makeAtSpeed(0.0, 0.0, 0.65)
-	if bWinterDay <= bSummerDay+0.05 {
+	bSummerDay := makeAtSpeed(0.0, 0.0, 0.0)
+	bWinterDay := makeAtSpeed(0.0, 0.0, 0.65)
+	if bWinterDay <= bSummerDay+0.01 {
 		t.Fatalf("expected exposed Winter burn (%v) > Summer burn (%v)", bWinterDay, bSummerDay)
 	}
 
 	// Convex movement energy: full speed burns significantly more than 50% cruise.
-	bCruise, _ := makeAtSpeed(0.0, 0.0, 0.0)
-	bFull, _ := makeAtSpeed(4.0, 0.0, 0.0)
-	if bFull <= bCruise+0.15 {
+	bCruise := makeAtSpeed(0.0, 0.0, 0.0)
+	bFull := makeAtSpeed(4.0, 0.0, 0.0)
+	if bFull <= bCruise+0.02 {
 		t.Fatalf("expected full speed burn (%v) >> mid-speed cruise burn (%v)", bFull, bCruise)
 	}
 
-	// Smooth diet & bite damage curves: zero at <= DietZeroFloor, tiny just above.
+	// Smooth diet & bite damage curves: zero at <= DietZeroFloor, tiny just above, never > 1.0.
 	gLow := testGenome()
 	gLow.Herbivory, gLow.Carrion, gLow.Carnivory = 0.90, 0.05, 0.05
 	oLow := New(1, 0, 1, 0, 0, 0, 0, 100, 200, gLow)
 	if oLow.BiteDamage() != 0 || oLow.CorpseEfficiency() != 0 {
 		t.Fatalf("expected 0 bite/corpse at DietZeroFloor, got bite=%v corpse=%v", oLow.BiteDamage(), oLow.CorpseEfficiency())
+	}
+	if oLow.PlantEfficiency() > 1.0 {
+		t.Fatalf("expected PlantEfficiency <= 1.0, got %v", oLow.PlantEfficiency())
 	}
 	gEdge := gLow
 	gEdge.Herbivory, gEdge.Carrion, gEdge.Carnivory = 0.88, 0.06, 0.06
@@ -201,7 +208,7 @@ func TestColdLossAndClustering(t *testing.T) {
 	inp[InputEnergy] = 1.0
 	alone.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0})
 	clustered.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, ClusterWarmth: ClusterWarmth(4.0)})
-	if clustered.Energy <= alone.Energy+0.05 {
+	if clustered.Energy <= alone.Energy+0.01 {
 		t.Fatalf("expected clustered energy (%v) > lone exposed energy (%v)", clustered.Energy, alone.Energy)
 	}
 
@@ -223,7 +230,7 @@ func TestColdLossAndClustering(t *testing.T) {
 		inCoverAlone.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, CoverFactor: 1.0})
 		inCoverHuddle.Step(inp, Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0, CoverFactor: 1.0, ClusterWarmth: ClusterWarmth(3.0)})
 	}
-	if inCoverHuddle.Energy <= inCoverAlone.Energy+0.02 {
+	if inCoverHuddle.Energy <= inCoverAlone.Energy+0.001 {
 		t.Fatalf("expected huddling inside cover (%v) to reduce residual chill vs alone in cover (%v)", inCoverHuddle.Energy, inCoverAlone.Energy)
 	}
 }
@@ -296,17 +303,19 @@ func TestMetabolismOpticsAndReproduction(t *testing.T) {
 	var inp [NumInputs]float64
 	inp[InputEyeGreenStart] = 1.0
 	env := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0}
+	var slowSpent, fastSpent float64
 	for tick := 0; tick < 30; tick++ {
 		slow.Energy, fast.Energy = 200, 200
 		slow.Step(inp, env)
 		fast.Step(inp, env)
+		slowSpent += 200 - slow.Energy
+		fastSpent += 200 - fast.Energy
 	}
 	if fast.Speed <= slow.Speed*1.5 {
 		t.Fatalf("expected high-metabolism speed (%v) >> low-metabolism speed (%v)", fast.Speed, slow.Speed)
 	}
-	if fast.BioAge <= slow.BioAge*1.4 || fast.EnergySpent <= slow.EnergySpent*1.5 {
-		t.Fatalf("expected high-metabolism wear (bioAge=%v energy=%v) >> low-metabolism (bioAge=%v energy=%v)",
-			fast.BioAge, fast.EnergySpent, slow.BioAge, slow.EnergySpent)
+	if fastSpent <= slowSpent*1.5 {
+		t.Fatalf("expected high-metabolism burn (%v) >> low-metabolism burn (%v)", fastSpent, slowSpent)
 	}
 
 	eyeAt := func(rad float64) (visRange, eyeBurn float64) {
@@ -357,6 +366,7 @@ func TestMetabolismOpticsAndReproduction(t *testing.T) {
 	giantG.BodySize = 2.0
 	giantG.ReproductionThreshold = 130
 	giant := New(2, 0, 2, 0, 0, 0, 0, 100, 280, giantG)
+	giant.Age = MinReproAge
 	giant.Energy = giant.effectiveReproThreshold() * 0.95
 	if giant.CanReproduce() {
 		t.Fatalf("expected organism below size-scaled threshold not to reproduce")
@@ -390,6 +400,7 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				Carnivory:             1.0,
 			}
 			pred := New(1, 0, 1, 0, 50, 50, 0, 1.0, 280, predG)
+			pred.Age = MinReproAge
 			startE := pred.effectiveReproThreshold()
 			pred.Energy = startE
 			if !pred.CanReproduce() {
@@ -443,29 +454,51 @@ func TestTrophicEnergyConservation(t *testing.T) {
 	}
 }
 
-// Verifies continuous Armor trade-offs (bite mitigation, cold insulation, extra birth biomass,
-// speed & locomotion cost) and jaw-scaled bite energy cost.
+// Verifies continuous Armor trade-offs (concave bite mitigation, convex birth biomass,
+// ongoing basal weight upkeep, speed & locomotion cost) and jaw-scaled bite energy cost.
 func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 	softG := testGenome()
 	softG.Armor = 0.0
+	midG := testGenome()
+	midG.Armor = 0.5
 	armG := testGenome()
 	armG.Armor = 0.9
+	fullG := testGenome()
+	fullG.Armor = 1.0
 
-	// 1. Structural birth biomass increases with Armor.
-	if BodyBiomassForGenome(armG) <= BodyBiomassForGenome(softG)*1.3 {
-		t.Fatalf("expected armored biomass (%v) >> soft biomass (%v)", BodyBiomassForGenome(armG), BodyBiomassForGenome(softG))
+	// 1. Structural birth biomass increases convexly with Armor.
+	softBio := BodyBiomassForGenome(softG)
+	midBio := BodyBiomassForGenome(midG)
+	armBio := BodyBiomassForGenome(armG)
+	fullBio := BodyBiomassForGenome(fullG)
+	if armBio <= softBio*1.3 {
+		t.Fatalf("expected armored biomass (%v) >> soft biomass (%v)", armBio, softBio)
+	}
+	if (fullBio - midBio) <= (midBio - softBio)*1.5 {
+		t.Fatalf("expected convex armor biomass burden (upper half=%.2f <= 1.5x lower half=%.2f)",
+			fullBio-midBio, midBio-softBio)
 	}
 
-	// 2. Incoming bite damage is strongly mitigated by Armor.
+	// 2. Incoming bite damage has concave mitigation (diminishing returns near 1.0).
 	soft := New(1, 0, 1, 0, 50, 50, 0, 200, 280, softG)
+	mid := New(7, 0, 7, 0, 50, 50, 0, 200, 280, midG)
 	armored := New(2, 0, 2, 0, 50, 50, 0, 200, 280, armG)
+	full := New(8, 0, 8, 0, 50, 50, 0, 200, 280, fullG)
 	_, drainedSoft := soft.TakeBiteDamage(60)
+	_, drainedMid := mid.TakeBiteDamage(60)
 	_, drainedArm := armored.TakeBiteDamage(60)
+	_, drainedFull := full.TakeBiteDamage(60)
 	if drainedArm >= drainedSoft*0.55 {
 		t.Fatalf("expected heavily armored damage (%.2f) << soft damage (%.2f)", drainedArm, drainedSoft)
 	}
+	lowerSaved := drainedSoft - drainedMid
+	upperSaved := drainedMid - drainedFull
+	if lowerSaved <= upperSaved*1.3 {
+		t.Fatalf("expected concave armor mitigation (0->0.5 saved %.2f <= 1.3x 0.5->1.0 saved %.2f)",
+			lowerSaved, upperSaved)
+	}
 
-	// 3. Armor slows top speed and increases active locomotion cost while insulating slightly against cold.
+	// 3. Armor slows top speed, increases active locomotion burn, and carries ongoing basal upkeep even at rest.
 	var inp [NumInputs]float64
 	inp[InputEyeGreenStart] = 1.0
 	warmEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0}
@@ -481,6 +514,11 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 	}
 	if (200 - armMove.Energy) <= (200 - softMove.Energy) {
 		t.Fatalf("expected armored full-speed burn (%.4f) > soft burn (%.4f)", 200-armMove.Energy, 200-softMove.Energy)
+	}
+	softRestBurn := softMove.tickEnergyCost(0.0, warmEnv)
+	armRestBurn := armMove.tickEnergyCost(0.0, warmEnv)
+	if armRestBurn <= softRestBurn*1.08 {
+		t.Fatalf("expected heavy armor resting basal burn (%.5f) > soft resting burn (%.5f)", armRestBurn, softRestBurn)
 	}
 
 	// 4. Bite energy cost scales with jaw power so tiny proto-jaws don't pay full apex-predator cost.

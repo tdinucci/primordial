@@ -91,14 +91,18 @@ type RunMeta struct {
 }
 
 // TelemetryRow is one JSONL line in telemetry.jsonl, combining state summary with windowed deltas.
+// Legacy fields (weather, climate_growth, danger/illness) remain optional for reading older runs.
 type TelemetryRow struct {
 	simulation.TelemetrySample
-	BirthsDelta       uint64 `json:"births"`
-	DeathsStarveDelta uint64 `json:"deaths_starve"`
-	DeathsOldAgeDelta uint64 `json:"deaths_old_age"`
-	DeathsPredDelta    uint64 `json:"deaths_predation"`
-	DeathsDangerDelta  uint64 `json:"deaths_danger"`
-	DeathsIllnessDelta uint64 `json:"deaths_illness,omitempty"`
+	Weather            string  `json:"weather,omitempty"`
+	WeatherFactor      float64 `json:"weather_factor,omitempty"`
+	ClimateGrowth      float64 `json:"climate_growth,omitempty"`
+	BirthsDelta        uint64  `json:"births"`
+	DeathsStarveDelta  uint64  `json:"deaths_starve"`
+	DeathsOldAgeDelta  uint64  `json:"deaths_old_age"`
+	DeathsPredDelta    uint64  `json:"deaths_predation"`
+	DeathsDangerDelta  uint64  `json:"deaths_danger,omitempty"`
+	DeathsIllnessDelta uint64  `json:"deaths_illness,omitempty"`
 }
 
 // RunEvent is one JSONL line in events.jsonl marking a milestone or crisis.
@@ -116,6 +120,8 @@ type RunEvent struct {
 type yearDigest struct {
 	samples        int
 	singleNicheAll bool
+	maxMinorNiche  int
+	hasDietFork    bool
 	sumHidden      float64
 	sumMetab       float64
 	sumBodySize    float64
@@ -140,6 +146,9 @@ func (y *yearDigest) add(s simulation.TelemetrySample) {
 	if float64(maxNiche)/popF < stagnantSingleNicheShare {
 		y.singleNicheAll = false
 	}
+	if minor := s.Pop - maxNiche; minor > y.maxMinorNiche {
+		y.maxMinorNiche = minor
+	}
 	y.sumHidden += s.AvgHidden
 	y.sumMetab += s.AvgMetabolism
 	y.sumBodySize += s.AvgBodySize
@@ -151,15 +160,17 @@ func (y *yearDigest) add(s simulation.TelemetrySample) {
 }
 
 type yearSummary struct {
-	singleNiche bool
-	avgHidden   float64
-	avgMetab    float64
-	avgBodySize float64
-	avgArmor    float64
-	dietH       float64
-	dietC       float64
-	dietP       float64
-	coverShare  float64
+	singleNiche   bool
+	maxMinorNiche int
+	hasDietFork   bool
+	avgHidden     float64
+	avgMetab      float64
+	avgBodySize   float64
+	avgArmor      float64
+	dietH         float64
+	dietC         float64
+	dietP         float64
+	coverShare    float64
 }
 
 func (y yearDigest) finish() yearSummary {
@@ -168,15 +179,17 @@ func (y yearDigest) finish() yearSummary {
 	}
 	n := float64(y.samples)
 	return yearSummary{
-		singleNiche: y.singleNicheAll,
-		avgHidden:   y.sumHidden / n,
-		avgMetab:    y.sumMetab / n,
-		avgBodySize: y.sumBodySize / n,
-		avgArmor:    y.sumArmor / n,
-		dietH:       y.sumDietH / n,
-		dietC:       y.sumDietC / n,
-		dietP:       y.sumDietP / n,
-		coverShare:  y.sumCoverShare / n,
+		singleNiche:   y.singleNicheAll,
+		maxMinorNiche: y.maxMinorNiche,
+		hasDietFork:   y.hasDietFork,
+		avgHidden:     y.sumHidden / n,
+		avgMetab:      y.sumMetab / n,
+		avgBodySize:   y.sumBodySize / n,
+		avgArmor:      y.sumArmor / n,
+		dietH:         y.sumDietH / n,
+		dietC:         y.sumDietC / n,
+		dietP:         y.sumDietP / n,
+		coverShare:    y.sumCoverShare / n,
 	}
 }
 
@@ -192,13 +205,14 @@ type Recorder struct {
 	telemetryFile *os.File
 	eventsFile    *os.File
 
-	stopped      bool
-	stagnant     bool
-	inBottleneck bool
-	lastYear     uint64
-	activeNiches map[string]bool
-	currentYear  yearDigest
-	yearHistory  []yearSummary
+	stopped       bool
+	stagnant      bool
+	inBottleneck  bool
+	lastYear      uint64
+	activeNiches  map[string]bool
+	recordedForks map[uint64]bool
+	currentYear   yearDigest
+	yearHistory   []yearSummary
 
 	prevSample   simulation.TelemetrySample
 	hasPrev      bool
@@ -277,6 +291,7 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 		telemetryFile: telemetryFile,
 		eventsFile:    eventsFile,
 		activeNiches:  make(map[string]bool),
+		recordedForks: make(map[uint64]bool),
 		currentYear:   newYearDigest(),
 	}, nil
 }
@@ -361,8 +376,6 @@ func (r *Recorder) recordSample(eng *simulation.Engine) error {
 		row.DeathsStarveDelta = subSat(sample.DeathsStarvation, r.prevSample.DeathsStarvation)
 		row.DeathsOldAgeDelta = subSat(sample.DeathsOldAge, r.prevSample.DeathsOldAge)
 		row.DeathsPredDelta = subSat(sample.DeathsPredation, r.prevSample.DeathsPredation)
-		row.DeathsDangerDelta = subSat(sample.DeathsDanger, r.prevSample.DeathsDanger)
-		row.DeathsIllnessDelta = subSat(sample.DeathsIllness, r.prevSample.DeathsIllness)
 	}
 
 	if err := appendJSONLine(r.telemetryFile, row); err != nil {
@@ -372,10 +385,42 @@ func (r *Recorder) recordSample(eng *simulation.Engine) error {
 	if err := r.checkEvents(sample, row); err != nil {
 		return err
 	}
+	if !r.stopped {
+		if err := r.recordEstablishedForks(eng, sample); err != nil {
+			return err
+		}
+	}
 
 	r.prevSample = sample
 	r.hasPrev = true
 	r.lastSampleAt = sample.Tick
+	return nil
+}
+
+func (r *Recorder) recordEstablishedForks(eng *simulation.Engine, s simulation.TelemetrySample) error {
+	for _, ef := range eng.EstablishedForks() {
+		if r.recordedForks[ef.LineageID] {
+			continue
+		}
+		r.recordedForks[ef.LineageID] = true
+		if ef.Trigger == "diet" {
+			r.currentYear.hasDietFork = true
+		}
+		if err := r.writeEvent(s, "lineage_forked", map[string]any{
+			"lineage_id":        ef.LineageID,
+			"parent_lineage_id": ef.ParentLineageID,
+			"founded_tick":      ef.FoundedTick,
+			"niche":             ef.Niche,
+			"pop":               ef.Pop,
+			"trigger":           ef.Trigger,
+			"reason":            ef.Reason,
+			"detail":            ef.Detail,
+			"diet_distance":     roundFloat(ef.DietDistance, 3),
+			"genome_distance":   roundFloat(ef.GenomeDistance, 3),
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -387,8 +432,6 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 			"deaths_starve":    row.DeathsStarveDelta,
 			"deaths_old_age":   row.DeathsOldAgeDelta,
 			"deaths_predation": row.DeathsPredDelta,
-			"deaths_danger":    row.DeathsDangerDelta,
-			"deaths_illness":   row.DeathsIllnessDelta,
 		})
 		r.stopped = true
 		return err
@@ -453,12 +496,16 @@ func (r *Recorder) checkEvents(s simulation.TelemetrySample, row TelemetryRow) e
 		r.yearHistory = append(r.yearHistory, r.currentYear.finish())
 		r.currentYear = newYearDigest()
 
-		if err := r.writeEvent(s, "new_year", map[string]any{
+		yearDetails := map[string]any{
 			"year":       year + 1,
 			"max_gen":    s.MaxGen,
 			"lineages":   s.Lineages,
 			"avg_hidden": s.AvgHidden,
-		}); err != nil {
+		}
+		if len(s.NicheTraits) > 0 {
+			yearDetails["niche_traits"] = s.NicheTraits
+		}
+		if err := r.writeEvent(s, "new_year", yearDetails); err != nil {
 			return err
 		}
 
@@ -519,12 +566,17 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 		return true
 	}
 
-	// 2. Long monoculture guard (default 5+ years): persistent single niche with flat diet,
-	//    even if neutral mutation noise wobbles hidden neurons or body size.
+	// 2. Long monoculture guard (default 5+ years): persistent single niche with flat diet
+	//    and flat armor, even if neutral mutation noise wobbles hidden neurons or body size.
+	//    Defer if the latest year shows an emerging minor-niche cohort or established diet fork.
 	monoYears := max(DefaultMonocultureYears, windowYears+2)
 	if len(history) >= monoYears {
 		longWin := history[len(history)-monoYears:]
-		if allSingleNiche(longWin) &&
+		latest := longWin[len(longWin)-1]
+		activeRadiation := latest.hasDietFork || latest.maxMinorNiche >= nicheEmergeMinPop
+		if !activeRadiation &&
+			allSingleNiche(longWin) &&
+			spread(longWin, func(y yearSummary) float64 { return y.avgArmor }) < stagnantMaxTraitDrift &&
 			spread(longWin, func(y yearSummary) float64 { return y.dietH }) < stagnantMaxTraitDrift &&
 			spread(longWin, func(y yearSummary) float64 { return y.dietC }) < stagnantMaxTraitDrift &&
 			spread(longWin, func(y yearSummary) float64 { return y.dietP }) < stagnantMaxTraitDrift {
@@ -539,7 +591,6 @@ func (r *Recorder) writeEvent(s simulation.TelemetrySample, eventType string, de
 		Tick:    s.Tick,
 		Day:     s.Day,
 		Season:  s.Season,
-		Weather: s.Weather,
 		Type:    eventType,
 		Pop:     s.Pop,
 		Details: details,

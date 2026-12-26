@@ -15,28 +15,37 @@ const (
 	radToDeg           = 180.0 / math.Pi
 )
 
+// NicheTraitStats records mean morphology, optics, and brain metrics for one active ecological niche.
+type NicheTraitStats struct {
+	AvgBodySize    float64 `json:"body_size"`
+	AvgArmor       float64 `json:"armor,omitempty"`
+	AvgMetabolism  float64 `json:"metabolism"`
+	AvgVisionDeg   float64 `json:"vision_deg"`
+	AvgEyeAngleDeg float64 `json:"eye_angle_deg"`
+	AvgHidden      float64 `json:"hidden"`
+	AvgAge         float64 `json:"age"`
+}
+
 // TelemetrySample is a compact per-window summary used for long-run logging and analysis.
 type TelemetrySample struct {
 	Tick              uint64  `json:"tick"`
 	Day               uint64  `json:"day"`
 	IsNight           bool    `json:"is_night"`
 	Season            string  `json:"season"`
-	Weather           string  `json:"weather,omitempty"`
-	WeatherFactor     float64 `json:"weather_factor,omitempty"`
 	SeasonGrowth      float64 `json:"season_growth"`
-	ClimateGrowth     float64 `json:"climate_growth,omitempty"`
 	AmbientCold       float64 `json:"ambient_cold"`
 	Food              int     `json:"food"`
 	Corpses           int     `json:"corpses"`
 	AvgOasisFertility float64 `json:"avg_oasis_fertility"`
 	Pop               int     `json:"pop"`
 	InCover           int     `json:"in_cover"`
-	Sick              int     `json:"sick,omitempty"`
 	Herbivores        int     `json:"herbivores"`
 	Scavengers        int     `json:"scavengers"`
 	Predators         int     `json:"predators"`
 	Omnivores         int     `json:"omnivores"`
 	Lineages          int     `json:"lineages"`
+	SeedLineages      int     `json:"seed_lineages,omitempty"`
+	ForkedLineages    int     `json:"forked_lineages,omitempty"`
 	MaxGen            uint32  `json:"max_gen"`
 	OldestAge         uint64  `json:"oldest_age"`
 	AvgAge            float64 `json:"avg_age"`
@@ -58,15 +67,14 @@ type TelemetrySample struct {
 	AvgForgetRate     float64 `json:"avg_forget_rate"`
 	ClusterIndex      float64 `json:"cluster_index"`
 	AvgHuddleWarmth   float64 `json:"avg_huddle_warmth"`
-	AvgHerbivory      float64 `json:"diet_h"`
-	AvgCarrion        float64 `json:"diet_c"`
-	AvgCarnivory      float64 `json:"diet_p"`
-	TotalBirths       uint64  `json:"-"`
+	AvgHerbivory      float64                    `json:"diet_h"`
+	AvgCarrion        float64                    `json:"diet_c"`
+	AvgCarnivory      float64                    `json:"diet_p"`
+	NicheTraits       map[string]NicheTraitStats `json:"niche_traits,omitempty"`
+	TotalBirths       uint64                     `json:"-"`
 	DeathsStarvation  uint64  `json:"-"`
 	DeathsOldAge      uint64  `json:"-"`
 	DeathsPredation   uint64  `json:"-"`
-	DeathsDanger      uint64  `json:"-"`
-	DeathsIllness     uint64  `json:"-"`
 }
 
 // Population returns the current count of living organisms in O(1) time.
@@ -102,10 +110,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		Day:               dayNum,
 		IsNight:           isNight,
 		Season:            seasonName,
-		Weather:           e.world.Weather.String(),
-		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		SeasonGrowth:      seasonGrowth,
-		ClimateGrowth:     e.world.EffectiveClimateGrowth(seasonGrowth),
 		AmbientCold:       ambientCold,
 		Food:              foodCount,
 		Corpses:           corpseCount,
@@ -119,8 +124,6 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		sample.DeathsStarvation += nc.Deaths.Starvation
 		sample.DeathsOldAge += nc.Deaths.OldAge
 		sample.DeathsPredation += nc.Deaths.Predation
-		sample.DeathsDanger += nc.Deaths.Danger
-		sample.DeathsIllness += nc.Deaths.Illness
 	}
 
 	if len(e.organisms) == 0 {
@@ -131,6 +134,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	var sumAge, sumEnergy, sumSpeed, sumMetab, sumSize, sumArmor, sumVision, sumEyeAngle, sumBlindSpot float64
 	var sumHidden, sumConns, sumRecurrent, sumPlastic, sumLR, sumFR float64
 	var sumH, sumC, sumP float64
+	var nicheCount [numNiches]int
+	var nicheAccum [numNiches]NicheTraitStats
 	recurrentOrgs := 0
 
 	e.orgGrid.Clear()
@@ -143,7 +148,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		if o.Age > sample.OldestAge {
 			sample.OldestAge = o.Age
 		}
-		switch o.Niche() {
+		niche := o.Niche()
+		switch niche {
 		case organism.NicheHerbivore:
 			sample.Herbivores++
 		case organism.NicheScavenger:
@@ -157,11 +163,9 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		if e.world.CoverFactor(o.X, o.Y) > 0 {
 			sample.InCover++
 		}
-		if o.Illness >= organism.IllnessSickThreshold {
-			sample.Sick++
-		}
 
-		sumAge += float64(o.Age)
+		ageF := float64(o.Age)
+		sumAge += ageF
 		sumEnergy += o.Energy
 		sumSpeed += o.Speed
 		sumMetab += o.Genome.Metabolism
@@ -171,14 +175,17 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		}
 		sumSize += size
 		sumArmor += o.Genome.Armor
-		sumVision += o.Genome.VisionAngle * radToDeg
-		sumEyeAngle += o.Genome.EyeAngle * radToDeg
+		visDeg := o.Genome.VisionAngle * radToDeg
+		eyeDeg := o.Genome.EyeAngle * radToDeg
+		sumVision += visDeg
+		sumEyeAngle += eyeDeg
 		sumBlindSpot += o.FrontalBlindSpotAngle() * radToDeg
 		hidden := o.Brain.NumHidden()
 		if hidden > sample.MaxHidden {
 			sample.MaxHidden = hidden
 		}
-		sumHidden += float64(hidden)
+		hiddenF := float64(hidden)
+		sumHidden += hiddenF
 		sumConns += float64(len(o.Brain.Connections))
 		recConns := o.Brain.NumRecurrent()
 		if recConns > 0 {
@@ -191,10 +198,27 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		sumH += o.Genome.Herbivory
 		sumC += o.Genome.Carrion
 		sumP += o.Genome.Carnivory
+
+		ni := int(niche)
+		nicheCount[ni]++
+		nicheAccum[ni].AvgBodySize += size
+		nicheAccum[ni].AvgArmor += o.Genome.Armor
+		nicheAccum[ni].AvgMetabolism += o.Genome.Metabolism
+		nicheAccum[ni].AvgVisionDeg += visDeg
+		nicheAccum[ni].AvgEyeAngleDeg += eyeDeg
+		nicheAccum[ni].AvgHidden += hiddenF
+		nicheAccum[ni].AvgAge += ageF
 	}
 
 	popF := float64(len(e.organisms))
 	sample.Lineages = len(lineages)
+	for id := range lineages {
+		if f, ok := e.lineageFounders[id]; ok && f.Origin == "fork" {
+			sample.ForkedLineages++
+		} else {
+			sample.SeedLineages++
+		}
+	}
 	sample.AvgAge = sumAge / popF
 	sample.AvgEnergy = sumEnergy / popF
 	sample.AvgSpeed = sumSpeed / popF
@@ -214,6 +238,27 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	sample.AvgHerbivory = sumH / popF
 	sample.AvgCarrion = sumC / popF
 	sample.AvgCarnivory = sumP / popF
+	nicheTraits := make(map[string]NicheTraitStats, numNiches)
+	for _, n := range organism.AllNiches {
+		ni := int(n)
+		if nicheCount[ni] == 0 {
+			continue
+		}
+		inv := 1.0 / float64(nicheCount[ni])
+		acc := nicheAccum[ni]
+		nicheTraits[n.String()] = NicheTraitStats{
+			AvgBodySize:    acc.AvgBodySize * inv,
+			AvgArmor:       acc.AvgArmor * inv,
+			AvgMetabolism:  acc.AvgMetabolism * inv,
+			AvgVisionDeg:   acc.AvgVisionDeg * inv,
+			AvgEyeAngleDeg: acc.AvgEyeAngleDeg * inv,
+			AvgHidden:      acc.AvgHidden * inv,
+			AvgAge:         acc.AvgAge * inv,
+		}
+	}
+	if len(nicheTraits) > 0 {
+		sample.NicheTraits = nicheTraits
+	}
 	sample.ClusterIndex = e.computeClusterIndex()
 	sample.AvgHuddleWarmth = e.computeAvgClusterWarmth()
 	return sample
@@ -277,25 +322,23 @@ type OrganismSnapshot struct {
 	Y            float64 `json:"y"`
 	Heading      float64 `json:"heading"`
 	Speed        float64 `json:"speed"`
-	Energy       float64 `json:"energy"`
-	MaxEnergy    float64 `json:"max_energy"`
-	EnergySpent  float64 `json:"energy_spent"`
-	BioAge       float64 `json:"bio_age"`
-	MaxBioAge    float64 `json:"max_bio_age"`
+	Energy         float64 `json:"energy"`
+	MaxEnergy      float64 `json:"max_energy"`
 	BodySize       float64 `json:"body_size"`
 	Armor          float64 `json:"armor,omitempty"`
 	Age            uint64  `json:"age"`
-	FoodEaten    uint32  `json:"food_eaten"`
-	Offspring    uint32  `json:"offspring"`
-	Neurons      int     `json:"neurons"`
-	Hidden       int     `json:"hidden"`
+	BioAge         float64 `json:"bio_age"`
+	MaxBioAge      float64 `json:"max_bio_age"`
+	FoodEaten      uint32  `json:"food_eaten"`
+	Offspring      uint32  `json:"offspring"`
+	Neurons        int     `json:"neurons"`
+	Hidden         int     `json:"hidden"`
 	Connections    int     `json:"connections"`
 	VisionAngle    float64 `json:"vision_angle"`
 	EyeAngle       float64 `json:"eye_angle"`
 	VisionRange    float64 `json:"vision_range"`
 	BinocularRange float64 `json:"binocular_range"`
 	BiteDamage     float64 `json:"bite_damage"`
-	Illness        float64 `json:"illness,omitempty"`
 	PlasticDelta   float64 `json:"plastic_delta"`
 }
 
@@ -323,13 +366,11 @@ type WorldSnapshot struct {
 	AmbientCold       float64            `json:"ambient_cold"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
-	Weather           string             `json:"weather"`
-	WeatherFactor     float64            `json:"weather_factor"`
 	Width             float64            `json:"width"`
 	Height            float64            `json:"height"`
-	Stats             evolution.Stats    `json:"stats"`
-	FoodZones         []world.Zone       `json:"food_zones"`
-	DangerZones       []world.Zone       `json:"danger_zones"`
+	Stats             evolution.Stats             `json:"stats"`
+	RecentForks       []evolution.EstablishedFork `json:"recent_forks,omitempty"`
+	FoodZones         []world.Zone                `json:"food_zones"`
 	SafeZones         []world.Zone       `json:"safe_zones"`
 	Obstacles         []world.Zone       `json:"obstacles"`
 	ScentCols     int       `json:"scent_cols"`
@@ -341,18 +382,35 @@ type WorldSnapshot struct {
 	Foods             []FoodSnapshot     `json:"foods"`
 }
 
+// LineageDrift measures how far an organism has diverged from its own lineage's founder
+// relative to the speciation/forking thresholds.
+type LineageDrift struct {
+	DietDistance    float64 `json:"diet_distance"`
+	DietThreshold   float64 `json:"diet_threshold"`
+	GenomeDistance  float64 `json:"genome_distance"`
+	GenomeThreshold float64 `json:"genome_threshold"`
+	TopTrait        string  `json:"top_trait,omitempty"`
+	TopDetail       string  `json:"top_detail,omitempty"`
+	DietScore       float64 `json:"diet_score,omitempty"`
+	SizeScore       float64 `json:"size_score,omitempty"`
+	OpticsScore     float64 `json:"optics_score,omitempty"`
+	ArmorScore      float64 `json:"armor_score,omitempty"`
+}
+
 // OrganismDetail provides full inspectable genome and live activation state for one organism.
 type OrganismDetail struct {
 	OrganismSnapshot
-	NumInputs      int             `json:"num_inputs"`
-	NumOutputs     int             `json:"num_outputs"`
-	CoverFactor    float64         `json:"cover_factor"`
-	HuddleWarmth   float64         `json:"huddle_warmth"`
-	InputNames     []string        `json:"input_names"`
-	OutputNames    []string        `json:"output_names"`
-	Genome         genetics.Genome `json:"genome"`
-	BrainState     []float64       `json:"brain_state"`
-	LearnedWeights []float64       `json:"learned_weights,omitempty"`
+	LineageOrigin  evolution.LineageOrigin `json:"lineage_origin"`
+	LineageDrift   LineageDrift            `json:"lineage_drift"`
+	NumInputs      int                     `json:"num_inputs"`
+	NumOutputs     int                     `json:"num_outputs"`
+	CoverFactor    float64                 `json:"cover_factor"`
+	HuddleWarmth   float64                 `json:"huddle_warmth"`
+	InputNames     []string                `json:"input_names"`
+	OutputNames    []string                `json:"output_names"`
+	Genome         genetics.Genome         `json:"genome"`
+	BrainState     []float64               `json:"brain_state"`
+	LearnedWeights []float64               `json:"learned_weights,omitempty"`
 }
 
 // Snapshot builds an immutable view of the current world state.
@@ -414,13 +472,11 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		AmbientCold:       ambientCold,
 		AvgOasisFertility: avgFert,
 		AvgHuddleWarmth:   avgHuddle,
-		Weather:           e.world.Weather.String(),
-		WeatherFactor:     e.world.Weather.GrowthFactor(),
 		Width:             e.world.Width,
 		Height:            e.world.Height,
-		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters),
+		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters, e.founderOrigins()),
+		RecentForks:       cloneSlice(e.recentForks),
 		FoodZones:         cloneSlice(e.world.FoodZones),
-		DangerZones:       cloneSlice(e.world.DangerZones),
 		SafeZones:         cloneSlice(e.world.SafeZones),
 		Obstacles:         cloneSlice(e.world.Obstacles),
 		ScentCols:         world.ScentCols,
@@ -446,8 +502,27 @@ func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 			for j := range e.organisms {
 				e.orgGrid.Insert(j, e.organisms[j].X, e.organisms[j].Y)
 			}
+			f, hasFounder := e.lineageFounders[o.LineageID]
+			var origin evolution.LineageOrigin
+			var drift LineageDrift
+			if hasFounder {
+				origin = f.toOrigin()
+				drift = computeLineageDrift(o.Genome, f)
+			} else {
+				origin = evolution.LineageOrigin{
+					Origin: "seed",
+					Reason: "Starter",
+					Detail: "Original primordial organism from simulation start",
+				}
+				drift = LineageDrift{
+					DietThreshold:   LineageForkDietDist,
+					GenomeThreshold: LineageForkGenomeDist,
+				}
+			}
 			return OrganismDetail{
 				OrganismSnapshot: e.organismToSnapshot(o, daylight),
+				LineageOrigin:    origin,
+				LineageDrift:     drift,
 				NumInputs:        organism.NumInputs,
 				NumOutputs:       organism.NumOutputs,
 				CoverFactor:      e.world.CoverFactor(o.X, o.Y),
@@ -463,39 +538,59 @@ func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 	return OrganismDetail{}, false
 }
 
+func computeLineageDrift(g genetics.Genome, f lineageFounder) LineageDrift {
+	bd, comps := analyzeDivergence(g, f.toGenome())
+	topTrait := ""
+	topDetail := ""
+	if len(comps) > 0 && comps[0].score >= 0.02 {
+		topTrait = comps[0].tag
+		topDetail = comps[0].note
+	}
+	return LineageDrift{
+		DietDistance:    bd.Diet,
+		DietThreshold:   LineageForkDietDist,
+		GenomeDistance:  bd.Total,
+		GenomeThreshold: LineageForkGenomeDist,
+		TopTrait:        topTrait,
+		TopDetail:       topDetail,
+		DietScore:       bd.Diet,
+		SizeScore:       bd.Size,
+		OpticsScore:     bd.Vision + bd.Eye,
+		ArmorScore:      bd.Armor,
+	}
+}
+
 func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) OrganismSnapshot {
 	return OrganismSnapshot{
-		ID:           o.ID,
-		ParentID:     o.ParentID,
-		LineageID:    o.LineageID,
-		Generation:   o.Generation,
-		Niche:        o.Niche().String(),
-		Herbivory:    o.Genome.Herbivory,
-		Carrion:      o.Genome.Carrion,
-		Carnivory:    o.Genome.Carnivory,
-		X:            o.X,
-		Y:            o.Y,
-		Heading:      o.Heading,
-		Speed:        o.Speed,
-		Energy:       o.Energy,
-		MaxEnergy:    o.MaxEnergy,
-		EnergySpent:  o.EnergySpent,
-		BioAge:       o.BioAge,
-		MaxBioAge:    o.MaxBioAge,
+		ID:             o.ID,
+		ParentID:       o.ParentID,
+		LineageID:      o.LineageID,
+		Generation:     o.Generation,
+		Niche:          o.Niche().String(),
+		Herbivory:      o.Genome.Herbivory,
+		Carrion:        o.Genome.Carrion,
+		Carnivory:      o.Genome.Carnivory,
+		X:              o.X,
+		Y:              o.Y,
+		Heading:        o.Heading,
+		Speed:          o.Speed,
+		Energy:         o.Energy,
+		MaxEnergy:      o.MaxEnergy,
 		BodySize:       o.Genome.BodySize,
 		Armor:          o.Genome.Armor,
 		Age:            o.Age,
-		FoodEaten:    o.FoodEaten,
-		Offspring:    o.Offspring,
-		Neurons:      o.Brain.NumNeurons(),
-		Hidden:       o.Brain.NumHidden(),
+		BioAge:         o.BioAge,
+		MaxBioAge:      o.MaxBioAge,
+		FoodEaten:      o.FoodEaten,
+		Offspring:      o.Offspring,
+		Neurons:        o.Brain.NumNeurons(),
+		Hidden:         o.Brain.NumHidden(),
 		Connections:    len(o.Brain.Connections),
 		VisionAngle:    o.Genome.VisionAngle,
 		EyeAngle:       o.Genome.EyeAngle,
 		VisionRange:    o.VisionRange(e.cfg.Population.VisionRange, daylight),
 		BinocularRange: o.BinocularVisionRange(e.cfg.Population.VisionRange, daylight),
 		BiteDamage:     o.BiteDamage(),
-		Illness:        o.Illness,
 		PlasticDelta:   o.Brain.MeanWeightDelta(),
 	}
 }

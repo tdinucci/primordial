@@ -386,6 +386,96 @@
 .echart-track.h-185 { height: 185px; }
 .echart-track.h-235 { height: 235px; }
 
+.track-explain {
+  margin-top: 0.3rem;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(39, 50, 68, 0.75);
+  border-radius: 6px;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.74rem;
+}
+
+.track-explain summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.track-explain summary::-webkit-details-marker {
+  display: none;
+}
+
+.track-explain summary::before {
+  content: "▸";
+  color: var(--accent);
+  font-size: 0.72rem;
+  transition: transform 0.15s ease;
+}
+
+.track-explain[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.track-explain summary:hover {
+  color: var(--text);
+}
+
+.track-explain-body {
+  margin-top: 0.42rem;
+  padding-top: 0.42rem;
+  border-top: 1px solid rgba(39, 50, 68, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  color: #cbd5e1;
+  line-height: 1.45;
+}
+
+.track-explain-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.track-explain-item strong {
+  color: var(--text);
+}
+
+.track-key {
+  display: inline-block;
+  width: 16px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  position: relative;
+  top: -2px;
+}
+
+.track-key.line {
+  height: 0;
+  border-top: 2.5px solid var(--k, #94a3b8);
+  border-radius: 2px;
+}
+
+.track-key.dash {
+  height: 0;
+  border-top: 2px dashed var(--k, #94a3b8);
+}
+
+.track-key.bar {
+  height: 8px;
+  width: 12px;
+  margin: 0 2px;
+  top: 0;
+  border-radius: 2px;
+  background: var(--k, #94a3b8);
+}
+
 .table-scroll {
   max-height: 360px;
   overflow: auto;
@@ -438,6 +528,7 @@
 .ev-badge.bottleneck { background: rgba(251, 146, 60, 0.22); color: #fdba74; }
 .ev-badge.niche_emerged { background: rgba(236, 72, 153, 0.22); color: #f9a8d4; }
 .ev-badge.niche_extinct { background: rgba(148, 163, 184, 0.20); color: #cbd5e1; }
+.ev-badge.lineage_forked { background: rgba(250, 204, 21, 0.20); color: #fde047; }
 .ev-badge.torpor_surge { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
 .ev-badge.new_year { background: rgba(52, 211, 153, 0.20); color: #6ee7b7; }
 

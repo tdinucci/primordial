@@ -378,6 +378,8 @@
       "Ecological niche emerged: a diet niche (herbivore, scavenger, predator, or omnivore) grew to at least 5 living organisms.",
     niche_extinct:
       "Ecological niche lost: a previously active diet niche (herbivore, scavenger, predator, or omnivore) dropped to 0 living organisms.",
+    lineage_forked:
+      "Lineage forked & established: a newborn diverged from its lineage founder (Diet L1 ≥ 0.40 or Combined Traits ≥ 0.58) and established a surviving branch (≥3 organisms or +2 generations).",
     torpor_surge:
       "Mass dormancy / diapause: at least 10% of living organisms entered deep dormancy inside cover to conserve energy (clears below 5%).",
     new_year:
@@ -406,7 +408,6 @@
         <span class="muted mono">tick ${fmtInt(ev.tick)}</span>
       </div>
       <div class="event-hover-tip-body">${escapeHTML(desc)}</div>
-      <div class="event-hover-tip-hint">Click row to zoom charts to this tick</div>
     `;
     tip.classList.remove("hidden");
     positionEventHoverTip(clientX, clientY);
@@ -442,6 +443,11 @@
         return `${det.niche} reached ${det.count}`;
       case "niche_extinct":
         return `${det.niche} disappeared`;
+      case "lineage_forked": {
+        const parent = det.parent_lineage_id ? ` ↳ #${det.parent_lineage_id}` : "";
+        const why = det.detail || det.reason || "diverged";
+        return `#${det.lineage_id} (${det.niche || "?"})${parent} · ${why}`;
+      }
       case "torpor_surge":
         return `${det.in_torpor} in diapause (${fmtPct(det.share)})`;
       case "new_year":
@@ -455,13 +461,14 @@
 
   function renderEventsTable(events) {
     hideEventHoverTip();
-    el.eventsCount.textContent = `${events.length} event${events.length === 1 ? "" : "s"}`;
+    const visible = events.filter((ev) => ev.type !== "lineage_forked");
+    el.eventsCount.textContent = `${visible.length} event${visible.length === 1 ? "" : "s"}`;
     el.eventsTbody.innerHTML = "";
-    if (events.length === 0) {
+    if (visible.length === 0) {
       el.eventsTbody.innerHTML = `<tr><td colspan="5" class="muted">No milestone events recorded yet.</td></tr>`;
       return;
     }
-    for (const ev of events) {
+    for (const ev of visible) {
       const tr = document.createElement("tr");
       tr.className = "clickable";
       tr.dataset.tick = String(ev.tick);
@@ -578,11 +585,13 @@
   }
 
   function buildEventMarkLines(events) {
-    return events.map((ev) => ({
-      xAxis: ev.tick,
-      lineStyle: { color: EVENT_COLORS[ev.type] || "#94a3b8", type: "dashed", width: 1, opacity: 0.65 },
-      label: { show: false },
-    }));
+    return events
+      .filter((ev) => ev.type !== "lineage_forked" && ev.type !== "new_year")
+      .map((ev) => ({
+        xAxis: ev.tick,
+        lineStyle: { color: EVENT_COLORS[ev.type] || "#94a3b8", type: "dashed", width: 1, opacity: 0.65 },
+        label: { show: false },
+      }));
   }
 
   function buildRowLookup(rows) {
@@ -805,7 +814,7 @@
       true
     );
 
-    // 3. Weather & Climate (stochastic Rain/Drought bands + Effective Regrowth + Ambient Cold)
+    // 3. Weather & Climate (stochastic Rain/Drought bands + Effective Regrowth + Ambient Temperature)
     const analysis = d.analysis || {};
     const hasWeather = Boolean(analysis.has_weather) || rows.some((r) => Boolean(r.weather));
     if (el.weatherTrackSummary) {
@@ -815,7 +824,7 @@
           `<span class="weather-swatch mild">Mild ${fmtPct(analysis.mild_share)} (1.00×)</span>` +
           `<span class="weather-swatch drought">Drought ${fmtPct(analysis.drought_share)} (0.42×)</span>`;
       } else {
-        el.weatherTrackSummary.textContent = "Seasonal climate & cold only (weather not recorded in this run)";
+        el.weatherTrackSummary.textContent = "Seasonal climate & ambient temperature";
       }
     }
     const weatherSeries = [
@@ -832,10 +841,10 @@
         { width: 1.2, dash: true }
       ),
       lineSeries(
-        "Ambient Cold",
-        rows.map((r) => [r.tick, Number((r.ambient_cold || 0).toFixed(2))]),
-        "#818cf8",
-        { yAxisIndex: 1, width: 1.4, area: "rgba(129, 140, 248, 0.12)" }
+        "Ambient Temperature",
+        rows.map((r) => [r.tick, Number((1 - (r.ambient_cold || 0)).toFixed(2))]),
+        "#fb923c",
+        { yAxisIndex: 1, width: 1.5, area: "rgba(251, 146, 60, 0.12)" }
       ),
     ];
     weatherSeries[2].markLine = {
@@ -844,8 +853,8 @@
       animation: false,
       data: [
         {
-          yAxis: 0.18,
-          lineStyle: { color: "rgba(248, 113, 113, 0.45)", type: "dashed", width: 1 },
+          yAxis: 0.82,
+          lineStyle: { color: "rgba(56, 189, 248, 0.45)", type: "dashed", width: 1 },
           label: { show: false },
         },
       ],
@@ -855,13 +864,13 @@
         markAreas: hasWeather ? buildWeatherMarkAreas(rows) : null,
         yAxes: [
           makeYAxis({ min: 0, max: 2.6, formatter: (v) => `${Number(v).toFixed(1)}×` }),
-          makeYAxis({ min: 0, max: 1.0, color: "#818cf8", splitLine: false, formatter: (v) => Number(v).toFixed(1) }),
+          makeYAxis({ min: 0, max: 1.0, color: "#fb923c", splitLine: false, formatter: (v) => Number(v).toFixed(1) }),
         ],
         series: weatherSeries,
         tooltipFmt: (name, val, r) => {
-          if (name === "Ambient Cold") {
+          if (name === "Ambient Temperature") {
             const v = Number(val);
-            const tag = v >= 0.60 ? "Freeze" : v >= 0.20 ? "Chill" : "Mild";
+            const tag = v <= 0.40 ? "Freeze" : v <= 0.80 ? "Cool" : "Warm";
             return `${v.toFixed(2)} (${tag})`;
           }
           if (name === "Effective Regrowth" && r && r.weather) {

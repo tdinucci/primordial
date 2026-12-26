@@ -13,8 +13,7 @@
       <span id="exp-badge" class="badge">exp —</span>
       <span id="mode-badge" class="badge">primordial</span>
       <span id="day-pill" class="pill day">☀ Day 1</span>
-      <span id="weather-pill" class="pill weather-mild">◌ Mild</span>
-      <span id="cold-pill" class="pill cold-mild">Warm 0.00</span>
+      <span id="cold-pill" class="pill cold-mild">☀ Warm 1.00</span>
       <span id="status-pill" class="pill running">Running</span>
     </div>
 
@@ -26,11 +25,14 @@
       <button id="btn-auto-restart" class="btn active" title="Automatically diagnose, tweak parameters, and restart on extinction or 3-year single-niche stagnation">Auto-Restart: On</button>
       <a href="/report.html" target="_blank" rel="noopener" class="btn" title="Open run history & behavior reports in a new tab">Reports ↗</a>
       <button id="btn-reset" class="btn danger">Reset</button>
-      <label class="speed-control" for="tps-slider">
-        <span>Speed</span>
-        <input id="tps-slider" type="range" min="1" max="120" value="30">
-        <span id="tps-label" class="mono">30 tps</span>
-      </label>
+      <div class="speed-control" id="speed-control" title="Log-scale speed slider (fine precision at low TPS). Click −/+ or scroll for ±1 tps (Shift for ±10).">
+        <label for="tps-slider">Speed</label>
+        <button id="btn-tps-down" class="btn small speed-step" type="button" title="Decrease speed by 1 tps (Shift: −10)">−</button>
+        <input id="tps-slider" type="range" min="0" max="1000" value="710" aria-label="Simulation speed (log scale)">
+        <button id="btn-tps-up" class="btn small speed-step" type="button" title="Increase speed by 1 tps (Shift: +10)">+</button>
+        <input id="tps-input" class="tps-input mono" type="number" min="1" max="240" step="1" value="30" aria-label="Target ticks per second">
+        <span class="tps-unit mono">tps</span>
+      </div>
     </div>
   </header>
 
@@ -48,14 +50,12 @@
           <span class="legend-item"><i class="dot fertile"></i>Oasis</span>
           <span class="legend-item"><i class="dot safe"></i>Cover</span>
           <span class="legend-item"><i class="dot rock"></i>Barrier</span>
-          <span class="legend-item"><i class="dot danger-pulse"></i>Hazard</span>
           <span class="legend-item"><i class="dot scent"></i>Trails</span>
         </div>
         <div class="zoom-controls">
           <button id="btn-zoom-out" class="btn small" title="Zoom out">−</button>
           <button id="btn-zoom-reset" class="btn small mono" title="Reset view">1.0×</button>
           <button id="btn-zoom-in" class="btn small" title="Zoom in">+</button>
-          <span class="canvas-hint">Scroll zoom · Drag pan · Click inspect</span>
         </div>
       </div>
     </section>
@@ -78,7 +78,6 @@
       <section class="panel">
         <div class="panel-header">
           <h2>Species Overview</h2>
-          <span class="muted">Click card to inspect</span>
         </div>
         <div id="species-cards" class="species-grid"></div>
       </section>
@@ -99,13 +98,18 @@
             <button class="tab-btn" data-mode="norm">Norm %</button>
             <button class="tab-btn" data-mode="log">Log</button>
             <button class="tab-btn" data-mode="lineages">Lin</button>
+            <button class="tab-btn" data-mode="origins" title="Starter lineages (original initial organisms) vs Forked lineages (speciated branches)">Split</button>
           </div>
         </div>
-        <div class="chart-legend">
+        <div id="chart-legend-niches" class="chart-legend">
           <span class="legend-item"><i class="dot herb"></i>Herbivore</span>
           <span class="legend-item"><i class="dot scav"></i>Scavenger</span>
           <span class="legend-item"><i class="dot pred"></i>Predator</span>
           <span class="legend-item"><i class="dot omni"></i>Omnivore</span>
+        </div>
+        <div id="chart-legend-origins" class="chart-legend hidden">
+          <span class="legend-item"><i class="dot seed-lin"></i>Starter <strong id="chart-seed-count" class="mono">0</strong></span>
+          <span class="legend-item"><i class="dot fork-lin"></i>Forked <strong id="chart-fork-count" class="mono">0</strong></span>
         </div>
         <canvas id="chart-canvas" width="380" height="135"></canvas>
       </section>
@@ -118,8 +122,6 @@
         <div class="death-legend">
           <span class="legend-item"><i class="dot starvation"></i>Starve</span>
           <span class="legend-item"><i class="dot predation"></i>Predation</span>
-          <span class="legend-item"><i class="dot danger-solid"></i>Danger</span>
-          <span class="legend-item"><i class="dot disease"></i>Illness</span>
           <span class="legend-item"><i class="dot oldage"></i>Old age</span>
         </div>
         <div id="death-breakdown" class="death-species-list"></div>
@@ -127,8 +129,14 @@
 
       <section class="panel">
         <div class="panel-header">
-          <h2>Top Lineages</h2>
-          <button id="btn-clear-lineage" class="btn small hidden">Clear highlight</button>
+          <div class="panel-title-group">
+            <h2>Top Lineages</h2>
+            <span id="lineage-help-btn" class="help-badge" tabindex="0" aria-label="How lineages emerge">?</span>
+          </div>
+          <div class="lineage-header-right">
+            <span id="lineage-origin-summary" class="lineage-origin-summary mono">0 starter · 0 fork</span>
+            <button id="btn-clear-lineage" class="btn small hidden">Clear</button>
+          </div>
         </div>
         <div class="tab-row">
           <div class="tab-group" id="lineage-filter-tabs">
@@ -138,12 +146,12 @@
             <button class="tab-btn" data-niche="predator">Pred</button>
             <button class="tab-btn" data-niche="omnivore">Omni</button>
           </div>
-          <span class="lineage-hint muted">Click row to highlight &amp; inspect</span>
+          <button id="btn-forks-only" class="btn small" title="Hide original starter lineages and show only speciated forked lineages">Forks only</button>
         </div>
         <table class="lineage-table">
           <thead>
             <tr>
-              <th>Lineage</th>
+              <th>Lineage / Origin</th>
               <th>Pop</th>
               <th>Gen</th>
               <th>Diet</th>
@@ -153,6 +161,15 @@
           </thead>
           <tbody id="lineage-tbody"></tbody>
         </table>
+        <div id="recent-forks-wrap" class="recent-forks-wrap">
+          <div class="recent-forks-head">
+            <span class="label">Recent Established Forks</span>
+            <span id="recent-forks-count" class="muted mono">0</span>
+          </div>
+          <div id="recent-forks-list" class="recent-forks-list">
+            <div class="muted recent-forks-empty">No forked lineages established yet (needs ≥3 pop or +2 gen).</div>
+          </div>
+        </div>
       </section>
 
       <section class="panel inspector">
@@ -174,6 +191,26 @@
             </div>
             <div id="ins-diet-text" class="diet-text mono">H 0% · C 0% · P 0%</div>
           </div>
+          <div id="ins-lineage-card" class="ins-lineage-card">
+            <div class="ins-lineage-head">
+              <span id="ins-origin-badge" class="lin-origin-tag seed">Starter</span>
+              <span id="ins-origin-reason" class="ins-origin-reason mono"></span>
+            </div>
+            <div id="ins-origin-detail" class="ins-origin-detail muted">Original primordial organism from simulation start</div>
+            <div class="drift-meters" id="ins-drift-meters">
+              <div class="drift-row">
+                <span class="drift-label">Diet drift</span>
+                <div class="drift-bar"><div id="ins-drift-diet-fill" class="drift-fill diet" style="width: 0%"></div></div>
+                <span id="ins-drift-diet-val" class="drift-val mono">0.00/0.40</span>
+              </div>
+              <div class="drift-row">
+                <span class="drift-label">Trait drift</span>
+                <div class="drift-bar"><div id="ins-drift-genome-fill" class="drift-fill genome" style="width: 0%"></div></div>
+                <span id="ins-drift-genome-val" class="drift-val mono">0.00/0.58</span>
+              </div>
+            </div>
+            <div id="ins-drift-top" class="ins-drift-top muted"></div>
+          </div>
           <div class="inspector-meta">
             <div><span class="label">Lineage</span><span id="ins-lineage" class="mono">—</span></div>
             <div><span class="label">Generation</span><span id="ins-gen" class="mono">—</span></div>
@@ -182,7 +219,7 @@
             <div><span class="label">Body Size</span><span id="ins-size" class="mono">—</span></div>
             <div><span class="label">Bite Damage</span><span id="ins-combat" class="mono">—</span></div>
             <div><span class="label">Vision</span><span id="ins-vision" class="mono">—</span></div>
-            <div><span class="label">Bio Wear</span><span id="ins-life" class="mono">—</span></div>
+            <div><span class="label">Lifespan</span><span id="ins-life" class="mono">—</span></div>
             <div><span class="label">Metabolism</span><span id="ins-metab" class="mono">—</span></div>
             <div><span class="label">Meals</span><span id="ins-meals" class="mono">—</span></div>
             <div><span class="label">Offspring</span><span id="ins-kids" class="mono">—</span></div>
@@ -195,7 +232,7 @@
             <div class="brain-header-actions">
               <button id="btn-freeze-brain" class="btn small btn-freeze" title="Freeze brain view at this tick without pausing the simulation">⏸ Freeze</button>
               <div class="tab-group brain-filter-tabs" id="brain-filter-tabs">
-                <button class="tab-btn active" data-brain-filter="all" title="Show all 20 sensory inputs">All</button>
+                <button class="tab-btn active" data-brain-filter="all" title="Show all 23 sensory inputs">All</button>
                 <button class="tab-btn" data-brain-filter="wired" title="Show only inputs with active synapses">Wired</button>
               </div>
               <button id="btn-expand-brain" class="btn small" title="Open large interactive brain inspector">⤢</button>
@@ -251,7 +288,6 @@
         <span class="brain-key-item" title="Synapse weight shifted by lifetime Hebbian learning"><i class="brain-key-swatch learned"></i>Learned (Δw)</span>
         <span class="brain-key-item" title="Wired synapse carrying near-zero signal right now"><i class="brain-key-swatch idle"></i>Idle wire</span>
         <span class="brain-key-item" title="1-tick recurrent feedback or self-memory loop"><i class="brain-key-swatch mem"></i>Memory loop</span>
-        <span class="brain-key-hint muted">· Hover/click neuron to inspect &amp; pin</span>
       </div>
     </div>
   </div>

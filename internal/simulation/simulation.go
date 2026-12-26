@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"sort"
+	"strings"
 
 	"github.com/tdinucci/primordial/internal/evolution"
 	"github.com/tdinucci/primordial/internal/experiment"
@@ -20,13 +22,17 @@ const (
 	initialNewbornCap  = 64
 	numNiches          = 4
 
-	// Primordial starter population diet weights and initial standing variation.
-	primordialHerbivory  = 0.72
-	primordialCarrion    = 0.15
-	primordialCarnivory  = 0.13
-	primordialHerbJitter = 0.12
-	primordialCarrJitter = 0.09
-	primordialCarnJitter = 0.08
+	// Primordial starter population diet weights and broad natural standing variation
+	// so early ecosystems contain proto-herbivores, generalists, scavengers, and hunters.
+	primordialHerbivory    = 0.56
+	primordialCarrion      = 0.24
+	primordialCarnivory    = 0.20
+	primordialHerbJitter   = 0.24
+	primordialCarrJitter   = 0.20
+	primordialCarnJitter   = 0.18
+	initialDetritusMinPop  = 20
+	initialDetritusEnergy  = 70.0
+	initialDetritusDivisor = 10
 
 	// Day/night and seasonal climate parameters.
 	fallbackDayCycleTicks    = 400
@@ -38,22 +44,24 @@ const (
 	summerEndPhase           = 0.50
 	autumnEndPhase           = 0.75
 	seasonWavePhaseShift     = 0.125 // Aligns peak warmth/growth to mid-Summer (0.375) and deepest cold to mid-Winter (0.875)
-	summerGrowthBonus        = 0.50  // Peak Summer growth = 1.50x
-	winterGrowthDrop         = 0.52  // Deep Winter growth = 0.48x
-	seasonChillWeight        = 0.65 // Seasonal share of ambientCold (Winter noon ~0.65)
-	nightChillWeight         = 0.35 // Diurnal share of ambientCold (Summer midnight ~0.35)
+	summerGrowthBonus        = 0.30  // Peak Summer growth = 1.30x
+	winterGrowthDrop         = 0.40  // Deep Winter growth = 0.60x (real seasonal rhythm now that burrows & reserves carry organisms through Winter)
+	seasonChillWeight        = 0.65  // Seasonal share of ambientCold (Winter noon ~0.65)
+	nightChillWeight         = 0.35  // Diurnal share of ambientCold (Summer midnight ~0.35)
 
-	// Scent deposit, predation, plasticity, and reproduction parameters.
+	// Scent deposit, foraging, predation, plasticity, and reproduction parameters.
 	scentDepositBase         = 0.018
 	scentDepositSpeedScale   = 0.055
 	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
 	clusterWarmthRadius      = 8.0  // Close-proximity radius for social clustering warmth
-	biteReachPadding           = 0.65          // Mandible reach beyond physical body contact
-	biteHalfConeRad            = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
-	biteDrainYieldFrac         = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
-	biteRetaliationFrac        = 0.90          // Head-on defensive injury share of an armed target's BiteDamage
-	biteRetaliationVitalityRef = 0.50          // Defender energy fraction for full defensive strength
-	plasticityCoverOffset    = 0.15
+	plantBiteMax             = 4.0  // Max raw plant energy eaten per tick at BodySize=1.0
+	corpseBiteMax            = 12.0 // Max raw carcass energy eaten per tick at BodySize=1.0
+	biteRampFullEff          = 0.40 // Plant efficiency at which full physical mouthful is taken
+	corpseBiteRampFullEff    = 0.36 // Corpse efficiency at which full physical mouthful is taken (1.5-power ramp below keeps low-carrion herbivores from wasting carcasses while rewarding 15-35% proto-scavengers)
+	corpseBiteRampExponent   = 1.50
+	biteReachPadding         = 0.65          // Mandible reach beyond physical body contact
+	biteHalfConeRad          = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
+	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
 	plasticityRewardDivisor  = 10.0
 	offspringSpawnRadiusMult = 2.05
 	offspringSpawnRearJitter = 0.60 // ±~34° behind parent's tail so newborn never spawns in front of jaws
@@ -64,9 +72,12 @@ const (
 	collisionHalfPushScale = 0.52
 	overlapFallbackAngles  = 16
 
-	// Lineage divergence forking thresholds.
-	lineageForkDietDist   = 0.40
-	lineageForkGenomeDist = 0.58
+	// Lineage divergence forking thresholds and establishment criteria.
+	LineageForkDietDist    = 0.40
+	LineageForkGenomeDist  = 0.58
+	EstablishedForkMinPop  = 3
+	EstablishedForkGenSpan = 2
+	maxRecentForks         = 24
 )
 
 // Simulation defines the core contract implemented by the Primordial engine.
@@ -77,26 +88,37 @@ type Simulation interface {
 	Load(path string) error
 }
 
-// lineageFounder captures the reference traits of a lineage's founder for divergence forking.
+// lineageFounder captures the reference traits and origin metadata of a lineage's founder.
 type lineageFounder struct {
-	Herbivory   float64 `json:"h"`
-	Carrion     float64 `json:"c"`
-	Carnivory   float64 `json:"p"`
-	BodySize    float64 `json:"s"`
-	Armor       float64 `json:"a,omitempty"`
-	VisionAngle float64 `json:"v"`
-	EyeAngle    float64 `json:"e,omitempty"`
+	Herbivory       float64 `json:"h"`
+	Carrion         float64 `json:"c"`
+	Carnivory       float64 `json:"p"`
+	BodySize        float64 `json:"s"`
+	Armor           float64 `json:"a,omitempty"`
+	VisionAngle     float64 `json:"v"`
+	EyeAngle        float64 `json:"e,omitempty"`
+	Origin          string  `json:"origin,omitempty"`
+	ParentLineageID uint64  `json:"parent_lineage_id,omitempty"`
+	FoundedTick     uint64  `json:"founded_tick,omitempty"`
+	FounderGen      uint32  `json:"founder_gen,omitempty"`
+	Trigger         string  `json:"trigger,omitempty"`
+	DietDistance    float64 `json:"diet_distance,omitempty"`
+	GenomeDistance  float64 `json:"genome_distance,omitempty"`
+	Reason          string  `json:"reason,omitempty"`
+	Detail          string  `json:"detail,omitempty"`
+	Established     bool    `json:"established,omitempty"`
 }
 
 // Engine is the deterministic artificial-life simulation engine.
 type Engine struct {
-	cfg       experiment.Config
-	pcg       *rand.PCG
-	rng       *rand.Rand
-	world     *world.World
-	orgGrid   *world.SpatialGrid
+	cfg          experiment.Config
+	pcg          *rand.PCG
+	rng          *rand.Rand
+	world        *world.World
+	orgGrid      *world.SpatialGrid
 	organisms    []*organism.Organism
 	newborns     []*organism.Organism
+	tickOrder    []int
 	pushX        []float64
 	pushY        []float64
 	maxOrgRadius float64
@@ -105,6 +127,7 @@ type Engine struct {
 	nextOrgID       uint64
 	nicheCounters   [numNiches]evolution.NicheCounters
 	lineageFounders map[uint64]lineageFounder
+	recentForks     []evolution.EstablishedFork
 }
 
 var _ Simulation = (*Engine)(nil)
@@ -191,8 +214,26 @@ func (e *Engine) seedPrimordialPopulation() {
 		)
 		org.Brain.PlasticityEnabled = cfg.Brain.PlasticityEnabled
 		org.X, org.Y = e.world.ResolveObstacles(org.X, org.Y, org.Radius())
-		e.lineageFounders[id] = founderFromGenome(genome)
+		e.lineageFounders[id] = seedFounderFromGenome(genome)
 		e.organisms = append(e.organisms, org)
+	}
+
+	// Scatter modest initial organic detritus/carcasses so early scavenging traits and
+	// ChemB wiring aren't purged on tick 1 before the first natural deaths occur.
+	if cfg.World.FoodDensity > 0 && cfg.Population.InitialSize >= initialDetritusMinPop {
+		detritusCount := cfg.Population.InitialSize / initialDetritusDivisor
+		for i := 0; i < detritusCount; i++ {
+			dx := e.rng.Float64() * cfg.World.Width
+			dy := e.rng.Float64() * cfg.World.Height
+			if e.world.InObstacle(dx, dy) {
+				continue
+			}
+			e.world.AddFood(dx, dy, initialDetritusEnergy, true)
+			if len(e.world.Foods) > 0 {
+				e.world.Foods[len(e.world.Foods)-1].Age = uint16(e.rng.IntN(world.CorpseFreshTicks))
+			}
+		}
+		e.world.RebuildFoodIndex()
 	}
 }
 
@@ -260,9 +301,25 @@ func (e *Engine) Step() {
 	// 1. Rebuild organism spatial index.
 	e.rebuildOrganismGrid()
 
-	// 2. Sense, think, move, forage/hunt, learn, and reproduce.
+	// 2. Sense, think, move, forage/hunt, learn, and reproduce in a deterministically shuffled order
+	//    so older organisms do not get permanent first-strike priority over younger ones.
+	n := len(e.organisms)
+	if cap(e.tickOrder) < n {
+		e.tickOrder = make([]int, n)
+	} else {
+		e.tickOrder = e.tickOrder[:n]
+	}
+	for i := 0; i < n; i++ {
+		e.tickOrder[i] = i
+	}
+	for i := n - 1; i > 0; i-- {
+		j := e.rng.IntN(i + 1)
+		e.tickOrder[i], e.tickOrder[j] = e.tickOrder[j], e.tickOrder[i]
+	}
+
 	e.newborns = e.newborns[:0]
-	for i, o := range e.organisms {
+	for _, i := range e.tickOrder {
+		o := e.organisms[i]
 		if !o.Alive {
 			continue
 		}
@@ -281,27 +338,25 @@ func (e *Engine) Step() {
 		})
 		o.X, o.Y = e.world.Wrap(o.X+dx, o.Y+dy)
 		o.X, o.Y = e.world.ResolveObstacles(o.X, o.Y, o.Radius())
-
-		if o.Alive {
-			postCover := e.world.CoverFactor(o.X, o.Y)
-			e.depositOrganismScent(o, maxSpeed, postCover)
-			if intensity := e.world.DangerIntensity(o.X, o.Y); intensity > 0 {
-				o.DrainEnergy(organism.DangerDrainPerTick * intensity)
-			}
-		}
 		if !o.Alive {
 			continue
 		}
 
-		e.handleForaging(o, ambientCold)
-		e.handleCorpseExposure(o, ambientCold)
+		postCover := e.world.CoverFactor(o.X, o.Y)
+		e.depositOrganismScent(o, maxSpeed, postCover)
+		e.handleForaging(o)
 		e.handlePredation(i, o)
-		e.applyLifetimePlasticity(o, coverFactor)
+		e.applyLifetimePlasticity(o)
 		e.handleReproduction(o)
 	}
 
-	// 3. Remove dead organisms (dropping corpses), record death causes, and add newborns.
+	// 3. Remove dead organisms (dropping corpses), record death causes, add newborns,
+	//    and check whether any forked lineages just reached established status.
+	hadNewborns := len(e.newborns) > 0
 	e.reapDeadOrganisms()
+	if hadNewborns {
+		e.checkEstablishedForks()
+	}
 
 	// 4. Separate any overlapping organisms across the entire map.
 	e.resolveCollisions()
@@ -369,14 +424,29 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFacto
 	e.world.DepositChemical(world.ChemCuticle2, o.X, o.Y, amount*p)
 }
 
-func (e *Engine) handleForaging(o *organism.Organism, ambientCold float64) {
+func (e *Engine) handleForaging(o *organism.Organism) {
+	room := math.Max(0, o.MaxEnergy-o.Energy)
+	if room <= 0 {
+		return
+	}
+	size := o.Genome.BodySize
+	if size <= 0 {
+		size = 1.0
+	}
 	eatRange := math.Max(organism.EatRadius, o.Radius()+1.6)
 	if plantEff := o.PlantEfficiency(); plantEff > 0 {
 		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, false); eatIdx >= 0 {
-			if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
-				o.Feed(raw * plantEff)
+			biteScale := math.Min(1.0, plantEff/biteRampFullEff)
+			maxRaw := math.Min(plantBiteMax*size*biteScale, room/plantEff)
+			if raw := e.world.ConsumeFoodAmount(eatIdx, maxRaw); raw > 0 {
+				gained := raw * plantEff
+				o.Feed(gained)
+				room = math.Max(0, o.MaxEnergy-o.Energy)
 			}
 		}
+	}
+	if room <= 0 {
+		return
 	}
 	corpseEff := o.CorpseEfficiency()
 	freshMeatEff := o.MeatEfficiency() * biteDrainYieldFrac
@@ -384,45 +454,19 @@ func (e *Engine) handleForaging(o *organism.Organism, ambientCold float64) {
 		freshOnly := corpseEff <= 0
 		if eatIdx, _, _, _ := e.world.NearestCorpse(o.X, o.Y, eatRange, freshOnly); eatIdx >= 0 {
 			corpseAge := e.world.Foods[eatIdx].Age
-			spoilage := world.CorpseSpoilage(corpseAge, ambientCold)
 			eff := corpseEff
-			if spoilage == 0 && freshMeatEff > eff {
+			if corpseAge <= world.CorpseFreshTicks && freshMeatEff > eff {
 				eff = freshMeatEff
 			}
 			if eff > 0 {
-				if raw := e.world.ConsumeFood(eatIdx); raw > 0 {
+				u := math.Min(1.0, eff/corpseBiteRampFullEff)
+				biteScale := math.Pow(u, corpseBiteRampExponent)
+				maxRaw := math.Min(corpseBiteMax*size*biteScale, room/eff)
+				if raw := e.world.ConsumeFoodAmount(eatIdx, maxRaw); raw > 0 {
 					o.Feed(raw * eff)
-					if spoilage > 0 {
-						o.ApplyIllnessExposure(organism.CorpseEatLoad * spoilage)
-					}
 				}
 			}
 		}
-	}
-}
-
-func (e *Engine) handleCorpseExposure(o *organism.Organism, ambientCold float64) {
-	radius := organism.CorpseExposureRadius
-	invRadius := 1.0 / radius
-	rawLoad := 0.0
-	e.world.VisitFoodInRange(o.X, o.Y, radius, func(f world.Food) {
-		if !f.Corpse || f.Age <= world.CorpseSpoilStartAge {
-			return
-		}
-		spoilage := world.CorpseSpoilage(f.Age, ambientCold)
-		if spoilage <= 0 {
-			return
-		}
-		dx, dy := e.world.Delta(o.X, o.Y, f.X, f.Y)
-		dist := math.Hypot(dx, dy)
-		if dist >= radius {
-			return
-		}
-		prox := 1.0 - dist*invRadius
-		rawLoad += organism.CorpseProximityLoad * spoilage * prox
-	})
-	if rawLoad > 0 {
-		o.ApplyIllnessExposure(rawLoad)
 	}
 }
 
@@ -444,21 +488,6 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	}
 
 	target := e.organisms[targetIdx]
-	// Armed victims physically resist close-quarters bites (mandible clash / defensive counter-injury).
-	// Scales with defender's physical BiteDamage, vitality, and whether attacker is in front of defender's jaws
-	// (full head-on, tapering smoothly to 0 on a pure rear ambush).
-	var counterDamage float64
-	if defDamage := target.BiteDamage(); defDamage > 0 && target.MaxEnergy > 0 {
-		vitality := clamp01(target.Energy / (target.MaxEnergy * biteRetaliationVitalityRef))
-		facing := 1.0
-		ddx, ddy := e.world.Delta(target.X, target.Y, o.X, o.Y)
-		if ddx*ddx+ddy*ddy > collisionOverlapEpsSq {
-			relDef := math.Abs(wrapAngle(math.Atan2(ddy, ddx) - target.Heading))
-			facing = 0.5 * (1.0 + math.Cos(relDef))
-		}
-		counterDamage = defDamage * biteRetaliationFrac * facing * vitality
-	}
-
 	damage := o.BiteDamage() * effort
 	killed, drained := target.TakeBiteDamage(damage)
 
@@ -468,19 +497,13 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	}
 	gain := consumed * biteDrainYieldFrac * o.MeatEfficiency()
 	o.Feed(gain)
-	if counterDamage > 0 {
-		o.TakeBiteDamage(counterDamage)
-	}
 }
 
-func (e *Engine) applyLifetimePlasticity(o *organism.Organism, coverFactor float64) {
+func (e *Engine) applyLifetimePlasticity(o *organism.Organism) {
 	if !o.Brain.PlasticityEnabled {
 		return
 	}
 	delta := o.Energy - o.PrevEnergy
-	if delta < 0 && coverFactor > 0 {
-		delta = math.Min(0, delta+coverFactor*plasticityCoverOffset)
-	}
 	o.Brain.ApplyPlasticity(delta / plasticityRewardDivisor)
 }
 
@@ -529,14 +552,10 @@ func (e *Engine) reapDeadOrganisms() {
 		e.nicheCounters[ni].TotalDeaths++
 		killedByPred := o.DeathCause == organism.DeathPredation
 		switch o.DeathCause {
-		case organism.DeathDanger:
-			e.nicheCounters[ni].Deaths.Danger++
 		case organism.DeathOldAge:
 			e.nicheCounters[ni].Deaths.OldAge++
 		case organism.DeathPredation:
 			e.nicheCounters[ni].Deaths.Predation++
-		case organism.DeathIllness:
-			e.nicheCounters[ni].Deaths.Illness++
 		default:
 			e.nicheCounters[ni].Deaths.Starvation++
 		}
@@ -667,6 +686,15 @@ func (e *Engine) resolveCollisions() {
 	}
 }
 
+func seedFounderFromGenome(g genetics.Genome) lineageFounder {
+	f := founderFromGenome(g)
+	f.Origin = "seed"
+	f.FoundedTick = 0
+	f.Reason = "Starter"
+	f.Detail = "Original primordial organism from simulation start"
+	return f
+}
+
 func founderFromGenome(g genetics.Genome) lineageFounder {
 	return lineageFounder{
 		Herbivory:   g.Herbivory,
@@ -679,28 +707,346 @@ func founderFromGenome(g genetics.Genome) lineageFounder {
 	}
 }
 
-// maybeForkLineage assigns a newborn its own LineageID when it diverges substantially
-// from its lineage founder's diet, body size, armor, or vision optics.
-func (e *Engine) maybeForkLineage(child *organism.Organism) {
-	f, ok := e.lineageFounders[child.LineageID]
-	if !ok {
-		e.lineageFounders[child.LineageID] = founderFromGenome(child.Genome)
-		return
+func (f lineageFounder) toGenome() genetics.Genome {
+	size := f.BodySize
+	if size <= 0 {
+		size = 1.0
 	}
-	founderGenome := genetics.Genome{
+	return genetics.Genome{
 		Herbivory:   f.Herbivory,
 		Carrion:     f.Carrion,
 		Carnivory:   f.Carnivory,
-		BodySize:    f.BodySize,
+		BodySize:    size,
 		Armor:       f.Armor,
 		VisionAngle: f.VisionAngle,
 		EyeAngle:    f.EyeAngle,
 	}
-	dietDist := child.Genome.DietDistance(founderGenome)
-	if dietDist >= lineageForkDietDist || child.Genome.GenomeDistance(founderGenome) >= lineageForkGenomeDist {
-		child.LineageID = child.ID
-		e.lineageFounders[child.ID] = founderFromGenome(child.Genome)
+}
+
+func (f lineageFounder) toOrigin() evolution.LineageOrigin {
+	origin := f.Origin
+	if origin == "" {
+		if f.ParentLineageID > 0 {
+			origin = "fork"
+		} else {
+			origin = "seed"
+		}
 	}
+	reason := f.Reason
+	if reason == "" {
+		if origin == "seed" {
+			reason = "Starter"
+		} else {
+			reason = "Diverged"
+		}
+	}
+	detail := f.Detail
+	if detail == "" && origin == "seed" {
+		detail = "Original primordial organism from simulation start"
+	}
+	return evolution.LineageOrigin{
+		Origin:          origin,
+		ParentLineageID: f.ParentLineageID,
+		FoundedTick:     f.FoundedTick,
+		Trigger:         f.Trigger,
+		DietDistance:    f.DietDistance,
+		GenomeDistance:  f.GenomeDistance,
+		Reason:          reason,
+		Detail:          detail,
+	}
+}
+
+type divergenceComponent struct {
+	order int
+	score float64
+	tag   string
+	note  string
+}
+
+func analyzeDivergence(child, founder genetics.Genome) (bd genetics.DistanceBreakdown, comps []divergenceComponent) {
+	bd = child.DistanceBreakdown(founder)
+
+	// 1. Diet shift
+	dH := child.Herbivory - founder.Herbivory
+	dC := child.Carrion - founder.Carrion
+	dP := child.Carnivory - founder.Carnivory
+	dietTag := "Diet"
+	switch {
+	case dP >= dC && dP >= dH && dP > 0.01:
+		dietTag = "Diet +P"
+	case dC >= dH && dC >= dP && dC > 0.01:
+		dietTag = "Diet +C"
+	case dH > 0.01:
+		dietTag = "Diet +H"
+	}
+	var dietParts []string
+	if math.Abs(dH) >= 0.04 {
+		dietParts = append(dietParts, fmt.Sprintf("H %d%%→%d%%", int(math.Round(founder.Herbivory*100)), int(math.Round(child.Herbivory*100))))
+	}
+	if math.Abs(dC) >= 0.04 {
+		dietParts = append(dietParts, fmt.Sprintf("C %d%%→%d%%", int(math.Round(founder.Carrion*100)), int(math.Round(child.Carrion*100))))
+	}
+	if math.Abs(dP) >= 0.04 {
+		dietParts = append(dietParts, fmt.Sprintf("P %d%%→%d%%", int(math.Round(founder.Carnivory*100)), int(math.Round(child.Carnivory*100))))
+	}
+	dietNote := ""
+	if len(dietParts) > 0 {
+		dietNote = "Diet " + strings.Join(dietParts, ", ")
+	}
+
+	// 2. Body size shift
+	sa, sb := child.BodySize, founder.BodySize
+	if sa <= 0 {
+		sa = 1.0
+	}
+	if sb <= 0 {
+		sb = 1.0
+	}
+	sizeTag := "Size +"
+	if sa < sb {
+		sizeTag = "Size −"
+	}
+	sizeNote := ""
+	if bd.Size >= 0.025 {
+		sizeNote = fmt.Sprintf("Size %.2f×→%.2f×", sb, sa)
+	}
+
+	// 3. Optics (Vision cone + Eye placement)
+	opticsScore := bd.Vision + bd.Eye
+	fCone := founder.VisionAngle * radToDeg
+	cCone := child.VisionAngle * radToDeg
+	fEye := founder.EyeAngle * radToDeg
+	cEye := child.EyeAngle * radToDeg
+	opticsTag := "Optics"
+	if bd.Eye > bd.Vision {
+		if cEye < fEye {
+			opticsTag = "Stereo"
+		} else {
+			opticsTag = "Wide Eyes"
+		}
+	} else {
+		if cCone < fCone {
+			opticsTag = "Narrow FOV"
+		} else {
+			opticsTag = "Wide FOV"
+		}
+	}
+	var opticParts []string
+	if math.Abs(cCone-fCone) >= 5.0 {
+		opticParts = append(opticParts, fmt.Sprintf("FOV %d°→%d°", int(math.Round(fCone)), int(math.Round(cCone))))
+	}
+	if math.Abs(cEye-fEye) >= 5.0 {
+		opticParts = append(opticParts, fmt.Sprintf("Eyes ±%d°→±%d°", int(math.Round(fEye)), int(math.Round(cEye))))
+	}
+	opticsNote := strings.Join(opticParts, ", ")
+
+	// 4. Armor shift
+	armorTag := "Armor +"
+	if child.Armor < founder.Armor {
+		armorTag = "Armor −"
+	}
+	armorNote := ""
+	if math.Abs(child.Armor-founder.Armor) >= 0.03 {
+		armorNote = fmt.Sprintf("Armor %d%%→%d%%", int(math.Round(founder.Armor*100)), int(math.Round(child.Armor*100)))
+	}
+
+	comps = []divergenceComponent{
+		{order: 0, score: bd.Diet, tag: dietTag, note: dietNote},
+		{order: 1, score: bd.Size, tag: sizeTag, note: sizeNote},
+		{order: 2, score: opticsScore, tag: opticsTag, note: opticsNote},
+		{order: 3, score: bd.Armor, tag: armorTag, note: armorNote},
+	}
+	sort.Slice(comps, func(i, j int) bool {
+		if math.Abs(comps[i].score-comps[j].score) > 1e-9 {
+			return comps[i].score > comps[j].score
+		}
+		return comps[i].order < comps[j].order
+	})
+	return bd, comps
+}
+
+func describeForkDivergence(child, founder genetics.Genome) (trigger, reason, detail string, dietDist, genomeDist float64) {
+	bd, comps := analyzeDivergence(child, founder)
+	dietDist = bd.Diet
+	genomeDist = bd.Total
+
+	if dietDist >= LineageForkDietDist {
+		trigger = "diet"
+	} else {
+		trigger = "traits"
+	}
+
+	// Build short badge label (1-2 dominant causes).
+	var tags []string
+	if trigger == "diet" {
+		// Find the diet component first.
+		for _, c := range comps {
+			if c.order == 0 {
+				tags = append(tags, c.tag)
+				break
+			}
+		}
+		for _, c := range comps {
+			if c.order != 0 && c.score >= 0.12 {
+				tags = append(tags, c.tag)
+				break
+			}
+		}
+	} else {
+		for _, c := range comps {
+			if c.score >= 0.07 {
+				tags = append(tags, c.tag)
+				if len(tags) == 2 {
+					break
+				}
+			}
+		}
+	}
+	if len(tags) == 0 && len(comps) > 0 {
+		tags = append(tags, comps[0].tag)
+	}
+	reason = strings.Join(tags, " · ")
+
+	var notes []string
+	for _, c := range comps {
+		if c.note != "" && c.score >= 0.03 {
+			notes = append(notes, c.note)
+			if len(notes) == 3 {
+				break
+			}
+		}
+	}
+	var head string
+	if trigger == "diet" {
+		head = fmt.Sprintf("Diet dist %.2f ≥ %.2f", dietDist, LineageForkDietDist)
+	} else {
+		head = fmt.Sprintf("Trait dist %.2f ≥ %.2f", genomeDist, LineageForkGenomeDist)
+	}
+	if len(notes) > 0 {
+		detail = head + ": " + strings.Join(notes, " · ")
+	} else {
+		detail = head
+	}
+	return trigger, reason, detail, dietDist, genomeDist
+}
+
+// maybeForkLineage assigns a newborn its own LineageID when it diverges substantially
+// from its lineage founder's diet, body size, armor, or vision optics.
+func (e *Engine) maybeForkLineage(child *organism.Organism) {
+	parentLineageID := child.LineageID
+	f, ok := e.lineageFounders[parentLineageID]
+	if !ok {
+		e.lineageFounders[parentLineageID] = seedFounderFromGenome(child.Genome)
+		return
+	}
+	founderGenome := f.toGenome()
+	dietDist := child.Genome.DietDistance(founderGenome)
+	genomeDist := child.Genome.GenomeDistance(founderGenome)
+	if dietDist >= LineageForkDietDist || genomeDist >= LineageForkGenomeDist {
+		trigger, reason, detail, dDist, gDist := describeForkDivergence(child.Genome, founderGenome)
+		child.LineageID = child.ID
+		nf := founderFromGenome(child.Genome)
+		nf.Origin = "fork"
+		nf.ParentLineageID = parentLineageID
+		nf.FoundedTick = e.tick
+		nf.FounderGen = child.Generation
+		nf.Trigger = trigger
+		nf.DietDistance = dDist
+		nf.GenomeDistance = gDist
+		nf.Reason = reason
+		nf.Detail = detail
+		e.lineageFounders[child.ID] = nf
+	}
+}
+
+// checkEstablishedForks promotes newly forked lineages once they establish
+// (reach EstablishedForkMinPop living members or advance EstablishedForkGenSpan generations),
+// avoiding spam from 1-organism mutants that immediately starve.
+func (e *Engine) checkEstablishedForks() {
+	candidates := make(map[uint64]struct{})
+	for _, nb := range e.newborns {
+		if f, ok := e.lineageFounders[nb.LineageID]; ok && f.Origin == "fork" && !f.Established {
+			candidates[nb.LineageID] = struct{}{}
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+
+	type tally struct {
+		count  int
+		maxGen uint32
+		sumH   float64
+		sumC   float64
+		sumP   float64
+	}
+	counts := make(map[uint64]*tally, len(candidates))
+	for _, o := range e.organisms {
+		if _, ok := candidates[o.LineageID]; !ok {
+			continue
+		}
+		t := counts[o.LineageID]
+		if t == nil {
+			t = &tally{}
+			counts[o.LineageID] = t
+		}
+		t.count++
+		if o.Generation > t.maxGen {
+			t.maxGen = o.Generation
+		}
+		t.sumH += o.Genome.Herbivory
+		t.sumC += o.Genome.Carrion
+		t.sumP += o.Genome.Carnivory
+	}
+
+	// Iterate in deterministic LineageID order.
+	ids := make([]uint64, 0, len(counts))
+	for id := range counts {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+	for _, id := range ids {
+		t := counts[id]
+		f := e.lineageFounders[id]
+		if t.count < EstablishedForkMinPop && t.maxGen < f.FounderGen+EstablishedForkGenSpan {
+			continue
+		}
+		f.Established = true
+		e.lineageFounders[id] = f
+
+		c := float64(t.count)
+		niche := organism.ClassifyDiet(t.sumH/c, t.sumC/c, t.sumP/c).String()
+		e.recentForks = append(e.recentForks, evolution.EstablishedFork{
+			LineageID:       id,
+			ParentLineageID: f.ParentLineageID,
+			FoundedTick:     f.FoundedTick,
+			EstablishedTick: e.tick,
+			Niche:           niche,
+			Pop:             t.count,
+			Trigger:         f.Trigger,
+			Reason:          f.Reason,
+			Detail:          f.Detail,
+			DietDistance:    f.DietDistance,
+			GenomeDistance:  f.GenomeDistance,
+		})
+	}
+	if len(e.recentForks) > maxRecentForks {
+		e.recentForks = append([]evolution.EstablishedFork(nil), e.recentForks[len(e.recentForks)-maxRecentForks:]...)
+	}
+}
+
+// EstablishedForks returns a copy of the most recently established forked lineages.
+func (e *Engine) EstablishedForks() []evolution.EstablishedFork {
+	return cloneSlice(e.recentForks)
+}
+
+func (e *Engine) founderOrigins() map[uint64]evolution.LineageOrigin {
+	origins := make(map[uint64]evolution.LineageOrigin, len(e.lineageFounders))
+	for id, f := range e.lineageFounders {
+		origins[id] = f.toOrigin()
+	}
+	return origins
 }
 
 func cloneSlice[T any](src []T) []T {

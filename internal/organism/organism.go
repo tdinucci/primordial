@@ -30,7 +30,7 @@ const (
 
 	InputEnergy      = 20 // Internal energy reserve [0..1]
 	InputTemperature = 21 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
-	InputPain        = 22 // Recent tissue damage [0..1] (bites or hazards)
+	InputPain        = 22 // Recent tissue damage [0..1] from bites
 	NumInputs        = 23
 )
 
@@ -71,45 +71,30 @@ const (
 	// Locomotion.
 	MaxTurnRate = 0.35
 
-	// Metabolism, shelter, stateless rest conservation, and cold chill.
-	DefaultMetabolism       = 0.24
-	ShelterMetabolismFactor = 0.60 // Cover calms baseline metabolism by 40%
-	CoverColdShieldMax      = 0.70 // Cover shields 70% of ambient cold (residual chill rewards huddling even inside cover)
-	RestSpeedCutoff         = 0.40 // Slowing below 40% speed inside cover smoothly conserves energy
-	RestMetabFactor         = 0.12 // Full stillness in cover reduces basal metabolism (0.60 * 0.12 = 0.072x)
-	RestNeuralFactor        = 0.25 // Full stillness in cover reduces brain & eye upkeep
-	RestAgingFactor         = 0.15 // Full stillness in cover slows chronological BioAge drip
-	RestColdFactor          = 0.05 // Full stillness/tucking deep inside cover sheds 95% of residual cold
-	ColdExposureCostMax     = 0.26
-	ColdSpeedPenalty        = 0.30 // Ectotherm chill: exposed freezing cold slows movement by up to 30%
-	ColdStressStart         = 0.18 // Ambient cold in [0, 1] below which exposed chill stress is 0
-	NightLightFloor         = 0.12 // Faint moonlight/starlight floor at midnight (88% dimmer than noon)
-	ClusterWarmthMax        = 0.65 // Max cold reduction from close social clustering
-	ClusterWarmthHalfSat    = 1.5  // Distance-weighted neighbor mass for half-max cluster warmth
+	// Metabolism, cover shelter, cold chill, and social clustering.
+	DefaultMetabolism           = 0.030
+	ShelterMetabolismFactor     = 0.55 // Moving inside cover calms baseline metabolism by 45%
+	ShelterRestMetabolismFactor = 0.20 // Resting motionless deep inside a burrow calms baseline metabolism by 80% (torpor)
+	CoverColdShieldMax          = 0.85 // Underground burrow shields 85% of ambient cold
+	ColdExposureCostMax         = 0.040
+	ColdSpeedPenalty            = 0.25 // Ectotherm chill: exposed freezing cold slows movement by up to 25%
+	ColdStressStart             = 0.18 // Ambient cold in [0, 1] below which exposed chill stress is 0
+	NightLightFloor             = 0.25 // Faint moonlight/starlight floor at midnight (25% visual range)
+	ClusterWarmthMax            = 0.65 // Max cold reduction from close social clustering
+	ClusterWarmthHalfSat        = 1.5  // Distance-weighted neighbor mass for half-max cluster warmth
 
-	// Rate-of-living aging.
-	BaseBioAgeBudget = 9500.0
-	BioAgeTimeDrip   = 0.08
+	// Rate-of-living aging and maturation (no hard chronological age cap:
+	// how long an organism lives depends directly on how wisely it spends energy).
+	BaseBioAge  = 1900.0 // Lifetime metabolic-wear budget at BodySize=1.0 (scales with BodySize^0.55)
+	MinReproAge = 1200   // Juvenile maturation period (~3 days) before an organism can divide
 
 	// Digestion and mandible combat.
 	DietZeroFloor          = 0.05 // Smooth zero-start floor for digestion & bite power
 	BiteMinEffort          = 0.05
-	BiteCooldownTicks      = 22
-	BiteWhiffCooldownTicks = 7
-	BiteEnergyCost         = 0.35
+	BiteCooldownTicks      = 30
+	BiteWhiffCooldownTicks = 10
+	BiteEnergyCost         = 0.10
 	BiteWhiffCostFrac      = 0.25
-
-	// Hazard drain and carcass-exposure illness.
-	DangerDrainPerTick    = 3.0
-	CorpseExposureRadius  = 4.5
-	CorpseProximityLoad   = 0.008
-	CorpseEatLoad         = 0.18
-	IllnessSickThreshold  = 0.15
-	IllnessEnergyDrainMax = 0.28
-	IllnessSpeedPenalty   = 0.35
-	IllnessPainScale      = 0.40
-	IllnessRecoveryRate   = 0.0028
-	IllnessClearFloor     = 0.005
 )
 
 // Niche is a derived ecological label computed purely from an organism's continuous diet genes.
@@ -160,9 +145,7 @@ const (
 	DeathNone DeathCause = iota
 	DeathStarvation
 	DeathOldAge
-	DeathDanger
 	DeathPredation
-	DeathIllness
 )
 
 // Environment holds the local physical conditions experienced by an organism on a single tick.
@@ -188,14 +171,12 @@ type Organism struct {
 
 	Energy         float64
 	MaxEnergy      float64
-	EnergySpent    float64 // Cumulative lifetime metabolic/action energy expended
-	BioAge         float64 // Metabolic wear + small chronological drip (rate-of-living aging)
-	MaxBioAge      float64 // Biological lifespan budget scaled by BodySize
 	PrevEnergy     float64 // Previous tick's energy (for reward-modulated lifetime learning)
 	Pain           float64 // [0..1] recent tissue damage signal (decays over a few ticks)
-	Illness        float64 // [0..1] continuous sickness intensity from rotting carcass exposure
 	BiteEffort     float64 // Continuous mandible bite intensity in [0, 1] from motor output 2
 	Age            uint64
+	BioAge         float64 // Cumulative metabolic energy wear (rate-of-living aging)
+	MaxBioAge      float64 // Lifetime metabolic wear budget scaled by BodySize
 	AttackCooldown uint16
 
 	FoodEaten  uint32
@@ -255,22 +236,17 @@ func (o *Organism) Step(inputs [NumInputs]float64, env Environment) (dx, dy floa
 	dx, dy, speedRatio := o.move(move, turn, env)
 
 	// 3. Apply metabolic energy cost and rate-of-living aging.
-	cost, ageDrip := o.tickEnergyAndAging(speedRatio, env)
+	cost := o.tickEnergyCost(speedRatio, env)
 	o.Energy -= cost
-	o.EnergySpent += cost
-	o.BioAge += cost + ageDrip
+	o.BioAge += cost
 	o.Age++
 
-	// 4. Check for starvation, illness, or old-age death.
+	// 4. Check for starvation or old-age death.
 	if o.Energy <= 0 {
 		o.Energy = 0
 		o.Alive = false
-		if o.Illness >= IllnessSickThreshold {
-			o.DeathCause = DeathIllness
-		} else {
-			o.DeathCause = DeathStarvation
-		}
-	} else if o.BioAge >= o.MaxBioAge {
+		o.DeathCause = DeathStarvation
+	} else if o.MaxBioAge > 0 && o.BioAge >= o.MaxBioAge {
 		o.Alive = false
 		o.DeathCause = DeathOldAge
 	}

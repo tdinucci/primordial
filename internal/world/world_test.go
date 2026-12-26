@@ -102,8 +102,6 @@ func TestLogisticRegrowthSlowsWhenOvergrazed(t *testing.T) {
 		for i := 0; i < initPlants; i++ {
 			w.AddFood(rng.Float64()*w.Width, rng.Float64()*w.Height, 10, false)
 		}
-		w.Weather = WeatherMild
-		w.WeatherTicks = 100
 		w.RegrowthAccum = 0
 		before := len(w.Foods)
 		for tick := 0; tick < 5; tick++ {
@@ -154,7 +152,7 @@ func TestColdPreservesCarcasses(t *testing.T) {
 		w.Foods = w.Foods[:0]
 		w.AddFood(50, 50, 30, true)
 		ticks := 0
-		for len(w.Foods) > 0 && ticks < 3000 {
+		for len(w.Foods) > 0 && ticks < 6000 {
 			w.CompactAndRegrow(rng, 0.0, true, 1.0, ambientCold, 0.75)
 			ticks++
 		}
@@ -168,62 +166,36 @@ func TestColdPreservesCarcasses(t *testing.T) {
 	}
 }
 
-// Verifies stochastic weather transitions across all regimes and ecological effects of Rain vs Drought.
-func TestWeatherTransitionsAndEffects(t *testing.T) {
+// Verifies partial bite-sized consumption leaves remaining food energy on the ground
+// and rotting carcasses lose energy gradually once past the fresh window.
+func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 	rng := rand.New(rand.NewPCG(77, 88))
-	w := New(120, 120, 0.08, 10, 0.01, rng)
+	w := New(120, 120, 0.0, 10, 0.0, rng)
+	w.Foods = []Food{{ID: 1, X: 50, Y: 50, Energy: 30, Corpse: true}}
 
-	seen := map[WeatherKind]int{}
-	for tick := 0; tick < 12000; tick++ {
-		w.CompactAndRegrow(rng, 1.0, false, 1.0, 0.2, 0.25)
-		seen[w.Weather]++
+	// Partial bites drain incrementally instead of deleting the entire carcass in one tick.
+	b1 := w.ConsumeFoodAmount(0, 12)
+	if math.Abs(b1-12) > 1e-9 || math.Abs(w.Foods[0].Energy-18) > 1e-9 {
+		t.Fatalf("expected bite=12 and remaining=18, got bite=%v rem=%v", b1, w.Foods[0].Energy)
 	}
-	for _, kind := range []WeatherKind{WeatherMild, WeatherRain, WeatherDrought} {
-		if seen[kind] == 0 {
-			t.Fatalf("expected weather regime %s to occur over 12,000 ticks, counts=%v", kind, seen)
-		}
-	}
-
-	// Verify combined climate growth floor prevents Winter + Drought collapse below 0.22x.
-	w.Weather = WeatherDrought
-	if eff := w.EffectiveClimateGrowth(0.30); eff != minCombinedClimateGrowth {
-		t.Fatalf("expected Winter+Drought combined growth floor %.2f, got %.4f", minCombinedClimateGrowth, eff)
+	b2 := w.ConsumeFoodAmount(0, 25)
+	if math.Abs(b2-18) > 1e-9 || w.Foods[0].Energy != 0 {
+		t.Fatalf("expected final bite=18 and remaining=0, got bite=%v rem=%v", b2, w.Foods[0].Energy)
 	}
 
-	// Verify Drought ages plants twice as fast as Mild.
-	w.Weather = WeatherDrought
-	w.WeatherTicks = 100
-	w.Foods = []Food{{ID: 1, X: 50, Y: 50, Energy: 10, Age: 0}}
-	w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
-	if len(w.Foods) != 1 || w.Foods[0].Age != plantAgeStepDrought {
-		t.Fatalf("expected Drought plant age step %d, got foods=%+v", plantAgeStepDrought, w.Foods)
+	// Carcass stays at full energy while fresh, then loses energy gradually while rotting.
+	w.Foods = []Food{{ID: 2, X: 50, Y: 50, Energy: 40, Corpse: true, Age: 0}}
+	for i := 0; i < 50; i++ {
+		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
-
-	// Verify Rain boosts oasis fertility recovery over Mild, while Drought drains fertility.
-	measureFertDelta := func(kind WeatherKind) float64 {
-		wrng := rand.New(rand.NewPCG(13, 29))
-		ww := New(120, 120, 0.0, 10, 0.0, wrng)
-		ww.Foods = ww.Foods[:0]
-		ww.FoodZones = []Zone{{X: 60, Y: 60, Radius: 15, BaseRadius: 15, Fertility: 0.60}}
-		ww.Weather = kind
-		ww.WeatherTicks = 100
-		ww.CompactAndRegrow(wrng, 1.0, false, 1.0, 0.0, 0.25)
-		return ww.FoodZones[0].Fertility - 0.60
+	if len(w.Foods) != 1 || math.Abs(w.Foods[0].Energy-40) > 1e-9 {
+		t.Fatalf("expected fresh carcass to keep full energy, got %+v", w.Foods)
 	}
-	rainDelta := measureFertDelta(WeatherRain)
-	mildDelta := measureFertDelta(WeatherMild)
-	droughtDelta := measureFertDelta(WeatherDrought)
-	if !(rainDelta > mildDelta && mildDelta > 0 && droughtDelta < 0) {
-		t.Fatalf("expected rain (%.5f) > mild (%.5f) > 0 > drought (%.5f)", rainDelta, mildDelta, droughtDelta)
+	w.Foods[0].Age = CorpseFreshTicks
+	for i := 0; i < 80; i++ {
+		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
-
-	// Verify carcass spoilage is 0 when fresh and higher in warm weather than freezing Winter.
-	if s := CorpseSpoilage(CorpseSpoilStartAge, 0.0); s != 0 {
-		t.Fatalf("expected fresh carcass spoilage 0, got %v", s)
-	}
-	warmSpoil := CorpseSpoilage(1500, 0.0)
-	coldSpoil := CorpseSpoilage(1500, 1.0)
-	if !(warmSpoil > coldSpoil*2 && coldSpoil > 0) {
-		t.Fatalf("expected warm spoilage (%.3f) > 2x cold spoilage (%.3f) > 0", warmSpoil, coldSpoil)
+	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 0 && w.Foods[0].Energy < 35) {
+		t.Fatalf("expected rotting carcass energy to decay smoothly below 35, got %+v", w.Foods)
 	}
 }

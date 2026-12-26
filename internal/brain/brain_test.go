@@ -93,6 +93,42 @@ func TestHebbianPlasticity(t *testing.T) {
 	}
 }
 
+// Verifies per-synapse eligibility traces credit recently active synapses when a delayed reward arrives
+// several ticks after the stimulus/action has already ended.
+func TestEligibilityTraceDelayedReward(t *testing.T) {
+	g := genetics.Genome{
+		ID:           1,
+		NeuronCount:  2,
+		LearningRate: 0.1,
+		ForgetRate:   0.0,
+		Connections:  []genetics.GeneConnection{{From: 0, To: 1, Weight: 0.5}},
+	}
+	b := NewFromGenome(g, 1, 1)
+	b.PlasticityEnabled = true
+
+	// Stimulus & motor response fire for 3 ticks with neutral reward.
+	for i := 0; i < 3; i++ {
+		b.Step([]float64{1.0})
+		b.ApplyPlasticity(0.0)
+	}
+	if b.Connections[0].Weight != 0.5 {
+		t.Fatalf("expected neutral reward not to shift weight, got %.6f", b.Connections[0].Weight)
+	}
+
+	// Input goes silent for 8 ticks while approaching the target.
+	for i := 0; i < 8; i++ {
+		b.Step([]float64{0.0})
+		b.ApplyPlasticity(0.0)
+	}
+
+	// Reward arrives on tick 9 while pre=0 and post=0: trace should still reinforce the synapse!
+	b.Step([]float64{0.0})
+	b.ApplyPlasticity(1.0)
+	if b.Connections[0].Weight <= 0.505 {
+		t.Fatalf("expected delayed reward to strengthen previously active synapse via eligibility trace, got %.6f", b.Connections[0].Weight)
+	}
+}
+
 // Verifies evolvable neuron biases from Genome drive neuron activation even with zero sensory input.
 func TestNeuronBiases(t *testing.T) {
 	g := genetics.Genome{

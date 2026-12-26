@@ -19,9 +19,7 @@ const (
 // DeathBreakdown counts cumulative deaths by cause.
 type DeathBreakdown struct {
 	Starvation uint64 `json:"starvation"`
-	Danger     uint64 `json:"danger"`
 	Predation  uint64 `json:"predation"`
-	Illness    uint64 `json:"illness,omitempty"`
 	OldAge     uint64 `json:"old_age"`
 }
 
@@ -57,6 +55,33 @@ type SpeciesStats struct {
 	DeathsByCause  DeathBreakdown `json:"deaths_by_cause"`
 }
 
+// LineageOrigin captures how and why a lineage was founded.
+type LineageOrigin struct {
+	Origin          string  `json:"origin,omitempty"`            // "seed" (tick 0 starter) or "fork" (speciated branch)
+	ParentLineageID uint64  `json:"parent_lineage_id,omitempty"` // Prior lineage ID before forking
+	FoundedTick     uint64  `json:"founded_tick,omitempty"`      // Tick when this lineage started or forked
+	Trigger         string  `json:"trigger,omitempty"`           // "diet" or "traits"
+	DietDistance    float64 `json:"diet_distance,omitempty"`     // L1 diet distance vs parent founder at fork
+	GenomeDistance  float64 `json:"genome_distance,omitempty"`   // Combined genome distance vs parent founder at fork
+	Reason          string  `json:"reason,omitempty"`            // Compact cause tag, e.g. "Diet +P" or "Size + · Optics"
+	Detail          string  `json:"detail,omitempty"`            // Human-readable founder diff explaining the fork
+}
+
+// EstablishedFork records a forked lineage once it has survived beyond a transient 1-off mutant.
+type EstablishedFork struct {
+	LineageID       uint64  `json:"lineage_id"`
+	ParentLineageID uint64  `json:"parent_lineage_id"`
+	FoundedTick     uint64  `json:"founded_tick"`
+	EstablishedTick uint64  `json:"established_tick"`
+	Niche           string  `json:"niche"`
+	Pop             int     `json:"pop"`
+	Trigger         string  `json:"trigger"`
+	Reason          string  `json:"reason"`
+	Detail          string  `json:"detail"`
+	DietDistance    float64 `json:"diet_distance,omitempty"`
+	GenomeDistance  float64 `json:"genome_distance,omitempty"`
+}
+
 // LineageStats summarizes how a surviving lineage is performing.
 type LineageStats struct {
 	LineageID      uint64  `json:"lineage_id"`
@@ -76,6 +101,7 @@ type LineageStats struct {
 	AvgHerbivory   float64 `json:"avg_herbivory"`
 	AvgCarrion     float64 `json:"avg_carrion"`
 	AvgCarnivory   float64 `json:"avg_carnivory"`
+	LineageOrigin
 }
 
 // Stats captures population-level and equal per-niche evolutionary metrics at a tick.
@@ -97,6 +123,8 @@ type Stats struct {
 	AvgCarrion       float64        `json:"avg_carrion"`
 	AvgCarnivory     float64        `json:"avg_carnivory"`
 	DistinctLineages int            `json:"distinct_lineages"`
+	SeedLineages     int            `json:"seed_lineages"`
+	ForkedLineages   int            `json:"forked_lineages"`
 	OldestAge        uint64         `json:"oldest_age"`
 	Species          []SpeciesStats `json:"species"`
 	TopLineages      []LineageStats `json:"top_lineages"`
@@ -159,7 +187,7 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngle
 	a.sumCarn += o.Genome.Carnivory
 }
 
-func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool) LineageStats {
+func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool, origins map[uint64]LineageOrigin) LineageStats {
 	c := float64(a.count)
 	ah := a.sumHerb / c
 	ac := a.sumCarr / c
@@ -171,6 +199,12 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool) Lin
 	share := 0.0
 	if totalPop > 0 {
 		share = c / totalPop
+	}
+	origin := LineageOrigin{Origin: "seed", Reason: "Starter"}
+	if origins != nil {
+		if found, ok := origins[a.id]; ok && found.Origin != "" {
+			origin = found
+		}
 	}
 	return LineageStats{
 		LineageID:      a.id,
@@ -190,6 +224,7 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool) Lin
 		AvgHerbivory:   ah,
 		AvgCarrion:     ac,
 		AvgCarnivory:   ap,
+		LineageOrigin:  origin,
 	}
 }
 
@@ -204,6 +239,7 @@ func ComputeStats(
 	inSafe []bool,
 	foodCount, corpseCount int,
 	nicheCounters [numNiches]NicheCounters,
+	origins map[uint64]LineageOrigin,
 ) Stats {
 	var totalBirths, totalDeaths uint64
 	var deaths DeathBreakdown
@@ -212,9 +248,7 @@ func ComputeStats(
 		totalBirths += nc.TotalBirths
 		totalDeaths += nc.TotalDeaths
 		deaths.Starvation += nc.Deaths.Starvation
-		deaths.Danger += nc.Deaths.Danger
 		deaths.Predation += nc.Deaths.Predation
-		deaths.Illness += nc.Deaths.Illness
 		deaths.OldAge += nc.Deaths.OldAge
 	}
 
@@ -255,6 +289,16 @@ func ComputeStats(
 		nacc.add(o, inCover, visionDeg, eyeAngleDeg, bodySize)
 	}
 
+	seedLineages := 0
+	forkedLineages := 0
+	for id := range byLineage {
+		if origins != nil && origins[id].Origin == "fork" {
+			forkedLineages++
+		} else {
+			seedLineages++
+		}
+	}
+
 	popF := float64(len(orgs))
 	s := Stats{
 		Population:       len(orgs),
@@ -265,6 +309,8 @@ func ComputeStats(
 		DeathsByCause:    deaths,
 		MaxGeneration:    global.maxGen,
 		DistinctLineages: len(byLineage),
+		SeedLineages:     seedLineages,
+		ForkedLineages:   forkedLineages,
 		OldestAge:        global.oldestAge,
 		Species:          make([]SpeciesStats, numNiches),
 	}
@@ -314,12 +360,12 @@ func ComputeStats(
 		s.Species[i] = ss
 	}
 
-	s.TopLineages = rankLineages(byLineage, popF, maxTopLineages, false)
-	s.TopByNiche = rankLineagesByNiche(byLineageNiche, popF, maxTopLineagesPerNiche)
+	s.TopLineages = rankLineages(byLineage, popF, maxTopLineages, false, origins)
+	s.TopByNiche = rankLineagesByNiche(byLineageNiche, popF, maxTopLineagesPerNiche, origins)
 	return s
 }
 
-func rankLineages(groups map[uint64]*groupAccum, totalPop float64, limit int, useExplicitNiche bool) []LineageStats {
+func rankLineages(groups map[uint64]*groupAccum, totalPop float64, limit int, useExplicitNiche bool, origins map[uint64]LineageOrigin) []LineageStats {
 	ranked := make([]*groupAccum, 0, len(groups))
 	for _, acc := range groups {
 		ranked = append(ranked, acc)
@@ -336,12 +382,12 @@ func rankLineages(groups map[uint64]*groupAccum, totalPop float64, limit int, us
 	n := min(len(ranked), limit)
 	out := make([]LineageStats, n)
 	for i := 0; i < n; i++ {
-		out[i] = ranked[i].toLineageStats(totalPop, useExplicitNiche)
+		out[i] = ranked[i].toLineageStats(totalPop, useExplicitNiche, origins)
 	}
 	return out
 }
 
-func rankLineagesByNiche(groups map[lineageNicheKey]*groupAccum, totalPop float64, perNicheLimit int) []LineageStats {
+func rankLineagesByNiche(groups map[lineageNicheKey]*groupAccum, totalPop float64, perNicheLimit int, origins map[uint64]LineageOrigin) []LineageStats {
 	ranked := make([]*groupAccum, 0, len(groups))
 	for _, acc := range groups {
 		ranked = append(ranked, acc)
@@ -366,7 +412,7 @@ func rankLineagesByNiche(groups map[lineageNicheKey]*groupAccum, totalPop float6
 			continue
 		}
 		nicheCounts[ni]++
-		out = append(out, acc.toLineageStats(totalPop, true))
+		out = append(out, acc.toLineageStats(totalPop, true, origins))
 	}
 	return out
 }

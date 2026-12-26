@@ -17,12 +17,12 @@ const (
 	// Explicit parameter clamp bounds so unattended runs never drift into unphysical regimes.
 	minTweakFoodDensity      = 0.06
 	maxTweakFoodDensity      = 0.24
-	minTweakFoodRegrowthRate = 0.006
-	maxTweakFoodRegrowthRate = 0.028
-	minTweakMaxEnergy        = 220.0
-	maxTweakMaxEnergy        = 340.0
-	minTweakReproThreshold   = 120.0
-	maxTweakReproThreshold   = 230.0
+	minTweakFoodRegrowthRate = 0.0015
+	maxTweakFoodRegrowthRate = 0.008
+	minTweakMaxEnergy        = 350.0
+	maxTweakMaxEnergy        = 700.0
+	minTweakReproThreshold   = 220.0
+	maxTweakReproThreshold   = 450.0
 	minTweakMutationRate     = 0.01
 	maxTweakMutationRate     = 0.045
 	reproToMaxEnergyMaxFrac  = 0.85
@@ -81,10 +81,9 @@ func ProposeNextConfig(
 
 	if trigger == TriggerStagnant {
 		info.Diagnosis = "stagnant_monoculture"
-		info.Reason = "Persistent single-niche monoculture; tightened plant density slightly while keeping regrowth healthy and nudged mutation rate up."
-		next.World.FoodDensity *= 0.92
-		next.World.FoodRegrowthRate *= 1.04
-		next.Evolution.MutationRate *= 1.20
+		info.Reason = "Persistent single-niche monoculture; gently boosted primary productivity to support higher trophic levels and nudged mutation rate up."
+		next.World.FoodDensity *= 1.06
+		next.Evolution.MutationRate *= 1.15
 	} else {
 		deaths := analysis.CollapseDeaths
 		if deaths.Total == 0 {

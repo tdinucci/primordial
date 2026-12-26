@@ -98,8 +98,8 @@
     const mild = [];
     const rain = [];
     const drought = [];
-    const coldNoon = [];
-    const coldNight = [];
+    const tempNoon = [];
+    const tempNight = [];
 
     for (let i = 0; i <= steps; i++) {
       const sp = i / steps;
@@ -110,14 +110,14 @@
       const gRain = Math.max(0.22, seasonGrowth * 1.65);
       const gDrought = Math.max(0.22, seasonGrowth * 0.42);
       const seasonChill = (1.0 - wave) * 0.5;
-      const noonCold = clamp(0.65 * seasonChill, 0, 1);
-      const nightCold = clamp(0.65 * seasonChill + 0.35, 0, 1);
+      const noonTemp = 1.0 - clamp(0.65 * seasonChill, 0, 1);
+      const nightTemp = 1.0 - clamp(0.65 * seasonChill + 0.35, 0, 1);
 
       mild.push([tick, Number(gMild.toFixed(2))]);
       rain.push([tick, Number(gRain.toFixed(2))]);
       drought.push([tick, Number(gDrought.toFixed(2))]);
-      coldNoon.push([tick, Number(noonCold.toFixed(2))]);
-      coldNight.push([tick, Number(nightCold.toFixed(2))]);
+      tempNoon.push([tick, Number(noonTemp.toFixed(2))]);
+      tempNight.push([tick, Number(nightTemp.toFixed(2))]);
     }
 
     const q = year / 4;
@@ -139,8 +139,8 @@
         const sp = tick / year;
         const season = sp < 0.25 ? "Spring" : sp < 0.5 ? "Summer" : sp < 0.75 ? "Autumn" : "Winter";
         const rows = params.map((p) => {
-          const isCold = p.seriesName.includes("Cold");
-          const val = isCold ? Number(p.value[1]).toFixed(2) : `${Number(p.value[1]).toFixed(2)}×`;
+          const isTemp = p.seriesName.includes("Temp");
+          const val = isTemp ? Number(p.value[1]).toFixed(2) : `${Number(p.value[1]).toFixed(2)}×`;
           return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
         });
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>t=${fmtInt(tick)}</strong> · ${season}</div>${rows.join("")}`;
@@ -153,7 +153,7 @@
       }),
       yAxis: [
         baseAxisStyle({ min: 0, max: 2.6, formatter: (v) => `${v.toFixed(1)}×` }),
-        baseAxisStyle({ min: 0, max: 1.0, color: "#38bdf8", splitLine: false, formatter: (v) => v.toFixed(1) }),
+        baseAxisStyle({ min: 0, max: 1.0, color: "#fb923c", splitLine: false, formatter: (v) => v.toFixed(1) }),
       ],
       series: [
         {
@@ -186,26 +186,26 @@
           itemStyle: { color: "#f59e0b" },
         },
         {
-          name: "Daytime Cold",
+          name: "Daytime Temp",
           type: "line",
           yAxisIndex: 1,
           showSymbol: false,
-          data: coldNoon,
-          lineStyle: { color: "#38bdf8", width: 1.8 },
-          itemStyle: { color: "#38bdf8" },
+          data: tempNoon,
+          lineStyle: { color: "#fb923c", width: 1.8 },
+          itemStyle: { color: "#fb923c" },
         },
         {
-          name: "Midnight Cold",
+          name: "Midnight Temp",
           type: "line",
           yAxisIndex: 1,
           showSymbol: false,
-          data: coldNight,
-          lineStyle: { color: "#818cf8", width: 1.5, type: "dotted" },
-          itemStyle: { color: "#818cf8" },
+          data: tempNight,
+          lineStyle: { color: "#38bdf8", width: 1.5, type: "dotted" },
+          itemStyle: { color: "#38bdf8" },
           markLine: {
             silent: true,
             symbol: "none",
-            data: [{ yAxis: 0.18, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≥0.18", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+            data: [{ yAxis: 0.82, lineStyle: { color: "rgba(56, 189, 248, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≤0.82", color: "#7dd3fc", fontSize: 10, position: "insideEndTop" } }],
           },
         },
       ],
@@ -222,8 +222,8 @@
     const daylight = [];
     const herbVis = [];
     const predVis = [];
-    const summerCold = [];
-    const winterCold = [];
+    const summerTemp = [];
+    const winterTemp = [];
 
     for (let i = 0; i <= steps; i++) {
       const dp = i / steps;
@@ -234,14 +234,14 @@
       const nightChill = 1.0 - dl;
       // Peak Summer: seasonWave = +1 -> seasonChill = 0
       // Deep Winter: seasonWave = -1 -> seasonChill = 1
-      const cSum = clamp(0.35 * nightChill, 0, 1) * 100;
-      const cWin = clamp(0.65 + 0.35 * nightChill, 0, 1) * 100;
+      const tSum = (1.0 - clamp(0.35 * nightChill, 0, 1)) * 100;
+      const tWin = (1.0 - clamp(0.65 + 0.35 * nightChill, 0, 1)) * 100;
 
       daylight.push([tick, Number((dl * 100).toFixed(1))]);
       herbVis.push([tick, Number(hVis.toFixed(1))]);
       predVis.push([tick, Number(pVis.toFixed(1))]);
-      summerCold.push([tick, Number(cSum.toFixed(1))]);
-      winterCold.push([tick, Number(cWin.toFixed(1))]);
+      summerTemp.push([tick, Number(tSum.toFixed(1))]);
+      winterTemp.push([tick, Number(tWin.toFixed(1))]);
     }
 
     ch.setOption({
@@ -254,7 +254,7 @@
         const tick = params[0].value[0];
         const isNight = tick >= dayLen / 2;
         const rows = params.map((p) => {
-          const val = p.seriesName.includes("Cold") ? (p.value[1] / 100).toFixed(2) : `${Number(p.value[1]).toFixed(1)}%`;
+          const val = p.seriesName.includes("Temp") ? (p.value[1] / 100).toFixed(2) : `${Number(p.value[1]).toFixed(1)}%`;
           return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
         });
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Tick ${fmtInt(tick)} / ${fmtInt(dayLen)}</strong> · ${isNight ? "Night" : "Day"}</div>${rows.join("")}`;
@@ -293,57 +293,47 @@
           itemStyle: { color: "#ec4899" },
         },
         {
-          name: "Summer Cold (0–1)",
+          name: "Summer Temp (0–1)",
           type: "line",
           showSymbol: false,
-          data: summerCold,
-          lineStyle: { color: "#7dd3fc", width: 1.6 },
-          itemStyle: { color: "#7dd3fc" },
+          data: summerTemp,
+          lineStyle: { color: "#fb923c", width: 1.8 },
+          itemStyle: { color: "#fb923c" },
         },
         {
-          name: "Winter Cold (0–1)",
+          name: "Winter Temp (0–1)",
           type: "line",
           showSymbol: false,
-          data: winterCold,
+          data: winterTemp,
           lineStyle: { color: "#38bdf8", width: 2.0 },
           itemStyle: { color: "#38bdf8" },
           markLine: {
             silent: true,
             symbol: "none",
-            data: [{ yAxis: 18, lineStyle: { color: "rgba(248, 113, 113, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress 0.18", color: "#fca5a5", fontSize: 10, position: "insideEndTop" } }],
+            data: [{ yAxis: 82, lineStyle: { color: "rgba(56, 189, 248, 0.55)", type: "dashed", width: 1 }, label: { formatter: "Cold stress ≤0.82", color: "#7dd3fc", fontSize: 10, position: "insideEndTop" } }],
           },
         },
       ],
     });
   }
 
-  // Exact Go engine tick cost & aging helper for reference organism (size=1.0, metab=0.24, 180 deg FOV, 2 hidden, 12 conns).
-  function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, size = 1.0, metabBase = 0.24, fovFrac = 0.5, hidden = 2, conns = 12 }) {
-    let brainBase = (hidden > 0 ? 0.0012 * Math.pow(hidden, 1.20) : 0) + (conns > 0 ? 0.0005 * Math.pow(conns, 1.15) : 0) + 0.0004 * (3 + hidden) * 0.4;
-    let brainCost = brainBase * Math.pow(size, -0.75);
-    let eyeCost = 0.06 * fovFrac;
+  // Exact Go engine tick cost & aging helper for reference organism (size=1.0, metab=0.030, 90 deg/eye FOV, 2 hidden, 12 conns).
+  function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, size = 1.0, metabBase = 0.030, fovFrac = 0.5, hidden = 2, conns = 12 }) {
+    const brainBase = (hidden > 0 ? 0.0002 * Math.pow(hidden, 1.20) : 0) + (conns > 0 ? 0.00008 * Math.pow(conns, 1.15) : 0) + 0.00007 * (3 + hidden) * 0.4;
+    const brainCost = brainBase * Math.pow(size, -0.75);
+    const eyeCost = 0.009 * fovFrac;
     let metab = metabBase * Math.pow(size, 1.35);
-    let ageDrip = 0.08;
 
-    metab *= 1.0 - cover * (1.0 - 0.60);
-    const rest = cover * clamp((0.40 - speedRatio) / 0.40, 0, 1);
-    if (rest > 0) {
-      metab *= 1.0 - rest * (1.0 - 0.12);
-      const neuralScale = 1.0 - rest * (1.0 - 0.25);
-      brainCost *= neuralScale;
-      eyeCost *= neuralScale;
-      ageDrip *= 1.0 - rest * (1.0 - 0.15);
-    }
+    const restFrac = clamp(1.0 - speedRatio, 0, 1);
+    const shelterFactor = 0.55 - restFrac * (0.55 - 0.20);
+    metab *= 1.0 - cover * (1.0 - shelterFactor);
     const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
     const sizeHeatLoss = Math.pow(size, -0.80);
     const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.65);
-    let coldExposure = 0.26 * sizeHeatLoss * coldStress * (1.0 - 0.70 * cover) * clusterShield;
-    if (rest > 0) {
-      coldExposure *= 1.0 - rest * (1.0 - 0.05);
-    }
-    const moveCost = 0.25 * Math.pow(speedRatio, 2.5);
+    const coldExposure = 0.040 * sizeHeatLoss * coldStress * (1.0 - 0.85 * cover) * clusterShield;
+    const moveCost = 0.035 * Math.pow(speedRatio, 2.5);
     const cost = metab + coldExposure + brainCost + eyeCost + moveCost;
-    return { cost, bioAgePerTick: cost + ageDrip };
+    return { cost, bioAgePerTick: cost };
   }
 
   // 2A. Energy Burn & Expected Lifespan vs. Behaviour
@@ -351,27 +341,27 @@
     const ch = initOrGetChart("ref-chart-energy");
     if (!ch) return;
 
-    const bioBudget = 9500.0;
+    const bioBudget = 1900.0;
     const tank = rc.baseMaxEnergy;
 
     const dayForage = tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 });
-    const nightDiapause = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.68 });
+    const nightShelter = tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.68 });
     const cluster6Warmth = 0.65 * (4.5 / (4.5 + 1.5)); // ~6 close neighbors (~48.8% chill savings)
 
     const regimes = [
-      { label: "Winter Diapause\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
+      { label: "Thrifty Rest\n(Low metab, Burrow)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.5, metabBase: 0.020, fovFrac: 0.35 }) },
       { label: "Summer Rest\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 0.0 }) },
+      { label: "Winter Rest\n(Cover, 0%)", res: tickCostAndAging({ speedRatio: 0.0, cover: 1, ambientCold: 1.0 }) },
       {
         label: "Day Forage +\nNight Shelter",
         res: {
-          cost: (dayForage.cost + nightDiapause.cost) * 0.5,
-          bioAgePerTick: (dayForage.bioAgePerTick + nightDiapause.bioAgePerTick) * 0.5,
+          cost: (dayForage.cost + nightShelter.cost) * 0.5,
+          bioAgePerTick: (dayForage.bioAgePerTick + nightShelter.bioAgePerTick) * 0.5,
         },
       },
       { label: "Winter Cluster\n(Open, 6 peers)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0, clusterWarmth: cluster6Warmth }) },
-      { label: "Winter Solo\n(Exposed, 10%)", res: tickCostAndAging({ speedRatio: 0.10, cover: 0, ambientCold: 1.0 }) },
       { label: "Constant Cruise\n(Open, 70%)", res: tickCostAndAging({ speedRatio: 0.70, cover: 0, ambientCold: 0.25 }) },
-      { label: "Full Sprint\n(Open, 100%)", res: tickCostAndAging({ speedRatio: 1.0, cover: 0, ambientCold: 0.25, sprintEffort: 1.0 }) },
+      { label: "Full Sprint\n(Open, 100%)", res: tickCostAndAging({ speedRatio: 1.0, cover: 0, ambientCold: 0.25 }) },
     ];
 
     const labels = regimes.map((r) => r.label);
@@ -574,8 +564,8 @@
     for (let pct = 0; pct <= 100; pct += 2) {
       const w = pct / 100;
       const above = clamp((w - 0.05) / 0.95, 0, 1);
-      plant.push([pct, Number((Math.pow(above, 1.15) * 1.06).toFixed(2))]);
-      corpse.push([pct, Number((Math.pow(above, 1.00) * 0.95).toFixed(2))]);
+      plant.push([pct, Number((Math.pow(above, 1.15) * 1.00).toFixed(2))]);
+      corpse.push([pct, Number((Math.pow(above, 0.75) * 0.95).toFixed(2))]);
       meat.push([pct, Number((Math.pow(above, 0.85) * 1.00).toFixed(2))]);
       bite.push([pct, Number((116.0 * Math.pow(above, 0.82)).toFixed(1))]);
       coldSens.push([pct, Number((0.05 + 0.95 * Math.pow(1 - w, 3.0)).toFixed(2))]);
@@ -682,9 +672,9 @@
     tbody.dataset.populated = "1";
 
     const traits = [
-      ["Metabolism", "0.24", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
+      ["Metabolism", "0.030", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
       ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
-      ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: cuts incoming bite damage (up to 65%) and cold drain (25%), paid for by +45% birth biomass, -30% speed, -20% turn rate, and +45% move burn."],
+      ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: concave bite mitigation (up to 65%, diminishing returns near 1.0) and minimal cold shielding (5%), paid for by convex birth biomass (+55%), ongoing basal maintenance (+18%), -30% speed, -20% turn rate, and convex move burn (+55%)."],
       ["VisionAngle", "70° – 120° / eye", "0° – 140° / eye", "2.0× rate, σ = 12.6°", "Per-eye diffraction-limited cone width: narrower cones boost range & cut upkeep; 0° evolves blind eyes."],
       ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
@@ -760,6 +750,7 @@
     const lr = 0.04;
     const fr = 0.012;
     let w = baseW;
+    let trace = 0;
     const liveW = [];
     const baseLine = [];
     const events = [];
@@ -768,12 +759,20 @@
       let reward = 0;
       let pre = 0.2;
       let post = 0.2;
-      if (t >= 20 && t <= 35) {
-        reward = 0.85; pre = 0.85; post = 0.80; // Eating food
-      } else if (t >= 110 && t <= 122) {
-        reward = -0.90; pre = 0.85; post = 0.75; // Hazard / bite pain
+      if (t >= 14 && t <= 28) {
+        pre = 0.85; post = 0.80; // Approaching food
       }
-      w = clamp(w + lr * reward * pre * post - fr * (w - baseW), -4, 4);
+      if (t >= 20 && t <= 35) {
+        reward = 0.85; // Eating food (credits both immediate & approach trace)
+      } else if (t >= 106 && t <= 116) {
+        pre = 0.85; post = 0.75;
+      }
+      if (t >= 110 && t <= 122) {
+        reward = -0.90; // Bite pain penalty
+      }
+      trace = 0.90 * trace + 0.20 * pre * post;
+      const homeo = 1.0 / (1.0 + 0.05 * w * w);
+      w = w + lr * reward * trace * homeo - fr * (w - baseW);
       liveW.push([t, Number(w.toFixed(3))]);
       baseLine.push([t, baseW]);
     }

@@ -286,9 +286,19 @@ func (g Genome) DietDistance(other Genome) float64 {
 		math.Abs(g.Carnivory-other.Carnivory)
 }
 
-// GenomeDistance returns a combined ecological and morphological divergence score
-// weighting diet, relative body size (scale-invariant log ratio), and vision optics.
-func (g Genome) GenomeDistance(other Genome) float64 {
+// DistanceBreakdown decomposes GenomeDistance into its exact weighted components.
+type DistanceBreakdown struct {
+	Diet   float64
+	Size   float64
+	Vision float64
+	Eye    float64
+	Armor  float64
+	Total  float64
+}
+
+// DistanceBreakdown returns the weighted ecological and morphological divergence components
+// matching GenomeDistance.
+func (g Genome) DistanceBreakdown(other Genome) DistanceBreakdown {
 	dietDist := g.DietDistance(other)
 	sa, sb := g.BodySize, other.BodySize
 	if sa <= 0 {
@@ -297,11 +307,24 @@ func (g Genome) GenomeDistance(other Genome) float64 {
 	if sb <= 0 {
 		sb = 1.0
 	}
-	sizeDist := math.Abs(math.Log(sa / sb))
-	fovDist := math.Abs(g.VisionAngle-other.VisionAngle) / MaxVisionAngle
-	eyeDist := math.Abs(g.EyeAngle-other.EyeAngle) / MaxEyeAngle
-	armorDist := math.Abs(g.Armor - other.Armor)
-	return dietDist + sizeDist*bodySizeDistanceWeight + fovDist*visionFOVDistanceWeight + eyeDist*eyeAngleDistanceWeight + armorDist*armorDistanceWeight
+	sizeScore := math.Abs(math.Log(sa/sb)) * bodySizeDistanceWeight
+	visionScore := (math.Abs(g.VisionAngle-other.VisionAngle) / MaxVisionAngle) * visionFOVDistanceWeight
+	eyeScore := (math.Abs(g.EyeAngle-other.EyeAngle) / MaxEyeAngle) * eyeAngleDistanceWeight
+	armorScore := math.Abs(g.Armor-other.Armor) * armorDistanceWeight
+	return DistanceBreakdown{
+		Diet:   dietDist,
+		Size:   sizeScore,
+		Vision: visionScore,
+		Eye:    eyeScore,
+		Armor:  armorScore,
+		Total:  dietDist + sizeScore + visionScore + eyeScore + armorScore,
+	}
+}
+
+// GenomeDistance returns a combined ecological and morphological divergence score
+// weighting diet, relative body size (scale-invariant log ratio), and vision optics.
+func (g Genome) GenomeDistance(other Genome) float64 {
+	return g.DistanceBreakdown(other).Total
 }
 
 // Clone returns an independent deep copy of the genome with a new ID.
@@ -481,6 +504,40 @@ func (g *Genome) mutateStructure(rng *rand.Rand, numInputs, numOutputs, minNeuro
 }
 
 func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, allowRecurrent bool) {
+	// Half of new-synapse mutations explore currently unwired sensory inputs so pruned
+	// channels (e.g. decay scent, pain, or red vision) can re-emerge in a single mutation.
+	if numInputs > 0 && rng.Float64() < 0.50 {
+		wired := make([]bool, numInputs)
+		for _, c := range g.Connections {
+			if c.From >= 0 && c.From < numInputs {
+				wired[c.From] = true
+			}
+		}
+		unwired := make([]int, 0, numInputs)
+		for in := 0; in < numInputs; in++ {
+			if !wired[in] {
+				unwired = append(unwired, in)
+			}
+		}
+		if len(unwired) > 0 {
+			for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
+				from := unwired[rng.IntN(len(unwired))]
+				to := numInputs + rng.IntN(g.NeuronCount-numInputs)
+				if !allowRecurrent && !isFeedForward(from, to, numInputs, numOutputs) {
+					continue
+				}
+				if g.hasConnection(from, to) {
+					continue
+				}
+				g.Connections = append(g.Connections, GeneConnection{
+					From:   from,
+					To:     to,
+					Weight: randRange(rng, -newConnectionWeightRange, newConnectionWeightRange),
+				})
+				return
+			}
+		}
+	}
 	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 		from := rng.IntN(g.NeuronCount)
 		to := numInputs + rng.IntN(g.NeuronCount-numInputs)

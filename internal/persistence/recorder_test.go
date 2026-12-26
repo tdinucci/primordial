@@ -76,8 +76,11 @@ func TestRecorderTelemetryAndRollingGzipCheckpoints(t *testing.T) {
 	if detail.Analysis.TotalRows != 7 || len(detail.Telemetry) != 7 {
 		t.Fatalf("expected 7 telemetry rows (ticks 0..60 every 10), got total=%d len=%d", detail.Analysis.TotalRows, len(detail.Telemetry))
 	}
-	if !detail.Analysis.HasWeather || detail.Telemetry[0].Weather == "" || detail.Telemetry[0].ClimateGrowth <= 0 {
-		t.Fatalf("expected weather & climate telemetry populated, got has_weather=%v row0=%+v", detail.Analysis.HasWeather, detail.Telemetry[0])
+	if detail.Telemetry[0].ClimateGrowth <= 0 {
+		t.Fatalf("expected climate growth populated, got row0=%+v", detail.Telemetry[0])
+	}
+	if len(detail.Telemetry[0].NicheTraits) == 0 {
+		t.Fatalf("expected per-niche trait summaries populated on telemetry row, got %+v", detail.Telemetry[0].NicheTraits)
 	}
 	if len(detail.Analysis.Insights) == 0 {
 		t.Fatal("expected at least one behavior/outcome insight in RunAnalysis")
@@ -233,8 +236,8 @@ func TestStagnationWindowDetection(t *testing.T) {
 		t.Fatal("expected multi-niche year to prevent stagnation flag")
 	}
 
-	// Persistent 5+ year single-niche monoculture with flat diet should flag stagnation even if
-	// neutral mutation noise wobbles avgHidden or avgBodySize.
+	// Persistent 5+ year single-niche monoculture with flat diet and flat armor should flag stagnation
+	// even if neutral mutation noise wobbles avgHidden or avgBodySize.
 	noisyMono := []yearSummary{flatYear, flatYear, flatYear, flatYear, flatYear}
 	noisyMono[1].avgHidden = 0.2
 	noisyMono[3].avgHidden = 1.6
@@ -242,6 +245,27 @@ func TestStagnationWindowDetection(t *testing.T) {
 	if !isWindowStagnant(noisyMono, 3) {
 		t.Fatal("expected 5-year single-niche flat-diet monoculture to flag stagnation despite neutral hidden/size drift")
 	}
+
+	// Active armor shedding (e.g. post-predator relaxation) should prevent monoculture stagnation.
+	sheddingArmor := append([]yearSummary(nil), noisyMono...)
+	sheddingArmor[0].avgArmor = 0.98
+	sheddingArmor[4].avgArmor = 0.93
+	if isWindowStagnant(sheddingArmor, 3) {
+		t.Fatal("expected active armor drift >= 0.03 to prevent monoculture stagnation flag")
+	}
+
+	// An established diet fork or emerging minor-niche cohort in the latest year should defer monoculture cutoff.
+	dietForking := append([]yearSummary(nil), noisyMono...)
+	dietForking[4].hasDietFork = true
+	if isWindowStagnant(dietForking, 3) {
+		t.Fatal("expected established diet fork in latest year to defer monoculture stagnation flag")
+	}
+	minorNicheEmerging := append([]yearSummary(nil), noisyMono...)
+	minorNicheEmerging[4].maxMinorNiche = nicheEmergeMinPop
+	if isWindowStagnant(minorNicheEmerging, 3) {
+		t.Fatal("expected emerging minor-niche cohort in latest year to defer monoculture stagnation flag")
+	}
+
 	noisyMono[4].dietH = 0.85
 	noisyMono[4].dietC = 0.11
 	if isWindowStagnant(noisyMono, 3) {
@@ -255,8 +279,8 @@ func TestBackfillClimateFieldsLegacyRuns(t *testing.T) {
 
 	// Legacy run with recorded weather ("Rain"/"Drought") but missing weather_factor, climate_growth, ambient_cold.
 	withWeather := []TelemetryRow{
-		{TelemetrySample: simulation.TelemetrySample{Tick: 100, Season: "Spring", Weather: "Rain", SeasonGrowth: 1.01}},
-		{TelemetrySample: simulation.TelemetrySample{Tick: 24300, Season: "Winter", Weather: "Drought", SeasonGrowth: 0.30}},
+		{TelemetrySample: simulation.TelemetrySample{Tick: 100, Season: "Spring", SeasonGrowth: 1.01}, Weather: "Rain"},
+		{TelemetrySample: simulation.TelemetrySample{Tick: 24300, Season: "Winter", SeasonGrowth: 0.30}, Weather: "Drought"},
 	}
 	backfillClimateFields(meta, withWeather)
 	if withWeather[0].WeatherFactor != 1.65 || withWeather[0].ClimateGrowth <= 1.60 {

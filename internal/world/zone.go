@@ -15,15 +15,13 @@ const (
 	zoneOverlapPenalty    = 1000.0
 )
 
-// Zone represents a circular region in the world (oasis, cover, hazard, or rock barrier).
+// Zone represents a circular region in the world (oasis, cover, or rock barrier).
 type Zone struct {
 	X          float64 `json:"x"`
 	Y          float64 `json:"y"`
 	Radius     float64 `json:"radius"`
 	BaseRadius float64 `json:"base_radius,omitempty"`
 	Fertility  float64 `json:"fertility,omitempty"` // Live [0, 1] fertility for food zones
-	LifeTicks  uint64  `json:"life_ticks,omitempty"`
-	MaxLife    uint64  `json:"max_life,omitempty"`
 }
 
 // Depth returns a smooth interior depth in [0, 1]: 0 outside/at rim, ramping smoothly to 1

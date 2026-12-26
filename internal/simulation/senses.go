@@ -12,14 +12,12 @@ import (
 // The compound eye only receives raw light intensities — never pre-labeled object types.
 const (
 	plantColorR, plantColorG, plantColorB    = 0.15, 0.95, 0.25 // Bright green foliage
-	corpseColorR, corpseColorG, corpseColorB = 0.90, 0.78, 0.12 // Yellow-amber carcass
-	coverColorR, coverColorG, coverColorB    = 0.12, 0.42, 0.92 // Cool shaded cover canopy
+	corpseColorR, corpseColorG, corpseColorB = 0.62, 0.72, 0.12 // Warm ochre-olive carcass (separated from predator peak Red)
+	coverColorR, coverColorG, coverColorB    = 0.04, 0.06, 0.42 // Distinct cool-blue burrow/cave mouth (near-zero green/red)
 	rockColorR, rockColorG, rockColorB       = 0.38, 0.42, 0.48 // Dim neutral rock face
-	hazardColorR, hazardColorG, hazardColorB = 0.98, 0.15, 0.22 // Vivid crimson hazard
 
-	zoneInnerSkipFrac      = 0.50 // Skip projecting a zone's rim when already deep inside it
-	coverShadeFrac         = 0.65 // Cover dims local light by up to 65%
-	coverThermalShieldFrac = 0.70 // Cover cuts felt chill by up to 70%
+	zoneInnerSkipFrac = 0.50 // Skip projecting a zone's rim when already deep inside it
+	coverShadeFrac    = 0.65 // Shaded burrow/cave interior dims visibility by up to 65%
 )
 
 // buildInputs fills the 23 raw physical sensory channels for one organism:
@@ -32,11 +30,10 @@ func (e *Engine) buildInputs(
 ) [organism.NumInputs]float64 {
 	var inputs [organism.NumInputs]float64
 
-	// 1. Two-eye compound vision: 4 angular sectors (L-outer, L-inner, R-inner, R-outer) x RGB,
-	// scaled by local ambient light (faint moonlight floor at night; dimmed 65% in cover).
-	// Converged eyes overlap in front with binocular range boost; wide-set eyes open a frontal blind spot.
-	ambientLight := organism.NightLightFloor + (1.0-organism.NightLightFloor)*clamp01(daylight)
-	localLight := clamp01(ambientLight * (1.0 - coverShadeFrac*coverFactor))
+	// 1. Two-eye compound vision: 4 angular sectors (L-outer, L-inner, R-inner, R-outer) x RGB.
+	// Darkness contracts effective sight distance smoothly down to NightLightFloor (single dimming);
+	// cover shade dims local light inside canopies.
+	localLight := clamp01(1.0 - coverShadeFrac*coverFactor)
 	orgVision := o.VisionRange(visionRange, daylight)
 	binoVision := o.BinocularVisionRange(visionRange, daylight)
 	halfEyeCone := clamp01(o.Genome.VisionAngle/genetics.MaxVisionAngle) * genetics.MaxVisionAngle * 0.5
@@ -60,7 +57,7 @@ func (e *Engine) buildInputs(
 	inputs[organism.InputChemDRight] = clamp01(right[world.ChemCuticle2])
 
 	// 3. Internal & local body sensations.
-	feltCold := clamp01(ambientCold * (1.0 - clusterWarmth) * (1.0 - coverThermalShieldFrac*coverFactor))
+	feltCold := clamp01(ambientCold * (1.0 - clusterWarmth) * (1.0 - organism.CoverColdShieldMax*coverFactor))
 
 	inputs[organism.InputEnergy] = clamp01(o.Energy / o.MaxEnergy)
 	inputs[organism.InputTemperature] = 1.0 - 2.0*feltCold
@@ -206,7 +203,7 @@ func (e *Engine) senseCompoundEye(
 		}
 	})
 
-	// 3. Large terrain features: cover canopies, rock barriers, and glowing hazard zones.
+	// 3. Large terrain features: cover canopies and rock barriers.
 	secHalf := halfEyeCone * 0.5
 	secCenters := [world.NumVisionSectors]float64{
 		wrapAngle(-eyeAngle - secHalf),
@@ -214,7 +211,7 @@ func (e *Engine) senseCompoundEye(
 		wrapAngle(eyeAngle - secHalf),
 		wrapAngle(eyeAngle + secHalf),
 	}
-	projectZones := func(zones []world.Zone, r, g, b float64, useDangerFade bool) {
+	projectZones := func(zones []world.Zone, r, g, b float64) {
 		for _, z := range zones {
 			zdx, zdy := e.world.Delta(self.X, self.Y, z.X, z.Y)
 			centerDist := math.Hypot(zdx, zdy)
@@ -225,13 +222,6 @@ func (e *Engine) senseCompoundEye(
 			if edgeDist > queryRange {
 				continue
 			}
-			fade := 1.0
-			if useDangerFade {
-				fade = e.world.DangerIntensity(z.X, z.Y)
-				if fade <= 0 {
-					continue
-				}
-			}
 			rel := wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
 			angSpan := math.Asin(math.Min(1.0, z.Radius/centerDist))
 			zoneInBino := binoHalf > 0 && math.Abs(rel) <= angSpan+binoHalf
@@ -241,15 +231,14 @@ func (e *Engine) senseCompoundEye(
 					if zoneInBino && math.Abs(secCenters[sec]) <= secHalf+binoHalf {
 						secRange = binoRange
 					}
-					recordHit(sec, edgeDist, secRange, r*fade, g*fade, b*fade)
+					recordHit(sec, edgeDist, secRange, r, g, b)
 				}
 			}
 		}
 	}
 
-	projectZones(e.world.Obstacles, rockColorR, rockColorG, rockColorB, false)
-	projectZones(e.world.SafeZones, coverColorR, coverColorG, coverColorB, false)
-	projectZones(e.world.DangerZones, hazardColorR, hazardColorG, hazardColorB, true)
+	projectZones(e.world.Obstacles, rockColorR, rockColorG, rockColorB)
+	projectZones(e.world.SafeZones, coverColorR, coverColorG, coverColorB)
 
 	return eyeR, eyeG, eyeB
 }

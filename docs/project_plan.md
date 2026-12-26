@@ -1,51 +1,48 @@
 # Primordial — Project Plan
 
 ## 1. Goal
-Primordial is a pure-Go artificial-life lab built from **minimal biological ingredients** for exploring open-ended evolution, evolvable recurrent neural networks, lifetime learning, and emergent ecological strategies (foraging, sheltering, predation, scavenging, and social clustering).
+Primordial is a pure-Go artificial-life lab built from **minimal, realistic biological laws** that a human can hold in their head — exploring open-ended evolution, evolvable recurrent neural networks, lifetime learning, and emergent ecological strategies (foraging, sheltering, predation, scavenging, and social clustering).
 
-It starts on a laptop for quick iteration and is designed to eventually run unattended on Raspberry Pi workers with local checkpoints and remote backups.
+It starts on a laptop for quick iteration and is designed to run unattended on Raspberry Pi workers with local checkpoints and remote backups.
 
 ## 2. Hard Constraints
 - **Pure Go standard library only** — zero external Go dependencies for the engine, persistence, and HTTP server.
 - **Lightweight web UI** — served directly via Go's `net/http`.
 - **Evolvable brains from day one** — topologies, weights, and neuron biases evolve through mutation.
 - **Strict inheritance separation** — offspring inherit the parent genome (topology, base weights, biases, learning/forgetting rates), never live neuron activations or lifetime-learned weight changes.
-- **Deterministic replay** — identical config + seed (or `Save` + `Load`) produces identical trajectories.
+- **Strict energy conservation** — structural body tissue is paid up front at birth and every trophic transfer is strictly `<= 1.0`, so cannibalism or corpse-farming can never create free energy.
+- **Deterministic replay** — identical config + seed (or `Save` + `Load`) produces identical trajectories, including deterministically shuffled per-tick update order.
 
 ## 3. Architecture
 1. **Simulation core** (`internal/world`, `organism`, `brain`, `genetics`, `evolution`, `simulation`, `experiment`): pure deterministic engine with no networking or I/O.
-2. **Observer server & UI** (`cmd/observer`, `web/`): HTTP/JSON API for live snapshots, playback controls, run reports, and organism/brain inspection.
+2. **Observer server & UI** (`cmd/observer`, `web/`): HTTP/JSON API for live snapshots, playback controls, run reports, and interactive organism/brain inspection.
 3. **Persistence** (`internal/persistence`): telemetry/event logs, rolling gzipped checkpoints, and unattended auto-restart.
 
-## 4. How the Simulation Works Today
+## 4. Core Physical & Biological Laws
 
 ### World & Climate (`internal/world`, `internal/simulation`)
-- **520×320 toroidal map** with circular terrain zones (soft 25% rim ramp for cover and hazards).
-- **8 pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave (`0.08–1.00`) and overgrazed patches dry up, forcing migration as radius expands/contracts with fertility.
-- **36 cover zones** (`SafeZones`): block line of sight across boundaries (organisms inside the same zone can see each other), muffle scent by `85%`, shield from cold, and calm metabolism (`0.60×`).
-- **10 rock barriers** (`Obstacles`): block movement and line of sight.
-- **5 ephemeral hazards** (`DangerZones`): fade in over 80 ticks, drain energy (`3.0/t` at core), fade out, and respawn elsewhere.
-- **4-channel chemical plumes** (`scent.go`): `104×64` toroidal grids for **Chem A** (living plants), **Chem B** (decaying carcasses), and **Phero 1 & 2 (`Chem C & D`)** (passive body odors blended by an evolvable `ScentProfile` gene so sum encodes proximity and ratio encodes lineage identity), sensed directly by Left and Right antennae.
-- **Day/night & seasons:** `400` ticks/day, `32,000` ticks/year (`8,000` ticks/season). Summer growth peaks mid-Summer at `1.50×`; Winter bottoms mid-Winter at `0.48×`. Ambient cold combines season (`65%`) and night (`35%`).
+- **Toroidal 2D world** (`520×320` default) with circular terrain zones.
+- **Pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave and overgrazed patches recover gradually, rewarding migration across open ground.
+- **Cover zones** (`SafeZones`): block line of sight across boundaries (organisms inside the same zone can see each other), muffle emitted scent, shield from ambient cold, and calm basal metabolism.
+- **Rock barriers** (`Obstacles`): block movement and line of sight.
+- **4-channel chemical plumes** (`scent.go`): toroidal diffusion grids for **Chem A** (living plants), **Chem B** (carcasses), and **Chem C & D** (passive body odors blended by an evolvable `ScentProfile` gene so sum encodes proximity and ratio encodes lineage identity), sampled by Left and Right antennae.
+- **Day/night & seasons:** smooth daylight cycle and seasonal growth/temperature wave (`Spring`, `Summer`, `Autumn`, `Winter`). Warm weather decomposes carcasses faster; freezing Winter preserves them longer.
 
 ### Minimal Organisms (`internal/organism`)
-- **Decoupled traits:** Diet genes (`Herbivory`, `Carrion`, `Carnivory`) strictly control digestion efficiencies and mandible bite damage — with no hidden speed, size, energy, vision, or night-vision bonuses. `BodySize`, `Armor`, `Metabolism`, `VisionAngle`, `EyeAngle`, `ReproductionThreshold`, `MutationRate`, `LearningRate`, and `ForgetRate` evolve independently.
-- **Convex movement cost:** `OutputMove` (`-1..+1`) maps smoothly to `0%..100%` speed with a convex `speed^2.5` energy cost (no separate stamina or sprint state).
-- **Stateless shelter conservation:** Slowing down inside cover smoothly cuts basal metabolism, neural upkeep, and aging drip — allowing well-fed organisms to survive winter unfed without a separate dormancy state machine.
-- **Rate-of-living lifespan:** Every organism has a `BioAge` budget (`9,500 × BodySize^0.55`) depleted by energy spent plus a small time drip (`0.08`/tick).
-- **Asexual division & unscripted predation:** Organisms divide asexually when `Energy >= effectiveReproThreshold()`, and mandible bites strike the nearest neighbor in reach with no hardcoded palatability or kin-protection rules.
+- **Decoupled continuous traits:** Diet weights (`Herbivory`, `Carrion`, `Carnivory` summing to `1`) control digestion efficiencies and mandible bite damage. Morphology (`BodySize`, `Armor`, `Metabolism`, `VisionAngle`, `EyeAngle`, `ScentProfile`) and life/learning traits evolve independently.
+- **Two-eye binocular optics:** Each organism has two independent eyes (`VisionAngle` cone width, `EyeAngle` outward spread). Converged eyes create a forward binocular stereo zone with extended range; wide-set eyes sacrifice frontal vision for flank awareness. Ambient darkness dims retinal light intensity directly.
+- **Bite-sized foraging:** Organisms eat a mouthful per tick scaled by body size and digestive affinity, and never waste food past `MaxEnergy`. Carcasses persist across ticks (decaying slowly in energy as they rot) so scavengers can converge on decay plumes and share or contest them.
+- **Convex movement cost & shelter:** Speed maps smoothly from `0%..100%` with a steep convex energy cost. Moving slower naturally saves energy; entering cover shields from cold, muffles scent, and hides from predators.
+- **Honest combat & conserved biomass:** Mandible bites strike the nearest target inside the forward jaw cone, spend jaw-scaled energy and cooldown, and are mitigated by target `Armor` — with no hardcoded palatability, kin-protection, or free passive retaliation. Predators can finish fresh kills; aged carcasses feed scavengers.
+- **Maturity, rate-of-living lifespan, and 3 natural causes of death:** Organisms mature briefly before asexual division, age by pure metabolic wear (`BioAge += energyCost` against a `BodySize^0.55`-scaled budget with no hard chronological age cap — so energy-wise behavior earns >1-year lifespans), and die only of **Starvation**, **Predation**, or **Old Age**.
 
 ### Neural Brains (`internal/brain`, `internal/genetics`)
-- **20 raw physical sensory inputs:** 3 compound-eye sectors (`left`, `ahead`, `right`) × 3 RGB bands dimmed directly by darkness and cover shade (9); Left & Right antennae across 4 chemical plumes (8); and 3 body sensations (`Energy`, `Temperature`, `Pain`). **3 motor outputs:** `Move`, `Turn`, `Bite`.
-- **Synchronous discrete-time RNN (`initial_neurons: 23`):** Sensory synapses read current-tick inputs for immediate reflexes, while internal synapses (`From >= NumInputs`) read `PreviousState` (`t-1`), giving natural 1-tick synaptic delay and working memory without graph cycle sorting.
-- **Evolvable topology & Hebbian plasticity:** Mutation adds/removes connections and hidden neurons, prunes unreachable hidden neurons (`PruneDeadHidden`), and updates live weights via reward-modulated Hebbian learning around inherited `BaseWeights`.
+- **23 raw physical sensory inputs:** 4 compound-eye sectors (2 per eye: `L-outer`, `L-inner`, `R-inner`, `R-outer`) × 3 RGB bands dimmed by darkness and cover shade (12); Left & Right antennae across 4 chemical plumes (8); and 3 body sensations (`Energy`, `Temperature`, `Pain`).
+- **3 continuous motor outputs:** `Move`, `Turn`, `Bite`.
+- **Synchronous discrete-time RNN (`initial_neurons: 26`):** Sensory synapses read current-tick inputs for immediate reflexes, while internal synapses read `PreviousState` (`t-1`), giving natural 1-tick synaptic delay and working memory.
+- **Evolvable topology & unbiased Hebbian plasticity:** Mutation adds/removes connections and hidden neurons, prunes unreachable hidden neurons (`PruneDeadHidden`), and updates live weights around inherited `BaseWeights` driven purely by energy change (no hardcoded behavioral bonuses).
 
 ### Persistence & Observer (`internal/simulation/state.go`, `internal/persistence`, `cmd/observer`, `web/`)
-- Exact deterministic `Save`/`Load` (`FormatVersion: 17`, `.json` and `.json.gz`).
-- Per-run recording in `data/runs/<exp>-<timestamp>/` (`config.json`, `meta.json`, `telemetry.jsonl`, `events.jsonl`, rolling gzipped checkpoints) and streamlined auto-restart on extinction or 3-year single-niche stagnation.
-- Live Canvas observer & Report dashboard with zoom/pan, diet space plot, 4-cause death breakdown, and interactive Live Brain Inspector.
-
-## 5. Default Config (`configs/baseline.json`)
-- World: `520×320`, `food_density: 0.12`, `food_regrowth_rate: 0.012`
-- Population: `initial_size: 800`, unlimited by default (`maximum_size: 0`)
-- Brain & Evolution: `mutation_rate: 0.02`, `initial_neurons: 23`, recurrent + plasticity enabled
+- Exact deterministic `Save`/`Load` (`FormatVersion: 20`, `.json` and `.json.gz`).
+- Per-run recording in `data/runs/<exp>-<timestamp>/` (`config.json`, `meta.json`, `telemetry.jsonl`, `events.jsonl`, rolling gzipped checkpoints).
+- Live Canvas observer & Report dashboard with zoom/pan, ternary diet plot, 3-cause death breakdown, and interactive Live Brain Inspector.

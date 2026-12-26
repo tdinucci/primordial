@@ -21,7 +21,7 @@
         ctx.fill();
       }),
       cover: makePat(18, (ctx, s) => {
-        ctx.strokeStyle = "rgba(125, 211, 252, 0.16)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.06)";
         ctx.lineWidth = 1.0;
         ctx.beginPath();
         ctx.moveTo(0, s);
@@ -90,8 +90,11 @@
     btnZoomIn: document.getElementById("btn-zoom-in"),
     btnZoomOut: document.getElementById("btn-zoom-out"),
     btnZoomReset: document.getElementById("btn-zoom-reset"),
+    speedControl: document.getElementById("speed-control"),
+    btnTpsDown: document.getElementById("btn-tps-down"),
+    btnTpsUp: document.getElementById("btn-tps-up"),
     tpsSlider: document.getElementById("tps-slider"),
-    tpsLabel: document.getElementById("tps-label"),
+    tpsInput: document.getElementById("tps-input"),
     tick: document.getElementById("m-tick"),
     tps: document.getElementById("m-tps"),
     pop: document.getElementById("m-pop"),
@@ -105,9 +108,18 @@
     deathWindowLabel: document.getElementById("death-window-label"),
     deathBreakdown: document.getElementById("death-breakdown"),
     chartModeTabs: document.getElementById("chart-mode-tabs"),
+    chartLegendNiches: document.getElementById("chart-legend-niches"),
+    chartLegendOrigins: document.getElementById("chart-legend-origins"),
+    chartSeedCount: document.getElementById("chart-seed-count"),
+    chartForkCount: document.getElementById("chart-fork-count"),
+    lineageHelpBtn: document.getElementById("lineage-help-btn"),
+    lineageOriginSummary: document.getElementById("lineage-origin-summary"),
     lineageFilterTabs: document.getElementById("lineage-filter-tabs"),
+    btnForksOnly: document.getElementById("btn-forks-only"),
     btnClearLineage: document.getElementById("btn-clear-lineage"),
     lineageTbody: document.getElementById("lineage-tbody"),
+    recentForksCount: document.getElementById("recent-forks-count"),
+    recentForksList: document.getElementById("recent-forks-list"),
     btnClearSel: document.getElementById("btn-clear-selection"),
     insEmpty: document.getElementById("inspector-empty"),
     insBody: document.getElementById("inspector-body"),
@@ -117,6 +129,16 @@
     insBarC: document.getElementById("ins-bar-c"),
     insBarP: document.getElementById("ins-bar-p"),
     insDietText: document.getElementById("ins-diet-text"),
+    insLineageCard: document.getElementById("ins-lineage-card"),
+    insOriginBadge: document.getElementById("ins-origin-badge"),
+    insOriginReason: document.getElementById("ins-origin-reason"),
+    insOriginDetail: document.getElementById("ins-origin-detail"),
+    insDriftMeters: document.getElementById("ins-drift-meters"),
+    insDriftDietFill: document.getElementById("ins-drift-diet-fill"),
+    insDriftDietVal: document.getElementById("ins-drift-diet-val"),
+    insDriftGenomeFill: document.getElementById("ins-drift-genome-fill"),
+    insDriftGenomeVal: document.getElementById("ins-drift-genome-val"),
+    insDriftTop: document.getElementById("ins-drift-top"),
     insLineage: document.getElementById("ins-lineage"),
     insGen: document.getElementById("ins-gen"),
     insAge: document.getElementById("ins-age"),
@@ -158,9 +180,13 @@
   let inspectSeq = 0;
   let inspectInFlightID = null;
   let lastDeathSig = "";
+  let lastRecentForksSig = "";
   let showAllCones = false;
   let chartMode = "abs";
   let lineageFilter = "balanced";
+  let forksOnly = false;
+  const lineageDataByKey = new Map();
+  let recentForksCache = [];
   let brainFilter = "all";
   let brainViewFrozen = false;
   let frozenBrainDetail = null;
@@ -285,6 +311,9 @@
     for (const b of el.chartModeTabs.querySelectorAll(".tab-btn")) {
       b.classList.toggle("active", b === btn);
     }
+    const isOrigins = chartMode === "origins";
+    if (el.chartLegendNiches) el.chartLegendNiches.classList.toggle("hidden", isOrigins);
+    if (el.chartLegendOrigins) el.chartLegendOrigins.classList.toggle("hidden", !isOrigins);
     renderChart();
   });
 
@@ -298,6 +327,14 @@
     if (latestSnapshot) renderLineages(latestSnapshot.stats, true);
   });
 
+  if (el.btnForksOnly) {
+    el.btnForksOnly.addEventListener("click", () => {
+      forksOnly = !forksOnly;
+      el.btnForksOnly.classList.toggle("active", forksOnly);
+      if (latestSnapshot) renderLineages(latestSnapshot.stats, true);
+    });
+  }
+
   async function sendControl(payload) {
     try {
       const res = await fetch("/api/control", {
@@ -309,11 +346,13 @@
       if (payload.action === "reset") {
         history.length = 0;
         lastRecordedTick = -1;
+        lastRecentForksSig = "";
         selectedOrgID = null;
         highlightedLineageID = null;
         highlightedNiche = null;
         el.lineageTbody.innerHTML = "";
         el.btnClearLineage.classList.add("hidden");
+        renderRecentForks([]);
         renderInspector(null);
       }
       await pollOnce();
@@ -341,12 +380,88 @@
     sendControl({ action: "reset" });
   });
 
+  const TPS_MIN = 1;
+  const TPS_SLIDER_MAX = 120;
+  const TPS_HARD_MAX = 240;
+  const TPS_SLIDER_STEPS = 1000;
+  let currentTargetTPS = 30;
+  let tpsSendTimer = null;
+
+  function clampTPSVal(v) {
+    const n = Math.round(Number(v));
+    if (!Number.isFinite(n)) return currentTargetTPS;
+    return Math.max(TPS_MIN, Math.min(TPS_HARD_MAX, n));
+  }
+
+  function sliderToTPS(pos) {
+    const frac = Math.max(0, Math.min(1, Number(pos) / TPS_SLIDER_STEPS));
+    return Math.max(TPS_MIN, Math.min(TPS_SLIDER_MAX, Math.round(Math.pow(TPS_SLIDER_MAX, frac))));
+  }
+
+  function tpsToSlider(tps) {
+    const clamped = Math.max(TPS_MIN, Math.min(TPS_SLIDER_MAX, Number(tps) || TPS_MIN));
+    return Math.round((Math.log(clamped) / Math.log(TPS_SLIDER_MAX)) * TPS_SLIDER_STEPS);
+  }
+
+  function applyTPS(tps, { syncSlider = true, syncInput = true, immediate = true } = {}) {
+    const next = clampTPSVal(tps);
+    currentTargetTPS = next;
+    if (syncSlider && el.tpsSlider) el.tpsSlider.value = String(tpsToSlider(next));
+    if (syncInput && el.tpsInput) el.tpsInput.value = String(next);
+    if (immediate) {
+      if (tpsSendTimer) {
+        clearTimeout(tpsSendTimer);
+        tpsSendTimer = null;
+      }
+      sendControl({ action: "speed", tps: next });
+    } else if (!tpsSendTimer) {
+      tpsSendTimer = setTimeout(() => {
+        tpsSendTimer = null;
+        sendControl({ action: "speed", tps: currentTargetTPS });
+      }, 80);
+    }
+  }
+
   el.tpsSlider.addEventListener("input", () => {
-    el.tpsLabel.textContent = `${Number(el.tpsSlider.value)} tps`;
+    const tps = sliderToTPS(el.tpsSlider.value);
+    applyTPS(tps, { syncSlider: false, syncInput: true, immediate: false });
   });
   el.tpsSlider.addEventListener("change", () => {
-    sendControl({ action: "speed", tps: Number(el.tpsSlider.value) });
+    const tps = sliderToTPS(el.tpsSlider.value);
+    applyTPS(tps, { syncSlider: true, syncInput: true, immediate: true });
   });
+
+  if (el.btnTpsDown) {
+    el.btnTpsDown.addEventListener("click", (evt) => {
+      const step = evt.shiftKey ? 10 : 1;
+      applyTPS(currentTargetTPS - step);
+    });
+  }
+  if (el.btnTpsUp) {
+    el.btnTpsUp.addEventListener("click", (evt) => {
+      const step = evt.shiftKey ? 10 : 1;
+      applyTPS(currentTargetTPS + step);
+    });
+  }
+  if (el.tpsInput) {
+    el.tpsInput.addEventListener("change", () => {
+      applyTPS(el.tpsInput.value);
+    });
+    el.tpsInput.addEventListener("keydown", (evt) => {
+      if (evt.key === "Enter") {
+        evt.preventDefault();
+        applyTPS(el.tpsInput.value);
+        el.tpsInput.blur();
+      }
+    });
+  }
+  if (el.speedControl) {
+    el.speedControl.addEventListener("wheel", (evt) => {
+      evt.preventDefault();
+      const step = evt.shiftKey ? 10 : 1;
+      applyTPS(currentTargetTPS + (evt.deltaY < 0 ? step : -step));
+    }, { passive: false });
+  }
 
   el.btnClearSel.addEventListener("click", () => {
     selectedOrgID = null;
@@ -362,6 +477,7 @@
     if (latestSnapshot) {
       renderSpeciesCards(speciesMap(latestSnapshot.stats));
       renderLineages(latestSnapshot.stats);
+      renderRecentForks(latestSnapshot.recent_forks || []);
       renderWorld(latestSnapshot);
       renderTernary(latestSnapshot);
     }
@@ -465,18 +581,12 @@
     el.dayPill.textContent = snap.is_night ? `☾ Night ${dayNum} · ${season}` : `☀ Day ${dayNum} · ${season}`;
     el.dayPill.className = `pill ${snap.is_night ? "night" : "day"}`;
 
-    if (el.weatherPill) {
-      const weather = snap.weather || "Mild";
-      const wIcon = weather === "Rain" ? "🌧" : weather === "Drought" ? "♨" : "◌";
-      el.weatherPill.textContent = `${wIcon} ${weather}`;
-      el.weatherPill.className = `pill weather-${weather.toLowerCase()}`;
-    }
-
     const cold = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
-    const coldLabel = cold >= 0.60 ? `❄ Freeze ${cold.toFixed(2)}` : cold >= 0.20 ? `〰 Chill ${cold.toFixed(2)}` : `☀ Mild ${cold.toFixed(2)}`;
-    const coldCls = cold >= 0.60 ? "cold-freezing" : cold >= 0.20 ? "cold-cool" : "cold-mild";
-    el.coldPill.textContent = coldLabel;
-    el.coldPill.className = `pill ${coldCls}`;
+    const temp = Math.max(0, Math.min(1, 1 - cold));
+    const tempLabel = temp <= 0.40 ? `❄ Freeze ${temp.toFixed(2)}` : temp <= 0.80 ? `〰 Cool ${temp.toFixed(2)}` : `☀ Warm ${temp.toFixed(2)}`;
+    const tempCls = temp <= 0.40 ? "cold-freezing" : temp <= 0.80 ? "cold-cool" : "cold-mild";
+    el.coldPill.textContent = tempLabel;
+    el.coldPill.className = `pill ${tempCls}`;
 
     el.statusPill.textContent = snap.paused ? "Paused" : "Running";
     el.statusPill.className = `pill ${snap.paused ? "paused" : "running"}`;
@@ -490,9 +600,10 @@
       el.btnAutoRestart.classList.toggle("active", enabled);
     }
 
-    if (document.activeElement !== el.tpsSlider) {
-      el.tpsSlider.value = String(snap.target_tps);
-      el.tpsLabel.textContent = `${snap.target_tps} tps`;
+    if (document.activeElement !== el.tpsSlider && document.activeElement !== el.tpsInput) {
+      currentTargetTPS = snap.target_tps;
+      el.tpsSlider.value = String(tpsToSlider(snap.target_tps));
+      if (el.tpsInput) el.tpsInput.value = String(snap.target_tps);
     }
 
     const s = snap.stats;
@@ -507,10 +618,19 @@
     el.oldest.textContent = `${s.oldest_age.toLocaleString()}t`;
     el.dietMeanLabel.textContent = `H ${Math.round((s.avg_herbivory || 0) * 100)}% · C ${Math.round((s.avg_carrion || 0) * 100)}% · P ${Math.round((s.avg_carnivory || 0) * 100)}%`;
 
+    const seedCount = s.seed_lineages !== undefined ? s.seed_lineages : s.distinct_lineages || 0;
+    const forkCount = s.forked_lineages || 0;
+    if (el.lineageOriginSummary) {
+      el.lineageOriginSummary.textContent = `${seedCount.toLocaleString()} starter · ${forkCount.toLocaleString()} fork`;
+    }
+    if (el.chartSeedCount) el.chartSeedCount.textContent = seedCount.toLocaleString();
+    if (el.chartForkCount) el.chartForkCount.textContent = forkCount.toLocaleString();
+
     const spMap = speciesMap(s);
     if (snap.tick !== lastRecordedTick) {
       if (snap.tick < lastRecordedTick) {
         history.length = 0;
+        lastRecentForksSig = "";
         selectedOrgID = null;
         highlightedLineageID = null;
         highlightedNiche = null;
@@ -529,6 +649,8 @@
         tick: snap.tick,
         counts: {},
         lineages: {},
+        seedLineages: seedCount,
+        forkedLineages: forkCount,
         deaths: {},
       };
       for (const n of NICHES) {
@@ -536,12 +658,12 @@
         point.counts[n] = sp ? sp.count : 0;
         point.lineages[n] = sp ? sp.lineages : 0;
         point.deaths[n] = sp && sp.deaths_by_cause
-          ? { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0, ...sp.deaths_by_cause }
-          : { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0 };
+          ? { starvation: 0, predation: 0, old_age: 0, ...sp.deaths_by_cause }
+          : { starvation: 0, predation: 0, old_age: 0 };
       }
       point.deathsAll = s.deaths_by_cause
-        ? { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0, ...s.deaths_by_cause }
-        : { starvation: 0, predation: 0, danger: 0, illness: 0, old_age: 0 };
+        ? { starvation: 0, predation: 0, old_age: 0, ...s.deaths_by_cause }
+        : { starvation: 0, predation: 0, old_age: 0 };
       history.push(point);
       if (history.length > MAX_HISTORY) history.shift();
     }
@@ -549,6 +671,7 @@
     renderSpeciesCards(spMap);
     renderDeathBreakdown(s, spMap);
     renderLineages(s);
+    renderRecentForks(snap.recent_forks || []);
   }
 
   function isOrgHighlighted(o) {
@@ -595,6 +718,7 @@
     if (latestSnapshot) {
       renderSpeciesCards(speciesMap(latestSnapshot.stats));
       renderLineages(latestSnapshot.stats);
+      renderRecentForks(latestSnapshot.recent_forks || []);
       renderWorld(latestSnapshot);
       renderTernary(latestSnapshot);
     }
@@ -602,14 +726,14 @@
 
   const SPECIES_ROW_HELP = {
     head: {
-      herbivore: { title: "Herbivore Niche", desc: "Organisms with ≥55% Herbivory (plant digestion). Click card to highlight all herbivores on the map and inspect one." },
-      scavenger: { title: "Scavenger Niche", desc: "Organisms with ≥55% Carrion affinity (carcass digestion). Click to highlight & inspect." },
-      predator: { title: "Predator Niche", desc: "Organisms with ≥55% Carnivory (mandible bite & fresh meat digestion). Click to highlight & inspect." },
-      omnivore: { title: "Omnivore Niche", desc: "Generalists with <55% on all three diet axes — able to mix plants, corpses, and hunting. Click to highlight & inspect." },
+      herbivore: { title: "Herbivore Niche", desc: "Organisms with ≥55% Herbivory (plant digestion)." },
+      scavenger: { title: "Scavenger Niche", desc: "Organisms with ≥55% Carrion affinity (carcass digestion)." },
+      predator: { title: "Predator Niche", desc: "Organisms with ≥55% Carnivory (mandible bite & fresh meat digestion)." },
+      omnivore: { title: "Omnivore Niche", desc: "Generalists with <55% on all three diet axes — able to mix plants, corpses, and hunting." },
     },
     lineages: {
       title: "Lineages",
-      desc: "Number of distinct surviving family trees in this niche.",
+      desc: "Distinct surviving lineages in this niche — combining original starters and newly forked branches that diverged in diet or morphology.",
     },
     maxGen: {
       title: "Max Generation",
@@ -645,7 +769,7 @@
     },
     deaths: {
       title: "Deaths",
-      desc: "Cumulative deaths in this niche. See Causes of Death below for the Starve / Predation / Danger / Old Age breakdown.",
+      desc: "Cumulative deaths in this niche. See Causes of Death below for the Starve / Predation / Old Age breakdown.",
     },
   };
 
@@ -772,11 +896,9 @@
       const t = {
         starvation: row.total.starvation || 0,
         predation: row.total.predation || 0,
-        danger: row.total.danger || 0,
-        illness: row.total.illness || 0,
         old_age: row.total.old_age || 0,
       };
-      const sumAll = t.starvation + t.predation + t.danger + t.illness + t.old_age;
+      const sumAll = t.starvation + t.predation + t.old_age;
 
       let b = t;
       if (oldest && newest) {
@@ -784,14 +906,12 @@
         const newD = row.key === "all" ? newest.deathsAll : newest.deaths[row.key];
         const dS = newD.starvation - oldD.starvation;
         const dP = newD.predation - oldD.predation;
-        const dD = newD.danger - oldD.danger;
-        const dI = (newD.illness || 0) - (oldD.illness || 0);
         const dA = newD.old_age - oldD.old_age;
-        if (dS + dP + dD + dI + dA > 0) {
-          b = { starvation: dS, predation: dP, danger: dD, illness: dI, old_age: dA };
+        if (dS + dP + dA > 0) {
+          b = { starvation: dS, predation: dP, old_age: dA };
         }
       }
-      const bSum = b.starvation + b.predation + b.danger + b.illness + b.old_age;
+      const bSum = b.starvation + b.predation + b.old_age;
       const wPct = (v) => (bSum > 0 ? ((v / bSum) * 100).toFixed(1) : "0");
       const totPct = (v) => (sumAll > 0 ? Math.round((v / sumAll) * 100) : 0);
 
@@ -804,15 +924,11 @@
           <div class="death-bar">
             <div class="bar-seg starvation" style="width:${wPct(b.starvation)}%"></div>
             <div class="bar-seg predation" style="width:${wPct(b.predation)}%"></div>
-            <div class="bar-seg danger" style="width:${wPct(b.danger)}%"></div>
-            <div class="bar-seg disease" style="width:${wPct(b.illness)}%"></div>
             <div class="bar-seg oldage" style="width:${wPct(b.old_age)}%"></div>
           </div>
           <div class="death-compact-nums mono">
             <span>S ${totPct(t.starvation)}%</span>
             <span>P ${totPct(t.predation)}%</span>
-            <span>D ${totPct(t.danger)}%</span>
-            <span>I ${totPct(t.illness)}%</span>
             <span>A ${totPct(t.old_age)}%</span>
           </div>
         </div>
@@ -871,6 +987,7 @@
     if (latestSnapshot) {
       renderSpeciesCards(speciesMap(latestSnapshot.stats));
       renderLineages(latestSnapshot.stats);
+      renderRecentForks(latestSnapshot.recent_forks || []);
       renderWorld(latestSnapshot);
       renderTernary(latestSnapshot);
     }
@@ -918,12 +1035,17 @@
     const idText = document.createTextNode("");
     const pill = document.createElement("span");
     idCell.append(swatch, idText, pill);
+    const originLine = document.createElement("div");
+    originLine.className = "lin-origin-line";
+    const originTag = document.createElement("span");
+    originTag.className = "lin-origin-tag seed mono";
+    originLine.appendChild(originTag);
     const barWrap = document.createElement("div");
     barWrap.className = "share-bar-wrap";
     const barFill = document.createElement("div");
     barFill.className = "share-bar-fill";
     barWrap.appendChild(barFill);
-    tdLin.append(idCell, barWrap);
+    tdLin.append(idCell, originLine, barWrap);
 
     const tdPop = document.createElement("td");
     tdPop.className = "mono";
@@ -942,12 +1064,24 @@
     tdBrain.className = "mono";
 
     tr.append(tdLin, tdPop, tdGen, tdDiet, tdFov, tdBrain);
-    tr._refs = { swatch, idText, pill, barFill, popNum, popShare, tdGen, tdDiet, tdFov, tdBrain };
+    tr._refs = { swatch, idText, pill, originTag, barFill, popNum, popShare, tdGen, tdDiet, tdFov, tdBrain };
     return tr;
+  }
+
+  function formatOriginTag(lin) {
+    if (lin.origin === "fork") {
+      const cls = lin.trigger === "diet" ? "lin-origin-tag fork-diet mono" : "lin-origin-tag fork-traits mono";
+      const parentPart = lin.parent_lineage_id ? `↳#${lin.parent_lineage_id}` : "Fork";
+      const reasonPart = lin.reason ? ` · ${lin.reason}` : "";
+      return { cls, text: `${parentPart}${reasonPart}` };
+    }
+    return { cls: "lin-origin-tag seed mono", text: "Starter" };
   }
 
   function updateLineageRow(tr, lin) {
     const r = tr._refs;
+    const key = `${lin.lineage_id}:${lin.niche}`;
+    lineageDataByKey.set(key, lin);
     const color = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
     const sharePct = (lin.share * 100).toFixed(1);
     const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
@@ -962,6 +1096,9 @@
     const pillClass = `niche-pill ${lin.niche}`;
     if (r.pill.className !== pillClass) r.pill.className = pillClass;
     if (r.pill.textContent !== meta.short) r.pill.textContent = meta.short;
+    const tag = formatOriginTag(lin);
+    if (r.originTag.className !== tag.cls) r.originTag.className = tag.cls;
+    if (r.originTag.textContent !== tag.text) r.originTag.textContent = tag.text;
     r.barFill.style.width = `${Math.min(100, lin.share * 100)}%`;
     r.barFill.style.background = color;
 
@@ -980,7 +1117,10 @@
 
   function renderLineages(stats, forceReorder = false) {
     let list;
-    const source = stats.top_by_niche || stats.top_lineages || [];
+    let source = stats.top_by_niche || stats.top_lineages || [];
+    if (forksOnly) {
+      source = source.filter((l) => l.origin === "fork");
+    }
     if (lineageFilter === "balanced") {
       // Guarantee up to 3 rows per niche in the All tab so minority niches stay visible.
       const counts = {};
@@ -1028,7 +1168,10 @@
     }
 
     if (list.length === 0) {
-      el.lineageTbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:0.6rem">No surviving lineages in this niche yet.</td></tr>`;
+      const emptyMsg = forksOnly
+        ? "No surviving forked lineages in this niche yet."
+        : "No surviving lineages in this niche yet.";
+      el.lineageTbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;padding:0.6rem">${emptyMsg}</td></tr>`;
       return;
     }
 
@@ -1058,6 +1201,52 @@
     for (const [key, tr] of existing.entries()) {
       if (!keepKeys.has(key)) tr.remove();
     }
+  }
+
+  function renderRecentForks(forks) {
+    if (!el.recentForksList || !el.recentForksCount) return;
+    recentForksCache = forks || [];
+    const total = recentForksCache.length;
+    el.recentForksCount.textContent = String(total);
+
+    const recent = recentForksCache.slice(-8).reverse();
+    const sig = recent.map((f) => `${f.lineage_id}:${f.established_tick}:${highlightedLineageID === f.lineage_id ? 1 : 0}`).join("|");
+    if (sig === lastRecentForksSig) return;
+    lastRecentForksSig = sig;
+
+    if (recent.length === 0) {
+      el.recentForksList.innerHTML = `<div class="muted recent-forks-empty">No forked lineages established yet (needs ≥3 pop or +2 gen).</div>`;
+      return;
+    }
+
+    el.recentForksList.innerHTML = recent
+      .map((f, idx) => {
+        const meta = NICHE_META[f.niche] || NICHE_META.omnivore;
+        const tagCls = f.trigger === "diet" ? "lin-origin-tag fork-diet mono" : "lin-origin-tag fork-traits mono";
+        const activeCls = highlightedLineageID === f.lineage_id ? " active" : "";
+        return `
+          <div class="recent-fork-item${activeCls}" data-fork-idx="${idx}" data-lineage-id="${f.lineage_id}" data-niche="${escHtml(f.niche || "")}">
+            <div class="recent-fork-left">
+              <span class="mono" style="font-weight:700">#${f.lineage_id}</span>
+              <span class="niche-pill ${escHtml(f.niche || "omnivore")}">${meta.short}</span>
+              <span class="${tagCls}">${escHtml(f.reason || "Diverged")}</span>
+              <span class="recent-fork-reason muted mono">↳#${f.parent_lineage_id}</span>
+            </div>
+            <span class="recent-fork-tick mono">t${Number(f.founded_tick || 0).toLocaleString()}</span>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (el.recentForksList) {
+    el.recentForksList.addEventListener("pointerdown", (evt) => {
+      if (evt.button !== 0) return;
+      const item = evt.target.closest(".recent-fork-item[data-lineage-id]");
+      if (!item) return;
+      evt.preventDefault();
+      handleLineageSelect(Number(item.dataset.lineageId), item.dataset.niche || null);
+    });
   }
 
   function ternaryGeometry() {
@@ -1208,9 +1397,9 @@
     const phase = snap.day_phase !== undefined ? snap.day_phase : 0.25;
     const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0);
 
-    const bgR = Math.round(4 + light * 42 + twilight * 26);
-    const bgG = Math.round(7 + light * 58 + twilight * 12);
-    const bgB = Math.round(16 + light * 62 - twilight * 4);
+    const bgR = Math.round(24 + light * 44 + twilight * 18);
+    const bgG = Math.round(27 + light * 46 + twilight * 10);
+    const bgB = Math.round(33 + light * 47 - twilight * 4);
     wctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
     wctx.fillRect(0, 0, cw, ch);
 
@@ -1218,7 +1407,7 @@
     wctx.translate(cam.x, cam.y);
     wctx.scale(cam.zoom, cam.zoom);
 
-    wctx.strokeStyle = `rgba(${Math.round(90 + light * 90)}, ${Math.round(115 + light * 95)}, ${Math.round(145 + light * 80)}, ${(0.12 + light * 0.14).toFixed(3)})`;
+    wctx.strokeStyle = `rgba(${Math.round(120 + light * 60)}, ${Math.round(128 + light * 60)}, ${Math.round(140 + light * 55)}, ${(0.10 + light * 0.10).toFixed(3)})`;
     wctx.lineWidth = 1 / cam.zoom;
     const step = snap.width >= 300 ? 40 : 20;
     const pxPerUnit = Math.min(sx, sy);
@@ -1301,21 +1490,21 @@
     });
     wctx.setLineDash([]);
 
-    // Cover zones (blind spots blocking LOS outside<->inside with warm resting shelter).
+    // Cover zones (dark burrows / caves blocking LOS with very low interior visibility and warm shelter).
     forEachWrappedZone(snap.safe_zones, (z, cx, cy, rx, ry) => {
       traceZonePath(z, cx, cy, 1.0);
-      wctx.fillStyle = "rgba(8, 22, 36, 0.58)";
+      wctx.fillStyle = "rgba(3, 5, 8, 0.90)";
       wctx.fill();
       if (worldPatterns.cover) {
         wctx.fillStyle = worldPatterns.cover;
         wctx.fill();
       }
-      wctx.strokeStyle = "rgba(125, 211, 252, 0.78)";
+      wctx.strokeStyle = "rgba(100, 116, 139, 0.65)";
       wctx.lineWidth = 1.6 / cam.zoom;
       wctx.setLineDash([4, 3]);
       wctx.stroke();
       wctx.setLineDash([]);
-      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(186, 230, 253, 0.52)");
+      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(148, 163, 184, 0.42)");
     });
 
     // Passive body odor & decay trails (teal=Phero 1 Chem C, amber=decay Chem B, pink=Phero 2 Chem D).
@@ -1360,34 +1549,6 @@
       wctx.fillStyle = "rgba(100, 116, 139, 0.48)";
       wctx.fill();
       drawZoneLabel("ROCK", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(226, 232, 240, 0.42)");
-    });
-
-    // Danger zones: ephemeral hazards that fade in, persist, and dissipate.
-    forEachWrappedZone(snap.danger_zones, (z, cx, cy, rx, ry) => {
-      let fade = 1.0;
-      if (z.max_life && z.max_life > 0) {
-        const rem = z.life_ticks || 0;
-        const elapsed = z.max_life - rem;
-        const fadeIn = Math.min(1.0, elapsed / 80);
-        const fadeOut = Math.min(1.0, rem / 80);
-        fade = Math.max(0.18, Math.min(fadeIn, fadeOut));
-      }
-
-      traceZonePath(z, cx, cy, 1.0);
-      wctx.setLineDash([7, 3]);
-      wctx.fillStyle = `rgba(225, 29, 72, ${(0.24 * fade).toFixed(3)})`;
-      wctx.fill();
-      if (worldPatterns.hazardPulse) {
-        wctx.save();
-        wctx.globalAlpha = fade;
-        wctx.fillStyle = worldPatterns.hazardPulse;
-        wctx.fill();
-        wctx.restore();
-      }
-      wctx.strokeStyle = `rgba(251, 113, 133, ${(0.90 * fade).toFixed(3)})`;
-      wctx.lineWidth = 1.9 / cam.zoom;
-      wctx.stroke();
-      drawZoneLabel("HAZARD", cx, cy, Math.min(rx, ry) * cam.zoom, `rgba(254, 205, 211, ${(0.72 * fade).toFixed(3)})`);
     });
     wctx.setLineDash([]);
 
@@ -1530,14 +1691,6 @@
           wctx.arc(px + Math.cos(ea) * eyeDist, py + Math.sin(ea) * eyeDist, eyeR, 0, Math.PI * 2);
           wctx.fill();
         }
-
-        if (o.illness && o.illness >= 0.15) {
-          wctx.strokeStyle = `rgba(163, 230, 53, ${Math.min(0.95, 0.35 + o.illness * 0.6).toFixed(2)})`;
-          wctx.lineWidth = 1.4 / cam.zoom;
-          wctx.beginPath();
-          wctx.arc(px, py, r * 1.45, 0, Math.PI * 2);
-          wctx.stroke();
-        }
       }
 
       if (isSelected) {
@@ -1634,16 +1787,7 @@
       accent = "#a5b4fc";
     }
 
-    const weather = snap.weather || "Mild";
-    if (weather === "Rain") {
-      wctx.fillStyle = "rgba(56, 189, 248, 0.05)";
-      wctx.fillRect(0, 0, cw, ch);
-    } else if (weather === "Drought") {
-      wctx.fillStyle = "rgba(217, 119, 6, 0.07)";
-      wctx.fillRect(0, 0, cw, ch);
-    }
-
-    const hudW = 286;
+    const hudW = 248;
     const hudH = 48;
     const hudX = cw - hudW - 18;
     const hudY = 18;
@@ -1660,9 +1804,10 @@
     wctx.textAlign = "left";
     wctx.textBaseline = "middle";
     const seasonShort = (snap.season || "Spring").slice(0, 3).toUpperCase();
-    const wShort = weather === "Rain" ? "RAIN" : weather === "Drought" ? "DRY" : "MILD";
     const coldVal = snap.ambient_cold !== undefined ? snap.ambient_cold : 0;
-    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${wShort} · ❄${coldVal.toFixed(2)}`, hudX + 12, hudY + 18);
+    const tempVal = Math.max(0, Math.min(1, 1 - coldVal));
+    const tempIcon = tempVal <= 0.40 ? "❄" : "🌡";
+    wctx.fillText(`${phaseIcon} ${phaseName} ${snap.day_number || 1} · ${seasonShort} · ${tempIcon}${tempVal.toFixed(2)}`, hudX + 12, hudY + 18);
 
     const barX = hudX + 12;
     const barY = hudY + 33;
@@ -1682,9 +1827,45 @@
     if (history.length < 2) return;
 
     const padX = 8;
-    const padY = 12;
+    const padY = 16;
     const plotW = cw - padX * 2;
     const plotH = ch - padY * 2;
+
+    if (chartMode === "origins") {
+      const seedVals = history.map((pt) => pt.seedLineages || 0);
+      const forkVals = history.map((pt) => pt.forkedLineages || 0);
+      const maxSeed = Math.max(1, ...seedVals);
+      const maxFork = Math.max(1, ...forkVals);
+
+      const drawLine = (vals, denom, color, dashed) => {
+        cctx.save();
+        cctx.strokeStyle = color;
+        cctx.lineWidth = 2.0;
+        if (dashed) cctx.setLineDash([4, 3]);
+        cctx.beginPath();
+        for (let i = 0; i < vals.length; i++) {
+          const x = padX + (i / (vals.length - 1)) * plotW;
+          const y = padY + plotH - (vals[i] / denom) * plotH;
+          if (i === 0) cctx.moveTo(x, y);
+          else cctx.lineTo(x, y);
+        }
+        cctx.stroke();
+        cctx.restore();
+      };
+
+      drawLine(seedVals, maxSeed, "#38bdf8", true);
+      drawLine(forkVals, maxFork, "#facc15", false);
+
+      cctx.font = "10px ui-monospace, monospace";
+      cctx.textBaseline = "top";
+      cctx.textAlign = "left";
+      cctx.fillStyle = "#38bdf8";
+      cctx.fillText(`Starter max ${maxSeed}`, padX, 3);
+      cctx.textAlign = "right";
+      cctx.fillStyle = "#facc15";
+      cctx.fillText(`Fork max ${maxFork}`, cw - padX, 3);
+      return;
+    }
 
     const seriesValues = {};
     let globalMax = 1;
@@ -1771,6 +1952,47 @@
     el.insBarP.style.width = `${pPct}%`;
     el.insDietText.textContent = `Herb ${hPct}% · Carrion ${cPct}% · Carn ${pPct}%`;
 
+    const origin = detail.lineage_origin || { origin: "seed", reason: "Starter", detail: "Original primordial organism from simulation start" };
+    if (el.insOriginBadge) {
+      if (origin.origin === "fork") {
+        el.insOriginBadge.className = origin.trigger === "diet" ? "lin-origin-tag fork-diet mono" : "lin-origin-tag fork-traits mono";
+        const parentStr = origin.parent_lineage_id ? `from #${origin.parent_lineage_id}` : "branch";
+        el.insOriginBadge.textContent = `Forked ${parentStr} · t${Number(origin.founded_tick || 0).toLocaleString()}`;
+      } else {
+        el.insOriginBadge.className = "lin-origin-tag seed mono";
+        el.insOriginBadge.textContent = "Starter";
+      }
+    }
+    if (el.insOriginReason) {
+      el.insOriginReason.textContent = origin.origin === "fork" ? (origin.reason || "") : "";
+    }
+    if (el.insOriginDetail) {
+      el.insOriginDetail.textContent = origin.detail || (origin.origin === "fork" ? "Diverged from parent founder." : "Original primordial organism from simulation start.");
+    }
+    const drift = detail.lineage_drift;
+    if (drift && el.insDriftDietFill && el.insDriftGenomeFill) {
+      const dThresh = drift.diet_threshold || 0.40;
+      const gThresh = drift.genome_threshold || 0.58;
+      const dDist = drift.diet_distance || 0;
+      const gDist = drift.genome_distance || 0;
+      const dPct = Math.min(100, (dDist / dThresh) * 100);
+      const gPct = Math.min(100, (gDist / gThresh) * 100);
+      el.insDriftDietFill.style.width = `${dPct.toFixed(1)}%`;
+      el.insDriftDietFill.classList.toggle("near-fork", dPct >= 75);
+      el.insDriftDietVal.textContent = `${dDist.toFixed(2)}/${dThresh.toFixed(2)}`;
+      el.insDriftGenomeFill.style.width = `${gPct.toFixed(1)}%`;
+      el.insDriftGenomeFill.classList.toggle("near-fork", gPct >= 75);
+      el.insDriftGenomeVal.textContent = `${gDist.toFixed(2)}/${gThresh.toFixed(2)}`;
+      if (el.insDriftTop) {
+        if (drift.top_trait) {
+          const note = drift.top_detail ? ` (${drift.top_detail})` : "";
+          el.insDriftTop.textContent = `Next-fork drift: ${drift.top_trait}${note}`;
+        } else {
+          el.insDriftTop.textContent = "Next-fork drift: close to lineage founder";
+        }
+      }
+    }
+
     el.insLineage.textContent = `#${detail.lineage_id}`;
     el.insLineage.style.color = dietColor(detail.herbivory, detail.carrion, detail.carnivory, 1);
     el.insGen.textContent = `g${detail.generation}`;
@@ -1786,8 +2008,10 @@
     const blindDeg = Math.max(0, 2 * aimDeg - coneDeg);
     const zoneTag = stereoDeg > 0 ? ` · ${stereoDeg}° stereo` : blindDeg > 0 ? ` · ${blindDeg}° blind` : "";
     el.insVision.textContent = `${coneDeg}°×2 @ ±${aimDeg}° · r${(detail.vision_range || 0).toFixed(0)}${zoneTag}`;
-    const wearPct = detail.max_bio_age > 0 ? Math.min(100, Math.round((detail.bio_age / detail.max_bio_age) * 100)) : 0;
-    el.insLife.textContent = `${wearPct}%`;
+    const maxBio = detail.max_bio_age || 0;
+    const bioAge = detail.bio_age || 0;
+    const lifePct = maxBio > 0 ? Math.min(100, Math.round((bioAge / maxBio) * 100)) : 0;
+    el.insLife.textContent = `${lifePct}% (${Math.round(bioAge).toLocaleString()}/${Math.round(maxBio).toLocaleString()} wear)`;
     el.insMetab.textContent = detail.genome.metabolism.toFixed(2);
     el.insMeals.textContent = String(detail.food_eaten);
     el.insKids.textContent = String(detail.offspring);
@@ -1801,9 +2025,7 @@
     const covPctIns = Math.round((detail.cover_factor || 0) * 100);
     const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
     const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
-    const illPctIns = Math.round((detail.illness || 0) * 100);
-    const illText = illPctIns >= 5 ? ` · Ill ${illPctIns}%` : "";
-    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}${illText}`;
+    el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}`;
 
     if (!brainViewFrozen) {
       if (el.brainModalMeta) {
@@ -2274,12 +2496,9 @@
       const modeBadge = brainViewFrozen
         ? `Frozen · t ${(frozenBrainTick || 0).toLocaleString()}${frozenOrgDied ? " (died)" : ""}`
         : "Live";
-      const footerTip = brainViewFrozen
-        ? "View frozen · organism keeps running"
-        : "Click Freeze to pause this view";
       const headerTip = {
         title: "Action Drivers",
-        desc: "The strongest signals pushing each motor output right now. Each output sums its resting Bias plus all incoming signals (input × weight), then squashes the total with tanh into [−1, +1]. Hover any row for details.",
+        desc: "The strongest signals pushing each motor output right now. Each output sums its resting Bias plus all incoming signals (input × weight), then squashes the total with tanh into [−1, +1].",
       };
       card.innerHTML = `
         <div class="brain-detail-head">
@@ -2287,10 +2506,6 @@
           <span class="brain-detail-badge mono" style="color:${brainViewFrozen ? "#7dd3fc" : "#64748b"}">${escHtml(modeBadge)}</span>
         </div>
         <div class="brain-summary-block" style="margin-top:0.32rem">${blocks.join("")}</div>
-        <div class="brain-detail-footer">
-          <span>Hover rows or neurons for details</span>
-          <span>${escHtml(footerTip)}</span>
-        </div>
       `;
       return;
     }
@@ -2299,9 +2514,9 @@
     const desc = neuronDescription(detail, focusIdx);
     const state = states[focusIdx] || 0;
     const isPinned = view.pinnedIdx === focusIdx;
-    const pinFooter = isPinned
-      ? "Pinned · click node or empty space to unpin"
-      : "Click to pin while simulation runs";
+    const pinFooterHtml = isPinned
+      ? `<div class="brain-detail-footer"><span>Pinned</span></div>`
+      : "";
 
     // Case 1: Input neuron — show plain-English instinct + whether it's firing right now.
     if (focusIdx < numInputs) {
@@ -2367,9 +2582,7 @@
           <div class="brain-detail-label">Wired instinct (${outgoing.length} ${outgoing.length === 1 ? "wire" : "wires"})</div>
           <div class="brain-driver-list">${rowsHtml}</div>
         </div>
-        <div class="brain-detail-footer">
-          <span>${pinFooter}</span>
-        </div>
+        ${pinFooterHtml}
       `;
       return;
     }
@@ -2425,7 +2638,7 @@
         </div>
         <div class="brain-detail-footer mono">
           <span>Net push ${escHtml(formatSigned(netPush))} → ${escHtml(formatSigned(state))}</span>
-          <span>${isPinned ? "Pinned" : "Click to pin"}</span>
+          ${isPinned ? "<span>Pinned</span>" : ""}
         </div>
       `;
       return;
@@ -2506,9 +2719,7 @@
         <div class="brain-detail-label">Pushes</div>
         <div class="brain-driver-list">${outHtml}</div>
       </div>
-      <div class="brain-detail-footer">
-        <span>${pinFooter}</span>
-      </div>
+      ${pinFooterHtml}
     `;
   }
 
@@ -3562,6 +3773,85 @@
       activeSpeciesRow = null;
       hide();
     });
+
+    // Instant tooltip explaining why lineages appear & fork.
+    if (el.lineageHelpBtn) {
+      const helpInfo = {
+        title: "Why Lineages Emerge",
+        desc:
+          "1) Original Starters: Every initial organism starts with its own lineage ID (#1–#800). Early survival luck causes many starters to churn until a few dominate.\n" +
+          "2) Divergence Forks (↳#parent): Whenever a newborn diverges from its lineage founder by Diet L1 ≥ 0.40 (a ≥20% diet shift) OR Combined Traits ≥ 0.58 (Diet + 0.5·Size + 0.4·FOV + 0.4·Eyes + 0.4·Armor), it forks a new lineage.",
+      };
+      el.lineageHelpBtn.addEventListener("mouseenter", (evt) => show(helpInfo, evt.clientX, evt.clientY));
+      el.lineageHelpBtn.addEventListener("mousemove", (evt) => place(evt.clientX, evt.clientY));
+      el.lineageHelpBtn.addEventListener("mouseleave", hide);
+    }
+
+    // Delegated rich tooltips for Top Lineages rows.
+    let activeLinRow = null;
+    el.lineageTbody.addEventListener("mousemove", (evt) => {
+      const tr = evt.target.closest("tr[data-key]");
+      if (!tr) {
+        if (activeLinRow) {
+          activeLinRow = null;
+          hide();
+        }
+        return;
+      }
+      const lin = lineageDataByKey.get(tr.dataset.key);
+      if (!lin) return;
+      const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
+      const title = lin.origin === "fork"
+        ? `Lineage #${lin.lineage_id} (${meta.label}) · Forked from #${lin.parent_lineage_id}`
+        : `Lineage #${lin.lineage_id} (${meta.label}) · Starter`;
+      const originLine = lin.origin === "fork"
+        ? `Forked at tick ${Number(lin.founded_tick || 0).toLocaleString()} · ${lin.detail || lin.reason || "Diverged from parent founder"}`
+        : "Original starter lineage from simulation start. Offspring fork a new lineage once Diet dist ≥ 0.40 or Combined Trait dist ≥ 0.58.";
+      const morphLine = `Size ${(lin.avg_body_size || 1).toFixed(2)}× · Armor ${Math.round((lin.avg_armor || 0) * 100)}% · FOV ${Math.round(lin.avg_vision_deg || 0)}° @ ±${Math.round(lin.avg_eye_angle_deg || 0)}°`;
+      activeLinRow = tr;
+      show({ title, desc: `${originLine}\n${morphLine}` }, evt.clientX, evt.clientY);
+    });
+    el.lineageTbody.addEventListener("mouseleave", () => {
+      activeLinRow = null;
+      hide();
+    });
+
+    // Delegated tooltips for Recent Established Forks items.
+    if (el.recentForksList) {
+      el.recentForksList.addEventListener("mousemove", (evt) => {
+        const item = evt.target.closest(".recent-fork-item[data-fork-idx]");
+        if (!item) {
+          hide();
+          return;
+        }
+        const recent = recentForksCache.slice(-8).reverse();
+        const f = recent[Number(item.dataset.forkIdx)];
+        if (!f) return;
+        const meta = NICHE_META[f.niche] || NICHE_META.omnivore;
+        show({
+          title: `Established Fork #${f.lineage_id} (${meta.label}) ↳ #${f.parent_lineage_id}`,
+          desc: `Forked at t${Number(f.founded_tick || 0).toLocaleString()}, established at t${Number(f.established_tick || 0).toLocaleString()} (pop ${f.pop}).\n${f.detail || f.reason || ""}`,
+        }, evt.clientX, evt.clientY);
+      });
+      el.recentForksList.addEventListener("mouseleave", hide);
+    }
+
+    // Hover tooltip on Organism Inspector drift meters explaining the exact fork thresholds.
+    if (el.insDriftMeters) {
+      const driftInfo = () => {
+        const d = latestOrgDetail && latestOrgDetail.lineage_drift;
+        const parts = d
+          ? `Current breakdown vs founder: Diet ${(d.diet_score || 0).toFixed(2)} + Size ${(d.size_score || 0).toFixed(2)} + Optics ${(d.optics_score || 0).toFixed(2)} + Armor ${(d.armor_score || 0).toFixed(2)} = ${(d.genome_distance || 0).toFixed(2)}.`
+          : "";
+        return {
+          title: "Drift Toward Next Lineage Fork",
+          desc: `When an offspring diverges from its lineage's founder by Diet L1 ≥ 0.40 OR Combined Traits ≥ 0.58, the child founds a new lineage.\n${parts}`,
+        };
+      };
+      el.insDriftMeters.addEventListener("mouseenter", (evt) => show(driftInfo(), evt.clientX, evt.clientY));
+      el.insDriftMeters.addEventListener("mousemove", (evt) => show(driftInfo(), evt.clientX, evt.clientY));
+      el.insDriftMeters.addEventListener("mouseleave", hide);
+    }
 
     // Delegated instant tooltips for any [data-tip-title] item inside the Brain Inspector cards.
     for (const container of [el.brainDetailCard, el.brainModalDetailCard]) {

@@ -11,6 +11,8 @@ const (
 	minPlasticityReward      = -1.0
 	maxPlasticityReward      = 1.0
 	synapticHomeostasisScale = 0.05 // Smooth biological synaptic saturation (replaces hard weight clamp)
+	eligibilityDecay         = 0.90 // Per-tick trace retention (~6.6t half-life, ~15-20t delayed-credit window)
+	eligibilityGain          = 0.20 // Per-tick pre*post injection (naturally bounded in [-2, +2])
 )
 
 // Connection is a directed weighted synapse between two neuron indices.
@@ -34,6 +36,7 @@ type Brain struct {
 	Biases            []float64
 	Connections       []Connection
 	BaseWeights       []float64 // Inherited genome weights (never mutated by lifetime learning)
+	Traces            []float64 // Per-synapse fading eligibility traces for delayed-reward credit assignment
 	State             []float64
 	PreviousState     []float64
 	LearningRate      float64
@@ -69,6 +72,7 @@ func NewFromGenome(g genetics.Genome, numInputs, numOutputs int) *Brain {
 		Biases:        biases,
 		Connections:   conns,
 		BaseWeights:   baseW,
+		Traces:        make([]float64, len(conns)),
 		State:         make([]float64, g.NeuronCount),
 		PreviousState: make([]float64, g.NeuronCount),
 		LearningRate:  g.LearningRate,
@@ -139,12 +143,15 @@ func (b *Brain) Step(inputs []float64) []float64 {
 	return b.State[b.numInputs : b.numInputs+b.numOutputs]
 }
 
-// ApplyPlasticity updates live synaptic weights using reward-modulated Hebbian learning
-// with smooth homeostatic saturation and gentle decay back toward inherited BaseWeights
-// (never altering the Genome).
+// ApplyPlasticity updates per-synapse eligibility traces and live synaptic weights using
+// three-factor reward-modulated Hebbian learning with smooth homeostatic saturation and
+// gentle decay back toward inherited BaseWeights (never altering the Genome).
 func (b *Brain) ApplyPlasticity(reward float64) {
 	if !b.PlasticityEnabled || (b.LearningRate <= 0 && b.ForgetRate <= 0) {
 		return
+	}
+	if len(b.Traces) != len(b.Connections) {
+		b.Traces = make([]float64, len(b.Connections))
 	}
 	reward = max(minPlasticityReward, min(maxPlasticityReward, reward))
 	lr := b.LearningRate * reward
@@ -158,8 +165,10 @@ func (b *Brain) ApplyPlasticity(reward float64) {
 			pre = b.PreviousState[c.From]
 		}
 		post := b.State[c.To]
+		trace := eligibilityDecay*b.Traces[i] + eligibilityGain*(pre*post)
+		b.Traces[i] = trace
 		homeostasis := 1.0 / (1.0 + synapticHomeostasisScale*c.Weight*c.Weight)
-		dw := lr*pre*post*homeostasis - fr*(c.Weight-b.BaseWeights[i])
+		dw := lr*trace*homeostasis - fr*(c.Weight-b.BaseWeights[i])
 		c.Weight += dw
 	}
 }
@@ -176,10 +185,23 @@ func (b *Brain) MeanWeightDelta() float64 {
 	return sum / float64(len(b.Connections))
 }
 
-// ResetState zeros all live and previous neuron activations.
+// ResetState zeros all live and previous neuron activations and eligibility traces.
 func (b *Brain) ResetState() {
 	clear(b.State)
 	clear(b.PreviousState)
+	clear(b.Traces)
+}
+
+// SetTraces restores saved per-synapse eligibility traces (e.g. when loading a snapshot).
+func (b *Brain) SetTraces(traces []float64) error {
+	if len(traces) != len(b.Connections) {
+		return fmt.Errorf("trace length %d does not match connection count %d", len(traces), len(b.Connections))
+	}
+	if len(b.Traces) != len(b.Connections) {
+		b.Traces = make([]float64, len(b.Connections))
+	}
+	copy(b.Traces, traces)
+	return nil
 }
 
 // SetState restores saved neuron state (e.g. when loading a snapshot).

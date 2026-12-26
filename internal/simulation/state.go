@@ -18,32 +18,29 @@ import (
 )
 
 const (
-	stateFormatVersion    = 19
-	minSupportedFormatVer = 19
+	stateFormatVersion    = 20
+	minSupportedFormatVer = 20
 	loadTempPRNGSeed      = 1
 	stateFileMode         = 0o644
 )
 
 type engineState struct {
-	FormatVersion    int                                `json:"format_version"`
-	Config           experiment.Config                  `json:"config"`
-	Tick             uint64                             `json:"tick"`
-	PRNGState        []byte                             `json:"prng_state"`
-	NextOrgID        uint64                             `json:"next_org_id"`
-	NicheCounters    [numNiches]evolution.NicheCounters `json:"niche_counters"`
-	NextFoodID       uint64                             `json:"next_food_id"`
-	RegrowthAccum    float64                            `json:"regrowth_accum"`
-	Weather          world.WeatherKind                  `json:"weather"`
-	WeatherTicks     uint64                             `json:"weather_ticks"`
-	DangerSpawnTicks uint64                             `json:"danger_spawn_ticks"`
-	FoodZones        []world.Zone                       `json:"food_zones"`
-	DangerZones      []world.Zone                       `json:"danger_zones"`
-	SafeZones        []world.Zone                       `json:"safe_zones"`
-	Obstacles        []world.Zone                       `json:"obstacles"`
-	Chemicals        [world.NumChemicals][]float32      `json:"chemicals"`
-	LineageFounders  map[uint64]lineageFounder          `json:"lineage_founders"`
-	Foods            []world.Food                       `json:"foods"`
-	Organisms        []savedOrganism                    `json:"organisms"`
+	FormatVersion   int                                `json:"format_version"`
+	Config          experiment.Config                  `json:"config"`
+	Tick            uint64                             `json:"tick"`
+	PRNGState       []byte                             `json:"prng_state"`
+	NextOrgID       uint64                             `json:"next_org_id"`
+	NicheCounters   [numNiches]evolution.NicheCounters `json:"niche_counters"`
+	NextFoodID      uint64                             `json:"next_food_id"`
+	RegrowthAccum   float64                            `json:"regrowth_accum"`
+	FoodZones       []world.Zone                       `json:"food_zones"`
+	SafeZones       []world.Zone                       `json:"safe_zones"`
+	Obstacles       []world.Zone                       `json:"obstacles"`
+	Chemicals       [world.NumChemicals][]float32      `json:"chemicals"`
+	LineageFounders map[uint64]lineageFounder          `json:"lineage_founders"`
+	RecentForks     []evolution.EstablishedFork        `json:"recent_forks,omitempty"`
+	Foods           []world.Food                       `json:"foods"`
+	Organisms       []savedOrganism                    `json:"organisms"`
 }
 
 type savedOrganism struct {
@@ -57,19 +54,18 @@ type savedOrganism struct {
 	Speed          float64         `json:"speed"`
 	Energy         float64         `json:"energy"`
 	MaxEnergy      float64         `json:"max_energy"`
-	EnergySpent    float64         `json:"energy_spent"`
-	BioAge         float64         `json:"bio_age"`
-	MaxBioAge      float64         `json:"max_bio_age"`
 	PrevEnergy     float64         `json:"prev_energy"`
 	Pain           float64         `json:"pain,omitempty"`
-	Illness        float64         `json:"illness,omitempty"`
 	Age            uint64          `json:"age"`
+	BioAge         float64         `json:"bio_age,omitempty"`
+	MaxBioAge      float64         `json:"max_bio_age,omitempty"`
 	AttackCooldown uint16          `json:"attack_cooldown,omitempty"`
 	FoodEaten      uint32          `json:"food_eaten"`
 	Offspring      uint32          `json:"offspring"`
-	Genome         genetics.Genome `json:"genome"`
-	BrainState     []float64       `json:"brain_state"`
-	LearnedWeights []float64       `json:"learned_weights,omitempty"`
+	Genome            genetics.Genome `json:"genome"`
+	BrainState        []float64       `json:"brain_state"`
+	LearnedWeights    []float64       `json:"learned_weights,omitempty"`
+	EligibilityTraces []float64       `json:"eligibility_traces,omitempty"`
 }
 
 // Save writes the complete deterministic simulation state to path as JSON (.json or .json.gz).
@@ -100,19 +96,18 @@ func (e *Engine) Save(path string) error {
 			Speed:          o.Speed,
 			Energy:         o.Energy,
 			MaxEnergy:      o.MaxEnergy,
-			EnergySpent:    o.EnergySpent,
-			BioAge:         o.BioAge,
-			MaxBioAge:      o.MaxBioAge,
 			PrevEnergy:     o.PrevEnergy,
 			Pain:           o.Pain,
-			Illness:        o.Illness,
 			Age:            o.Age,
+			BioAge:         o.BioAge,
+			MaxBioAge:      o.MaxBioAge,
 			AttackCooldown: o.AttackCooldown,
 			FoodEaten:      o.FoodEaten,
 			Offspring:      o.Offspring,
-			Genome:         o.Genome.Clone(o.Genome.ID),
-			BrainState:     cloneSlice(o.Brain.State),
-			LearnedWeights: weightsCopy,
+			Genome:            o.Genome.Clone(o.Genome.ID),
+			BrainState:        cloneSlice(o.Brain.State),
+			LearnedWeights:    weightsCopy,
+			EligibilityTraces: cloneSlice(o.Brain.Traces),
 		}
 	}
 
@@ -122,25 +117,22 @@ func (e *Engine) Save(path string) error {
 	}
 
 	st := engineState{
-		FormatVersion:    stateFormatVersion,
-		Config:           e.cfg,
-		Tick:             e.tick,
-		PRNGState:        prngBytes,
-		NextOrgID:        e.nextOrgID,
-		NicheCounters:    e.nicheCounters,
-		NextFoodID:       e.world.NextFoodID,
-		RegrowthAccum:    e.world.RegrowthAccum,
-		Weather:          e.world.Weather,
-		WeatherTicks:     e.world.WeatherTicks,
-		DangerSpawnTicks: e.world.DangerSpawnTicks,
-		FoodZones:        cloneSlice(e.world.FoodZones),
-		DangerZones:      cloneSlice(e.world.DangerZones),
-		SafeZones:        cloneSlice(e.world.SafeZones),
-		Obstacles:        cloneSlice(e.world.Obstacles),
-		Chemicals:        savedChems,
-		LineageFounders:  activeFounders,
-		Foods:            cloneSlice(e.world.Foods),
-		Organisms:        savedOrgs,
+		FormatVersion:   stateFormatVersion,
+		Config:          e.cfg,
+		Tick:            e.tick,
+		PRNGState:       prngBytes,
+		NextOrgID:       e.nextOrgID,
+		NicheCounters:   e.nicheCounters,
+		NextFoodID:      e.world.NextFoodID,
+		RegrowthAccum:   e.world.RegrowthAccum,
+		FoodZones:       cloneSlice(e.world.FoodZones),
+		SafeZones:       cloneSlice(e.world.SafeZones),
+		Obstacles:       cloneSlice(e.world.Obstacles),
+		Chemicals:       savedChems,
+		LineageFounders: activeFounders,
+		RecentForks:     cloneSlice(e.recentForks),
+		Foods:           cloneSlice(e.world.Foods),
+		Organisms:       savedOrgs,
 	}
 
 	data, err := json.Marshal(st)
@@ -218,7 +210,6 @@ func (e *Engine) Load(path string) error {
 	}
 	w.MaxFood = maxFood
 	w.FoodZones = st.FoodZones
-	w.DangerZones = st.DangerZones
 	w.SafeZones = st.SafeZones
 	w.Obstacles = st.Obstacles
 	nScent := world.ScentCols * world.ScentRows
@@ -232,11 +223,6 @@ func (e *Engine) Load(path string) error {
 	w.Foods = st.Foods
 	w.NextFoodID = st.NextFoodID
 	w.RegrowthAccum = st.RegrowthAccum
-	if st.FormatVersion >= stateFormatVersion {
-		w.Weather = st.Weather
-		w.WeatherTicks = st.WeatherTicks
-	}
-	w.DangerSpawnTicks = st.DangerSpawnTicks
 	w.RebuildFoodIndex()
 
 	orgs := make([]*organism.Organism, len(st.Organisms))
@@ -253,7 +239,6 @@ func (e *Engine) Load(path string) error {
 			so.Genome,
 		)
 		o.MaxEnergy = so.MaxEnergy
-		o.EnergySpent = so.EnergySpent
 		o.BioAge = so.BioAge
 		if so.MaxBioAge > 0 {
 			o.MaxBioAge = so.MaxBioAge
@@ -262,7 +247,6 @@ func (e *Engine) Load(path string) error {
 		o.Brain.PlasticityEnabled = st.Config.Brain.PlasticityEnabled
 		o.Speed = so.Speed
 		o.Pain = so.Pain
-		o.Illness = so.Illness
 		o.Age = so.Age
 		o.AttackCooldown = so.AttackCooldown
 		o.FoodEaten = so.FoodEaten
@@ -277,12 +261,33 @@ func (e *Engine) Load(path string) error {
 				return fmt.Errorf("restore learned weights for organism %d: %w", so.ID, err)
 			}
 		}
+		if len(so.EligibilityTraces) > 0 {
+			if err := o.Brain.SetTraces(so.EligibilityTraces); err != nil {
+				return fmt.Errorf("restore eligibility traces for organism %d: %w", so.ID, err)
+			}
+		}
 		orgs[i] = o
 	}
 
 	founders := st.LineageFounders
 	if founders == nil {
 		founders = make(map[uint64]lineageFounder)
+	}
+	for id, f := range founders {
+		if f.Origin == "" {
+			if f.ParentLineageID > 0 {
+				f.Origin = "fork"
+			} else {
+				f.Origin = "seed"
+				if f.Reason == "" {
+					f.Reason = "Starter"
+				}
+				if f.Detail == "" {
+					f.Detail = "Original primordial organism from simulation start"
+				}
+			}
+			founders[id] = f
+		}
 	}
 
 	e.cfg = st.Config
@@ -296,5 +301,6 @@ func (e *Engine) Load(path string) error {
 	e.nextOrgID = st.NextOrgID
 	e.nicheCounters = st.NicheCounters
 	e.lineageFounders = founders
+	e.recentForks = cloneSlice(st.RecentForks)
 	return nil
 }

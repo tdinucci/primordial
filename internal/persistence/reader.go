@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/tdinucci/primordial/internal/simulation"
-	"github.com/tdinucci/primordial/internal/world"
 )
 
 const (
@@ -826,15 +825,25 @@ func backfillClimateFields(meta RunMeta, rows []TelemetryRow) {
 		}
 		if r.Weather != "" {
 			if r.WeatherFactor <= 0 {
-				wk, _ := world.ParseWeatherKind(r.Weather)
-				r.WeatherFactor = wk.GrowthFactor()
+				r.WeatherFactor = legacyWeatherFactor(r.Weather)
 			}
 			if r.ClimateGrowth <= 0 {
-				r.ClimateGrowth = world.CombinedClimateGrowth(r.SeasonGrowth, r.WeatherFactor)
+				r.ClimateGrowth = math.Max(0.30, r.SeasonGrowth*r.WeatherFactor)
 			}
 		} else if r.ClimateGrowth <= 0 {
 			r.ClimateGrowth = r.SeasonGrowth
 		}
+	}
+}
+
+func legacyWeatherFactor(name string) float64 {
+	switch name {
+	case "Rain":
+		return 1.65
+	case "Drought":
+		return 0.42
+	default:
+		return 1.0
 	}
 }
 

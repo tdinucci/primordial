@@ -22,11 +22,13 @@ const (
 	ScentCols = 104
 	ScentRows = 64
 
-	scentDecayFloor    = 0.002
-	scentDecayRate     = 0.968
-	scentDiffusionRate = 0.10 // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
-	antennaAngleRad    = 0.65 // Left/right antenna spread from heading (~37 deg each side)
-	antennaReach       = 9.0  // Sampling distance ahead-left / ahead-right
+	scentDecayFloor       = 0.002
+	scentDecayRate        = 0.968
+	scentDiffusionRate    = 0.10 // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
+	decayPlumeDecayRate   = 0.985 // Volatile carrion odor lingers and travels farther downwind than subtle plant/cuticle scents
+	decayPlumeDiffuseRate = 0.18
+	antennaAngleRad       = 0.65 // Left/right antenna spread from heading (~37 deg each side)
+	antennaReach          = 9.0  // Sampling distance ahead-left / ahead-right
 )
 
 func (w *World) scentCell(x, y float64) int {
@@ -60,16 +62,20 @@ func (w *World) DecayChemicals() {
 	if len(w.scentScratch) != n {
 		w.scentScratch = make([]float32, n)
 	}
-	const (
-		selfWeight     = float32((1.0 - scentDiffusionRate) * scentDecayRate)
-		neighborWeight = float32((scentDiffusionRate * 0.25) * scentDecayRate)
-		floor          = float32(scentDecayFloor)
-	)
+	const floor = float32(scentDecayFloor)
 	for c := 0; c < NumChemicals; c++ {
 		src := w.Chemicals[c]
 		if len(src) != n {
 			continue
 		}
+		decay := scentDecayRate
+		diff := scentDiffusionRate
+		if c == ChemDecay {
+			decay = decayPlumeDecayRate
+			diff = decayPlumeDiffuseRate
+		}
+		selfWeight := float32((1.0 - diff) * decay)
+		neighborWeight := float32((diff * 0.25) * decay)
 		dst := w.scentScratch
 		for row := 0; row < ScentRows; row++ {
 			rowOff := row * ScentCols

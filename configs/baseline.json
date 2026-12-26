@@ -4,8 +4,8 @@
   "world": {
     "width": 520,
     "height": 320,
-    "food_density": 0.12,
-    "food_regrowth_rate": 0.012
+    "food_density": 0.14,
+    "food_regrowth_rate": 0.0030
   },
   "population": {
     "initial_size": 800

@@ -131,6 +131,209 @@ A clean contrast to Case Study #1: when trophic transfer is properly lossy, pred
 
 ---
 
+## Case Study 6: Prey Miniaturization & The 10-Year Predator–Prey Arms Race
+
+- **Date:** 2026-12-25
+- **Run:** `exp-001-20261225-160042` (ticks `37,300 → 482,500`, Years 2–16)
+- **Context:** First long run after rebalancing per-tick metabolic burn (`DefaultMetabolism = 0.12`, `BaseBioAge = 4500`, `bodyBiomassBase = 70`), adding synaptic eligibility traces (`e = 0.90·e + 0.20·pre·post`), and fixing the `eff²` foraging cliff.
+
+### Symptom & Telemetry
+Predators emerged in Spring of Year 2 (`t = 37,300`) and coexisted with herbivores for **nearly 10 consecutive years** (surviving 9 straight Winters, peaking at `194` predators and `23,204` predation deaths/year), before gradually declining over Years 7–11 and going extinct in Winter of Year 11 (`t = 348,500`) despite `350–570` living herbivores on the map:
+
+| Year | Avg H | Avg P (min–max) | Avg BodySize | Avg Metab | Avg Speed | Avg EyeAngle | Avg Hidden | Max Gen | Starve / Pred Deaths |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 295 | 77.9 (0–175) | `1.04×` | `0.118` | `1.25` | `±29°` | `0.93` | 119 | 6,833 / 13,996 |
+| 3 | 275 | 115.3 (37–192) | `0.97×` | `0.131` | `1.46` | `±30°` | `1.25` | 202 | 7,478 / 22,796 |
+| 4 | 367 | 77.9 (33–160) | `0.85×` | `0.138` | `1.40` | `±42°` | `1.24` | 296 | 10,179 / 19,261 |
+| 6 | 375 | 112.6 (54–194) | `0.74×` | `0.153` | `1.29` | `±38°` | `0.87` | 495 | 13,366 / 23,204 |
+| 8 | 417 | 85.3 (27–162) | `0.68×` | `0.168` | `1.36` | `±34°` | `0.29` | 679 | 13,864 / 22,463 |
+| 10 | 472 | 60.5 (11–119) | `0.69×` | `0.184` | `1.36` | `±33°` | `0.34` | 862 | 13,109 / 14,076 |
+| 11 | 510 | 47.4 (**0**–110) | `0.69×` | `0.188` | `1.28` | `±34°` | `0.35` | **950** | 11,483 / 14,067 |
+| 12 | 657 | 0.0 (0–2) | `0.66×` | `0.177` | `1.07` | `±34°` | `0.06` | **557** | 12,405 / 0 |
+| 15 | 658 | 0.0 (0–0) | `0.71×` | `0.177` | `1.03` | `±35°` | `0.03` | 596 | 8,705 / 0 |
+
+### Root Cause: Unscripted Prey Counter-Evolution ("Anti-Predator Miniaturization")
+This was **not** a bug or prey extinction — herbivores actively out-evolved predators via three coupled allometric adaptations:
+1. **Body-size miniaturization (`1.04× → 0.65×`):** Shrinking gave prey a triple advantage under intense predation: faster turning (`BodySize^-0.35`), ~43% cheaper/faster asexual division (`BodySize^1.30`), and **~43% less biomass & energy per kill** (`0.65^1.30 = 0.57×`) — slashing the caloric payoff of hunting.
+2. **Metabolic speed race (`0.118 → 0.188`, +60%) & flank-watching eyes (`±29° → ±42°`):** Prey evolved higher metabolism to outrun pursuit and wider eye placement to spot flank approaches.
+3. **Predator energetic squeeze:** Predators raced their own metabolism upward to keep up (they were the `gen 950` lineage — `max_gen` dropped directly from `950 → 557` the moment predators died out). By Autumn/Winter of Year 11 (`t = 336k → 348.5k`), the energy burned chasing fast, agile `0.67×` prey in Winter cold exceeded the shrunken calories per kill, and the predator Winter floor slid steadily (`54 → 34 → 27 → 33 → 11 → 0`).
+
+### Post-Extinction Relaxation & Emergent Pheromone Herding (Years 12–17)
+Immediately after predators disappeared, selection reversed on the herbivore population and triggered a sharp behavioral shift from dispersed evasion to tight social herding:
+- Herbivore population surged (`510 → 681` avg, `923` in Summer) while average speed dropped (`1.28 → 0.86`).
+- `avg_hidden` collapsed (`0.35 → 0.03`) without evasion pressure, and `avg_body_size` began rebounding (`0.65× → 0.72×`), gradually recreating a slower, higher-calorie prey base.
+- **Swarm Index & Huddling jumped dramatically:** Without predators raiding dense clusters, `cluster_index` rose from **`3.08×` (Yr 11) → `4.29×` (Yr 12) → `4.93×` (Yr 16, peak `6.8×`)**, while `avg_huddle_warmth` jumped from **`13.8% → 21.8%`** (`24.5%` in Summer).
+- **Direct brain verification (`tick-000510000.json.gz`):** **319 of 408 organisms (78%)** were packed into blooming oases (`90` in Oasis 3 at `100%` fertility and `86` in Oasis 2 at `95%`, vs. only `3–8` in dormant `15%` oases), driven by evolved symmetric conspecific pheromone attraction (`Phero Left → Turn: −0.18`, `Phero Right → Turn: +0.17`) — using neighbor body odor both as social information to locate blooming oases and for thermal huddling once clumping no longer invited predator ambushes.
+
+### Principle Learned
+> Under conserved allometric physics, prey can drive predators extinct *without* crashing themselves — simply by evolving into fast, agile, low-calorie micro-prey whose energy return falls below the predator's Winter pursuit cost.
+
+---
+
+## Case Study 7: The "Cavefish Effect" — Vestigial Eyes & Giant Olfactory Foragers
+
+- **Date:** 2026-12-24 – 2026-12-25
+- **Runs:** `exp-001-20261225-132037` (`0 → 569,300` ticks, 17.8 years) and `exp-001-20261224-214521` (`0 → 170,700` ticks, 5.3 years)
+
+### Symptom & Telemetry
+In two independent runs, populations shed expensive visual cones down toward near-blindness (`10.3°` and `13.4°` per eye) while opening massive frontal blind spots (`137.2°` and `130.2°`), navigating primarily via antennae chemical gradients instead of sight. In `132037`, this coincided with sustained body-size gigantism (`1.55×` avg, peak `1.62×`) and long lifespans (`oldest = 25,707` ticks):
+
+| Run / Year | Avg Pop | Avg P | Avg BodySize | Avg Vision Cone | Avg EyeAngle | Avg Blind Spot | Avg Hidden | Oldest Age |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `132037` Yr 1 | 172 | 0.0 | `1.05×` | `94°` | `±30°` | `2°` | `0.13` | 9,488 |
+| `132037` Yr 7 | 271 | 0.0 | `1.49×` | `61°` | `±27°` | `18°` | `0.92` | 19,173 |
+| `132037` Yr 11 | 258 | 14.0 | `1.46×` | `42°` | `±44°` | `47°` | `0.53` | 16,578 |
+| `132037` Yr 13 | 264 | 11.3 | `1.51×` | `50°` | `±74°` | `99°` | `0.80` | 14,939 |
+| `132037` Yr 15 | 282 | 0.0 | `1.53×` | **`22°`** | `±69°` | **`116°`** | `0.65` | 20,569 |
+| `132037` Yr 17–18 | 269 | 39.3 | **`1.55×`** | **`19°`** (min `10.3°`) | `±47°` | `76°` (max `137.2°`) | `0.69` | **25,707** |
+| `214521` Yr 1 → 6 | 195 → 226 | 0.0 | `0.95× → 0.85×` | **`91° → 14°`** (min `13.4°`) | `±59° → ±39°` | `29° → 107° → 65°` | `0.16 → 0.41` | 12,593 |
+
+### Mechanism
+Under diffraction-limited eye optics (`eyeCostFactor * VisionAngle / π`), eyes carry a continuous per-tick metabolic cost while antennae (`ChemA` plant plumes) are metabolically free and work in total darkness and cover shade (`214521` averaged `11%` in cover). Once a lineage wired reliable `ChemA` chemotaxis, shrinking `VisionAngle` cut energy burn every tick with little foraging loss — mirroring real-world regressive eye evolution in cavefish and burrowing insects. Notably, during Years 11–13 of `132037` when predators emerged (`max P = 129`), `EyeAngle` swung dramatically outward (`±15° → ±74°`) to watch flanks despite narrow cones.
+
+### Principle Learned
+> Paying continuous metabolic upkeep for sensory organs naturally reproduces regressive evolution (vestigial eyes) whenever cheaper modalities like chemoreception suffice — without hardcoding blindness or scent-specialist castes.
+
+---
+
+## Case Study 8: Cyclopean Binocular Convergence (`±1°`) & Peak Lifetime Plasticity
+
+- **Date:** 2026-12-24
+- **Run:** `exp-001-20261224-183149` (`0 → 718,300` ticks, 22.4 years)
+
+### Symptom & Telemetry
+In stark contrast to Case Study #7, this 22-year predator-free run drove the two-eye optics engine to the **exact opposite extreme**: eyes converged from `±33°` straight forward to **`±1°`** (`0°` frontal blind spot, full `+30%` binocular stereo range across `118–133°` cones), while lifetime Hebbian learning surged to the highest average weight delta recorded across all runs (**`0.179`**) and individuals reached **`28,025` ticks** of age:
+
+| Year | Avg Pop | Avg BodySize | Avg Vision Cone | Avg EyeAngle | Avg Blind Spot | Avg Plastic Δ | Avg Hidden | Oldest Age |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 190 | `1.02×` | `104°` | `±33°` | `3°` | `0.009` | `0.46` | 7,794 |
+| 5 | 275 | `1.30×` | `132°` | `±36°` | `0°` | `0.012` | `0.59` | 15,316 |
+| 9 | 351 | `1.28×` | `109°` | **`±3°`** | `0°` | **`0.116`** (peak `0.179`) | `0.23` | 22,157 |
+| 11 | 355 | `1.35×` | `132°` | **`±2°`** | `0°` | `0.099` | `0.23` | 25,325 |
+| 15 | 470 | `1.20×` | `118°` | **`±1°`** | `0°` | `0.077` | `1.76` | 25,534 |
+| 21 | 472 | `1.11×` | `104°` | **`±1°`** | `0°` | `0.035` | `0.97` | **28,025** |
+
+### Significance
+With zero flank-ambush pressure from predators, forward binocular convergence maximized plant detection distance across the entire forward hemisphere (`+30%` stereo range bonus). Viewed alongside Case Study #7 (`19° @ ±74°` wide-set vestigial eyes), this confirms that a single smooth two-eye optical model spontaneously radiates to *both* evolutionary poles depending on ecological context.
+
+### Principle Learned
+> Smooth, continuous geometric parameters (`VisionAngle`, `EyeAngle`) can diverge into radically different sensory body plans across runs — from nearly blind olfactory giants to wide-cone cyclopean stereo foragers.
+
+---
+
+## Case Study 9: Adaptive Carapace (Armor) Surge & Post-Predator Shedding
+
+- **Date:** 2026-12-24
+- **Run:** `exp-001-20261224-222922` (`0 → 397,100` ticks, 12.4 years)
+
+### Symptom & Telemetry
+This run demonstrated clean **reversible defense investment** in `Armor` (`0–100%` carapace) and neural complexity (`avg_hidden`) tightly coupled to predation waves:
+
+| Year | Avg H | Avg P (max) | Avg O | Avg Armor (peak) | Avg Hidden (peak) | Avg Huddle Warmth |
+|---:|---:|---|---:|---:|---:|---:|
+| 2 | 410 | 0.0 | 0.1 | `3.9%` | `0.32` | `11%` |
+| 3 | 331 | 1.3 | 7.0 | **`14.3%`** | `0.33` | `11%` |
+| 4 | 333 | **14.8** (`103`) | 5.8 | **`15.1%`** (`19.3%`) | **`1.23`** | `10%` |
+| 5–6 | 372 | 1.1 → 0.0 | 2.0 → 0.3 | `9.7% → 6.8%` | **`1.94 → 2.16`** (`3.18`) | `11–12%` |
+| 8 | 371 | 0.5 | 0.4 | `1.8%` | `1.24` | `11%` |
+| 12–13 | 436 → 587 | 0.0 | 0.1 → 1.6 | **`0.6% → 0.7%`** | `1.23 → 1.47` | **`13% → 16%`** (peak `31.3%`) |
+
+### Mechanism
+During Years 3–4, predator/omnivore bites (`max P = 103`, `max O = 62`) rewarded prey carrying thicker carapace (`armorDamageReductionMax = 65%` damage mitigation), quadrupling `avg_armor` (`3.9% → 15.1%`, peak `19.3%`) and driving a 6× jump in hidden neurons (`0.33 → 2.16`). Once predators went extinct in Year 6, the continuous physical costs of armor (`+45%` birth biomass, `−30%` speed, `+45%` locomotion burn) selected cleanly against carrying an unused shell, shedding armor all the way down to `0.6%` while retaining low-cost social huddling (peak `31.3%` chill reduction).
+
+### Principle Learned
+> Honest trade-off costs make defensive traits genuinely plastic over evolutionary time: armor ramps up rapidly under predation pressure and is cleanly shed once the threat disappears.
+
+---
+
+## Case Study 10: Full 4-Niche Ecological Succession & The Cover-Refuge Arms Race
+
+- **Date:** 2026-12-23 *(pre-rewrite physics — historical benchmark)*
+- **Run:** `exp-001-20261223-222420` (`0 → 169,946` ticks, 5.3 years, `max_gen = 1,195`)
+
+### Symptom & Telemetry
+One of the richest multi-niche successions recorded in the lab — progressing cleanly from a single herbivore guild through a massive scavenger bloom into simultaneous **4-niche coexistence**, and finally a predator-dominated cover-refuge regime:
+
+| Year | Avg Pop | Avg H | Avg S (peak) | Avg P (peak) | Avg O (peak) | % In Cover | Avg Hidden | Oldest Age |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 370 | 364 | 2.6 | 0.1 | 3.3 | `7.5%` | `0.79` | 6,783 |
+| 2 | 624 | 500 | **122.1** (`596`) | 0.5 | 1.4 | `18.2%` | `1.14` | 17,875 |
+| 3 | 538 | **316** | **96.1** | **49.2** | **77.1** (`457`) | `29.0%` | `1.33` | **26,675** |
+| 4 | 404 | 179 | 6.0 | **217.9** | 1.5 | `36.3%` | `1.36` | 25,100 |
+| 5 | 397 | 155 | 1.2 | **240.7** (`816`) | 0.1 | `39.1%` | **`2.54`** (`6.14`) | 19,566 |
+| 6 | 302 | 94 | 0.0 | 207.9 | 0.1 | **`49.8%`** (peak `100%`) | `2.06` | 11,337 |
+
+### Significance
+Under the older (higher-yield) carcass & predation physics, all four niches coexisted in Year 3 (`316 H / 96 S / 49 P / 77 O`). As predators came to outnumber herbivores in Years 4–6, herbivore cover-seeking escalated monotonically every single year (`7.5% → 18.2% → 29.0% → 36.3% → 39.1% → 49.8%`), proving that spatial refuges (line-of-sight blocking + scent muffling) enable prey survival even under extreme predation pressure. Serves as a useful historical baseline when tuning scavengers under the newer conserved-biomass physics.
+
+---
+
+## Case Study 11: The 42-Year Punctuated Equilibrium Epic
+
+- **Date:** 2026-12-25
+- **Run:** `exp-001-20261225-084754` (`0 → 1,344,100` ticks, 42.0 years, `max_gen = 638`)
+
+### Symptom & Telemetry
+The longest recorded run in the dataset (`6,722` telemetry samples, `53` niche/bottleneck turnover events, `32,453` predation deaths, **`134` old-age deaths** — the highest old-age tally of any run). Rather than settling into a single static equilibrium, the ecosystem oscillated through **14 distinct predator waves** (`max P = 115`, `max O = 74`, longest wave lasting `5.4` seasons / `43,000` ticks) alongside dramatic multi-year swings in brain complexity and body size:
+
+| Year | Avg Pop | Avg H | Avg P | Avg O | Avg BodySize | Avg Vision | Avg Hidden | Avg Plastic Δ | Oldest Age |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 86 | 86 | 0.0 | 0.1 | `1.08×` | `93°` | `0.22` | `0.010` | 10,063 |
+| 6 | 270 | 270 | 0.0 | 0.2 | `1.14×` | `42°` | **`3.26`** (`4.15`) | `0.038` | 18,391 |
+| 11 | 293 | 293 | 0.0 | 0.0 | `1.36×` | `55°` | `0.29` | `0.025` | 19,390 |
+| 16 | 313 | 313 | 0.5 | 0.5 | `1.29×` | `85°` | `0.92` | **`0.083`** (`0.105`) | 18,184 |
+| 21 | 174 | 138 | 4.5 | **30.8** | **`1.45×`** (`1.49×`) | `60°` | `0.89` | `0.041` | 17,378 |
+| 31 | 214 | 195 | 5.7 | 13.2 | `1.32×` | `73°` | `0.47` | `0.030` | 21,165 |
+| 36 | 281 | 273 | 7.1 | 0.0 | `1.37×` | `75°` | `0.57` | `0.024` | 20,743 |
+| 41–43 | 321 → 186 | 321 → 186 | 0.0 | 0.0 | `1.28×` | `66°` | **`2.82 → 3.20`** | `0.048` | **23,138** |
+
+### Root Cause of Periodic Predator Crashes (Diagnostic Takeaway)
+Across all 14 predator episodes in `084754`, **10 of 14 ended specifically in Winter** (3 in Spring, 1 in Autumn). Because `auto_tweak` had pushed `food_density` down to `0.079` on this run, Winter herbivore density repeatedly dropped to `~90–120` scattered across `520×320`, starving out small Winter predator cohorts before Spring recovery — a direct empirical clue that motivated both the **metabolic burn rebalance** (`DefaultMetabolism 0.24 → 0.12`) and reversing `auto_tweak`'s monoculture rule (`FoodDensity *= 1.06` instead of `0.92`), which immediately yielded the 10-year continuous predator coexistence in Case Study #6.
+
+### Principle Learned
+> Even without permanent trophic coexistence, open-ended evolutionary runs exhibit genuine punctuated equilibrium — repeatedly cycling through gigantism, complex hidden-layer blooms (`3.2+` hidden neurons), and recurring predator radiations over dozens of simulated years.
+
+---
+
+## Case Study 12: Pocket Armadillos vs. Goliath Predators — A 97-Year Coevolutionary Arms Race
+
+- **Date:** 2026-12-26
+- **Run:** `exp-001-20261226-113248` (`0 → 3,328,100` ticks, 104.0 years, Seed `43`, `max_gen = 1,256`)
+- **Context:** First century-scale run after rebalancing `DefaultMetabolism = 0.030`, `BaseBioAge = 1900`, `bodyBiomassBase = 140`, and continuous `Armor` (`0–100%`) with `armorDamageReductionMax = 0.65`.
+
+### Symptom & Telemetry
+Descending from a single common ancestor (`Seed #656`), herbivores and predators coexisted continuously for **97.2 consecutive years** (`t = 55,900 → 3,165,500`, `415,300` births, `348,782` predation deaths, `1,038` established lineage forks) while diverging into two extreme morphologies before predators finally went extinct in Winter of Year 99 (`t = 3,165,500`):
+
+| Era (Years) | Avg H / Avg P | H Size vs. P Size | H Armor vs. P Armor | H Metab vs. P Metab | H Eye vs. P Eye | H Hidden vs. P Hidden |
+|---|---:|---:|---:|---:|---:|---:|
+| 3–7 | 157 / 197 | `0.91×` vs. `0.98×` | `7%` vs. `8%` | `0.026` vs. `0.045` | `±37°` vs. `±24°` | `0.0` vs. `0.9` |
+| 18–22 | 181 / 84 | `0.78×` vs. `1.40×` | `40%` vs. `7%` | `0.065` vs. `0.140` | `±40°` vs. `±22°` | `1.3` vs. `4.0` |
+| 33–37 | 317 / 48 | `0.72×` vs. `1.90×` | `99%` vs. `8%` | `0.073` vs. `0.130` | `±32°` vs. `±19°` | `1.0` vs. `5.2` |
+| 58–62 | 270 / 45 | `0.66×` vs. `2.46×` | `99%` vs. `25%` | `0.075` vs. `0.122` | `±47°` vs. `±17°` | `0.6` vs. `6.8` |
+| 73–77 | 250 / 42 | `0.62×` vs. `2.81×` | `99%` vs. `31%` | `0.053` vs. `0.123` | `±42°` vs. `~0°` | `1.6` vs. `7.3` |
+| 93–97 | 297 / 20 | `0.77×` vs. `3.72×` | `99%` vs. `1%` | `0.053` vs. `0.149` | `±47°` vs. `±36°` | `2.0` vs. `7.6` |
+| Climax (`3.15–3.17M`) | 335 / 11→0 | **`0.71×`** vs. **`3.57×`** | **`99.0%`** vs. **`7.4%`** | **`0.0528`** vs. **`0.1604`** | **`±50.3°`** vs. **`±12.8°`** | **`1.86`** vs. **`8.69`** |
+| Post-Predator (Yr 100–105) | 683 → 407 / `0` | `0.68×` / — | `98.2% → 93.1%` | `0.0528` / — | `±48°` / — | `1.77 → 2.28` |
+
+*(Niche means deconvolved via OLS on `P / pop` within each window; $R^2 = 0.95\text{–}0.999$ from Year 33 onward, corroborated by predator forks reaching `Size = 3.64×` in `L=396524`.)*
+
+### Root Cause & Emergent Mechanisms
+1. **Armored Pocket-Tank Prey (`L=103157 → L=260179`):** By Year 33, herbivores maxed out carapace (`99%`, cutting incoming bite damage by `65%`) while shrinking to `0.62–0.71×` (agile `18.1°/tick` turning, small biomass per kill) and wiring strong visual predator avoidance (`EyeR_Ri → Turn: −3.27` in `97.6%` of survivors at `tick-003325000`).
+2. **Shell-Cracking & Intraguild Gigantism (`L=4843 → L=149903`):**
+   - Against `99%` armor, a `1.0×` predator dealt only `51.9` effective damage (requiring 3–6 bites), whereas a `3.57×` predator dealt `519` raw / `185.1` effective damage (one-shotting average prey) at `~4.95 u/tick` top speed and extended jaw reach.
+   - Compounding this, **`75.8%` of all predator deaths (`75,671 / 99,868`) were intraguild predation (cannibalism)** — larger predators consistently won encounters over smaller conspecifics, transiently even driving `25–31%` predator armor in Years 55–78 before density fell too low to justify carapace biomass.
+   - Because neural upkeep scales by Haller's rule (`BodySize^-0.75`), giant predators also evolved **`~8.7` hidden neurons** (vs. `1.86` in herbivores) alongside binocular forward-facing telephoto eyes (`±12.8°`, `57.7°` FOV) vs. herbivores' lateral wide-angle eyes (`±50.3°`, `90.7°` FOV).
+3. **The Goliath Carrying-Capacity Trap (Year 99 Extinction):** At `3.57×` size and `0.160` metabolism, each predator required `BodyBiomass = 749` (`ReproFloor = 1,497` energy) and burned `0.894/tick` basal (`27×` herbivore burn) — needing **~12–13 armored-prey kills** (`~146` energy each) to produce a single daughter. Predator carrying capacity contracted from `248` avg (Yr 4) to `15–16` avg (Yrs 96–99), causing stochastic Winter extinction at `t = 3,165,500` despite `340+` living herbivores.
+4. **Neural Exaptation & Scavenger Suppression (`tick-003325000.json.gz`):**
+   - **Free recurrent interneuron:** `99.7%` of herbivores carried `Bite → Turn (−0.23)` with heavy sensory inputs into `Bite`. Because `applyBiteCost` charges zero energy when `Carnivory ≤ 0.05` and output neurons pay no `hiddenNeuronCost`, evolution repurposed the vestigial `Bite` output as a zero-cost recurrent hidden unit.
+   - **RGB red-avoidance blocked scavenging:** Even with `3,100–5,800` energy of untouched corpses on the map (`20–28×` plant energy in Summer), scavengers had only `76` total births because yellow-amber corpses reflect `R = 0.90` — triggering the herbivores' `EyeR_Ri → Turn (−3.27)` anti-predator reflex (predators reflect `R = 0.95`). In Year 104, proto-scavenger fork `L=414027` (`n = 6`, `C = 52%`, `Armor = 85.7%`) finally **deleted `EyeR_Ri → Turn`** and inverted `ChemB_R → Move (−0.82)` to brake on decay scent, reaching `scavengers = 4` right before the 5-year monoculture guard stopped the run at Year 105 (`t = 3,328,100`).
+   - **Plasticity atrophy:** `avg_plastic_delta` peaked at `0.131` (`LR ≈ 0.022`) during early coevolution (Yrs 18–50) before drifting down to `0.0004` (`LR = 0.0018`, `FR = 0.0040`) once reflexes hardwired into `37` synapses.
+
+### Principle Learned
+> Open-ended coevolution under conserved physics can sustain century-scale arms races and textbook predator–prey sensory/morphological divergence, yet unchecked individual selection for size (shell-cracking + intraguild dominance) can shrink apex predator carrying capacity into a stochastic extinction trap — while deeply conserved anti-predator color reflexes (`Red` avoidance) can cross-inhibit scavenging when carcasses share the predator's visual channel.
+
+---
+
 ## Entry Template (for Future Discoveries)
 
 ```markdown

@@ -125,7 +125,6 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	eng.world.Foods = eng.world.Foods[:0]
 	eng.world.SafeZones = nil
 	eng.world.Obstacles = nil
-	eng.world.DangerZones = nil
 
 	o := eng.organisms[0]
 	o.X, o.Y, o.Heading = 50, 50, 0
@@ -148,21 +147,20 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 			rLIn, gLIn, bLIn, gRIn)
 	}
 
-	// 2. Placing a closer crimson hazard ahead occludes the plant behind it (Eye Red > Eye Green).
-	eng.world.DangerZones = []world.Zone{{X: 56, Y: 50, Radius: 2.0, MaxLife: 500, LifeTicks: 250}}
-	inpHaz := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	if !(inpHaz[organism.InputEyeRedStart+1] > inpHaz[organism.InputEyeGreenStart+1]*2 &&
-		inpHaz[organism.InputEyeRedStart+2] > inpHaz[organism.InputEyeGreenStart+2]*2) {
-		t.Fatalf("expected closer hazard to read strongly red on both inner eyes, got L=(%.2f,%.2f) R=(%.2f,%.2f)",
-			inpHaz[organism.InputEyeRedStart+1], inpHaz[organism.InputEyeGreenStart+1],
-			inpHaz[organism.InputEyeRedStart+2], inpHaz[organism.InputEyeGreenStart+2])
+	// 2. Placing a closer amber carcass ahead occludes the plant behind it (Eye Red > Eye Blue and strongly amber).
+	eng.world.AddFood(55, 50, 20, true)
+	eng.world.RebuildFoodIndex()
+	inpCorp := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	if !(inpCorp[organism.InputEyeRedStart+1] > 0.5 && inpCorp[organism.InputEyeRedStart+2] > 0.5) {
+		t.Fatalf("expected closer carcass to occlude plant with strong red/amber on both inner eyes, got L_R=%.2f R_R=%.2f",
+			inpCorp[organism.InputEyeRedStart+1], inpCorp[organism.InputEyeRedStart+2])
 	}
 
-	// 3. Darkness strongly dims eye RGB (to NightLightFloor); cover dims it further and warms Temperature.
+	// 3. Darkness contracts visual range (so distant objects dim/vanish); cover dims brightness and warms Temperature.
 	inpOpen := eng.buildInputs(0, o, 30, 1.0, 1.0, 0.0, 0.0)
 	inpDark := eng.buildInputs(0, o, 30, 0.0, 1.0, 0.0, 0.0)
-	if inpDark[organism.InputEyeRedStart+1] >= inpOpen[organism.InputEyeRedStart+1]*0.25 {
-		t.Fatalf("expected midnight eye RGB (%.3f) << daylight eye RGB (%.3f)",
+	if inpDark[organism.InputEyeRedStart+1] >= inpOpen[organism.InputEyeRedStart+1]*0.65 {
+		t.Fatalf("expected midnight eye RGB (%.3f) significantly dimmer than daylight (%.3f)",
 			inpDark[organism.InputEyeRedStart+1], inpOpen[organism.InputEyeRedStart+1])
 	}
 	inpCover := eng.buildInputs(0, o, 30, 1.0, 1.0, 1.0, 0.0)
@@ -173,11 +171,11 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 			inpCover[organism.InputEyeRedStart+1], inpCover[organism.InputTemperature])
 	}
 
-	// 4. Hazard drain registers acute Pain, which fades on subsequent ticks.
-	o.DrainEnergy(6.0)
+	// 4. Bite damage registers acute Pain, which fades on subsequent ticks.
+	o.TakeBiteDamage(6.0)
 	inpPain := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
 	if inpPain[organism.InputPain] <= 0.3 {
-		t.Fatalf("expected acute Pain after damage, got %.2f", inpPain[organism.InputPain])
+		t.Fatalf("expected acute Pain after bite damage, got %.2f", inpPain[organism.InputPain])
 	}
 	o.Step(inpPain, organism.Environment{MaxSpeed: 2.0, Daylight: 1.0})
 	if o.Pain >= inpPain[organism.InputPain] {
@@ -186,7 +184,6 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 
 	// 5. Wide-set eyes open a real frontal blind spot while preserving flank/side vision,
 	//    and converged binocular eyes detect distant frontal targets beyond monocular range.
-	eng.world.DangerZones = nil
 	eng.world.Foods = eng.world.Foods[:0]
 	o.X, o.Y, o.Heading = 50, 50, 0
 	// Place a plant dead ahead at distance 10 (inside frontal blind spot for wide-set eyes).
@@ -271,7 +268,6 @@ func TestCannibalismCannotGenerateFreeEnergy(t *testing.T) {
 		t.Fatalf("New failed: %v", err)
 	}
 	eng.world.Foods = eng.world.Foods[:0]
-	eng.world.DangerZones = nil
 	eng.world.Obstacles = nil
 	eng.world.RebuildFoodIndex()
 
@@ -321,9 +317,9 @@ func TestCannibalismCannotGenerateFreeEnergy(t *testing.T) {
 	}
 }
 
-// Verifies exposure to rotting carcasses makes low-carrion organisms ill while scavengers
-// remain strongly tolerant, and illness drains energy / slows movement / recovers in cover.
-func TestCorpseExposureIllnessAndScavengerResistance(t *testing.T) {
+// Verifies bite-sized foraging: full organisms do not waste food, carcasses persist across
+// multiple bites, and low-carrion herbivores barely nibble carcasses while scavengers feed well.
+func TestBiteSizedForagingAndScavengerCarcassPersistence(t *testing.T) {
 	cfg := experiment.DefaultConfig()
 	cfg.World.Width = 80
 	cfg.World.Height = 80
@@ -336,45 +332,47 @@ func TestCorpseExposureIllnessAndScavengerResistance(t *testing.T) {
 		t.Fatalf("New failed: %v", err)
 	}
 	eng.world.Foods = eng.world.Foods[:0]
-	eng.world.DangerZones = nil
 	eng.world.Obstacles = nil
 	eng.world.SafeZones = nil
 
 	herb := eng.organisms[0]
-	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 0.90, 0.05, 0.05
+	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 0.85, 0.10, 0.05
+	herb.Genome.BodySize = 1.0
 	herb.X, herb.Y = 40, 40
+	herb.Energy = 100
 
 	scav := eng.organisms[1]
 	scav.Genome.Herbivory, scav.Genome.Carrion, scav.Genome.Carnivory = 0.05, 0.90, 0.05
+	scav.Genome.BodySize = 1.0
 	scav.X, scav.Y = 40, 40
+	scav.Energy = 100
 
-	// Place a heavily spoiled carcass right next to both organisms.
+	// Place a 50-energy aged carcass at (40, 40).
 	eng.world.Foods = append(eng.world.Foods, world.Food{
-		ID: 1, X: 41.0, Y: 40.0, Energy: 40, Corpse: true, Age: 1500,
+		ID: 1, X: 40.0, Y: 40.0, Energy: 50, Corpse: true, Age: world.CorpseFreshTicks + 100,
 	})
 	eng.world.RebuildFoodIndex()
 
-	for i := 0; i < 60; i++ {
-		eng.handleCorpseExposure(herb, 0.0)
-		eng.handleCorpseExposure(scav, 0.0)
-	}
-	if herb.Illness < 0.20 {
-		t.Fatalf("expected herbivore lingering beside rotting carcass to become ill, got %.3f", herb.Illness)
-	}
-	if herb.Illness <= scav.Illness*5.0 {
-		t.Fatalf("expected herbivore illness (%.3f) >> scavenger illness (%.3f)", herb.Illness, scav.Illness)
-	}
-	if herb.Pain <= 0 {
-		t.Fatalf("expected illness to trigger pain sensation, got %.3f", herb.Pain)
+	// Herbivore with tiny Carrion affinity takes only a tiny nibble, leaving almost the whole carcass intact.
+	eng.handleForaging(herb)
+	if eng.world.Foods[0].Energy < 48.0 {
+		t.Fatalf("expected low-carrion herbivore to leave carcass mostly intact, remaining=%.2f", eng.world.Foods[0].Energy)
 	}
 
-	// Dying from depleted energy while ill should record DeathIllness.
-	herb.Energy = 0.01
-	var zeroInp [organism.NumInputs]float64
-	herb.Step(zeroInp, organism.Environment{MaxSpeed: 2.0, Daylight: 1.0})
-	if herb.Alive || herb.DeathCause != organism.DeathIllness {
-		t.Fatalf("expected ill organism with depleted energy to die of DeathIllness, got alive=%v cause=%v",
-			herb.Alive, herb.DeathCause)
+	// Specialist scavenger takes a proper bite (~12-13 raw) while leaving the remainder on the ground.
+	remBefore := eng.world.Foods[0].Energy
+	eng.handleForaging(scav)
+	taken := remBefore - eng.world.Foods[0].Energy
+	if !(taken > 8.0 && eng.world.Foods[0].Energy > 30.0) {
+		t.Fatalf("expected scavenger to take one bite leaving remainder, taken=%.2f rem=%.2f", taken, eng.world.Foods[0].Energy)
+	}
+
+	// A full organism does not consume any food.
+	scav.Energy = scav.MaxEnergy
+	remFull := eng.world.Foods[0].Energy
+	eng.handleForaging(scav)
+	if eng.world.Foods[0].Energy != remFull {
+		t.Fatalf("expected full organism not to consume carcass, before=%.2f after=%.2f", remFull, eng.world.Foods[0].Energy)
 	}
 }
 
@@ -393,7 +391,6 @@ func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
 		t.Fatalf("New failed: %v", err)
 	}
 	eng.world.Foods = eng.world.Foods[:0]
-	eng.world.DangerZones = nil
 	eng.world.Obstacles = nil
 	eng.world.SafeZones = nil
 
@@ -432,24 +429,21 @@ func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
 		t.Fatalf("expected lethal bite to leave 1 fresh carcass, got %+v", eng.world.Foods)
 	}
 
-	// 2. Predator can finish eating the fresh carcass (Age <= CorpseSpoilStartAge) with zero illness,
-	//    even when a closer rotting carcass is also nearby; pure predator ignores rotten carcasses alone.
+	// 2. Predator can finish eating the fresh carcass (Age <= CorpseFreshTicks) even when a closer
+	//    rotting carcass is also nearby; pure predator ignores rotten carcasses.
 	pred.X, pred.Y = eng.world.Foods[0].X, eng.world.Foods[0].Y
 	pred.Energy = 100
 	eng.world.Foods = append(eng.world.Foods, world.Food{
-		ID: 999, X: pred.X, Y: pred.Y, Energy: 30, Corpse: true, Age: world.CorpseSpoilStartAge + 200,
+		ID: 999, X: pred.X, Y: pred.Y, Energy: 30, Corpse: true, Age: world.CorpseFreshTicks + 200,
 	})
 	eng.world.RebuildFoodIndex()
 
-	eng.handleForaging(pred, 0.0)
+	eng.handleForaging(pred)
 	if pred.Energy <= 100 {
 		t.Fatalf("expected predator to finish eating fresh carcass, got energy=%.2f", pred.Energy)
 	}
-	if pred.Illness != 0 {
-		t.Fatalf("expected eating fresh carcass to cause zero illness, got %.3f", pred.Illness)
-	}
 	// The rotting carcass should remain untouched by the pure predator.
-	if eng.world.Foods[1].Energy <= 0 {
+	if eng.world.Foods[1].Energy != 30 {
 		t.Fatalf("expected pure predator to ignore rotting carcass, got energy=%.2f", eng.world.Foods[1].Energy)
 	}
 
@@ -470,22 +464,20 @@ func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
 	}
 }
 
-// Verifies physical bite whiff cost/cooldown and armed defensive counter-injury
-// (head-on predator clash is net-negative and painful; rear ambush and unarmed herbivores inflict zero retaliation).
-func TestBiteWhiffCostAndArmedDefensiveRetaliation(t *testing.T) {
+// Verifies physical bite whiff cost/cooldown and honest active combat (no free passive retaliation).
+func TestBiteWhiffCostAndActiveCombat(t *testing.T) {
 	cfg := experiment.DefaultConfig()
 	cfg.World.Width = 100
 	cfg.World.Height = 100
 	cfg.World.FoodDensity = 0
 	cfg.World.FoodRegrowthRate = 0
-	cfg.Population.InitialSize = 3
+	cfg.Population.InitialSize = 2
 
 	eng, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New failed: %v", err)
 	}
 	eng.world.Foods = eng.world.Foods[:0]
-	eng.world.DangerZones = nil
 	eng.world.Obstacles = nil
 	eng.world.SafeZones = nil
 
@@ -500,7 +492,6 @@ func TestBiteWhiffCostAndArmedDefensiveRetaliation(t *testing.T) {
 
 	// 1. Whiffing on empty air pays lighter energy and triggers a short whiff cooldown.
 	eng.organisms[1].X, eng.organisms[1].Y = 80, 80
-	eng.organisms[2].X, eng.organisms[2].Y = 90, 90
 	eng.rebuildOrganismGrid()
 
 	eng.handlePredation(0, pred)
@@ -512,48 +503,11 @@ func TestBiteWhiffCostAndArmedDefensiveRetaliation(t *testing.T) {
 		t.Fatalf("expected whiffed bite to spend lighter energy, got %.4f", whiffCost)
 	}
 
-	// 2. Biting an unarmed herbivore head-on inflicts zero defensive retaliation and zero pain.
-	herb := eng.organisms[1]
-	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 1.0, 0.0, 0.0
-	herb.Genome.BodySize = 1.0
-	herb.X, herb.Y, herb.Heading = 52.0, 50.0, math.Pi
-	herb.Energy = 200
-	pred.Energy = 140
-	pred.Pain = 0
-	pred.AttackCooldown = 0
-	eng.rebuildOrganismGrid()
-
-	eng.handlePredation(0, pred)
-	if pred.Pain != 0 {
-		t.Fatalf("expected biting unarmed herbivore to cause 0 pain, got %.3f", pred.Pain)
-	}
-	if pred.Energy <= 140 {
-		t.Fatalf("expected biting herbivore to yield net energy gain, got %.2f", pred.Energy)
-	}
-
-	// 3. Biting an equally armed healthy predator head-on causes heavy counter-injury, pain, and net energy loss.
-	rival := eng.organisms[2]
+	// 2. Biting a target (even an armed one that is not biting) incurs no free passive counter-damage.
+	rival := eng.organisms[1]
 	rival.Genome.Herbivory, rival.Genome.Carrion, rival.Genome.Carnivory = 0.0, 0.0, 1.0
 	rival.Genome.BodySize = 1.0
-	rival.MaxEnergy = organism.MaxEnergyForGenome(cfg.Population.MaxEnergy, rival.Genome)
-	rival.X, rival.Y, rival.Heading = 52.0, 50.0, math.Pi // Facing predator head-on
-	rival.Energy = 200
-	herb.X, herb.Y = 80, 80
-	pred.Energy = 160
-	pred.Pain = 0
-	pred.AttackCooldown = 0
-	eng.rebuildOrganismGrid()
-
-	eng.handlePredation(0, pred)
-	if pred.Pain <= 0.5 {
-		t.Fatalf("expected head-on clash with armed predator to spike pain, got %.3f", pred.Pain)
-	}
-	if pred.Energy >= 160 {
-		t.Fatalf("expected head-on clash with equally armed healthy predator to be net-negative, got %.2f", pred.Energy)
-	}
-
-	// 4. Ambushing the same armed predator from directly behind inflicts zero counter-injury.
-	rival.Heading = 0 // Facing away from predator
+	rival.X, rival.Y, rival.Heading = 52.0, 50.0, math.Pi
 	rival.Energy = 200
 	pred.Energy = 140
 	pred.Pain = 0
@@ -562,10 +516,10 @@ func TestBiteWhiffCostAndArmedDefensiveRetaliation(t *testing.T) {
 
 	eng.handlePredation(0, pred)
 	if pred.Pain != 0 {
-		t.Fatalf("expected pure rear ambush to incur 0 counter-injury pain, got %.3f", pred.Pain)
+		t.Fatalf("expected no free passive counter-damage when target does not bite, got pain=%.3f", pred.Pain)
 	}
 	if pred.Energy <= 140 {
-		t.Fatalf("expected rear ambush to yield net energy gain, got %.2f", pred.Energy)
+		t.Fatalf("expected successful bite to yield net energy gain, got %.2f", pred.Energy)
 	}
 }
 
@@ -581,10 +535,10 @@ func TestSeasonalClimatePhaseAlignment(t *testing.T) {
 	if sumName != "Summer" || winName != "Winter" {
 		t.Fatalf("expected Summer/Winter at ticks 12100/28100, got %s/%s", sumName, winName)
 	}
-	if sumGrowth < 1.49 || sumCold > 0.02 {
+	if sumGrowth < 1.29 || sumCold > 0.02 {
 		t.Fatalf("expected peak warmth/growth at mid-Summer, got growth=%.3f cold=%.3f", sumGrowth, sumCold)
 	}
-	if winGrowth > 0.49 || winCold < 0.64 {
+	if winGrowth > 0.76 || winCold < 0.64 {
 		t.Fatalf("expected deepest cold/min growth at mid-Winter, got growth=%.3f cold=%.3f", winGrowth, winCold)
 	}
 	// Late Summer (tick 15300, phase ~0.478) should still be warmer/higher-growth than mid-Autumn (tick 20100, phase ~0.628).
@@ -593,5 +547,147 @@ func TestSeasonalClimatePhaseAlignment(t *testing.T) {
 	if lateSum != "Summer" || midAut != "Autumn" || lateSumGrowth <= midAutGrowth || lateSumCold >= midAutCold {
 		t.Fatalf("expected late Summer (%s g=%.2f c=%.2f) warmer than mid Autumn (%s g=%.2f c=%.2f)",
 			lateSum, lateSumGrowth, lateSumCold, midAut, midAutGrowth, midAutCold)
+	}
+}
+
+// Verifies lineage origin metadata, diet vs trait fork reasons, drift breakdown, and established fork promotion.
+func TestLineageOriginForkReasonsDriftAndEstablishment(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.Population.InitialSize = 4
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	// 1. All initial organisms start as primordial seeds.
+	snap0 := eng.Snapshot()
+	if snap0.Stats.SeedLineages != 4 || snap0.Stats.ForkedLineages != 0 {
+		t.Fatalf("expected 4 seed / 0 forked lineages at tick 0, got seed=%d forked=%d",
+			snap0.Stats.SeedLineages, snap0.Stats.ForkedLineages)
+	}
+	detail0, ok := eng.InspectOrganism(eng.organisms[0].ID)
+	if !ok {
+		t.Fatal("InspectOrganism failed for initial organism")
+	}
+	if detail0.LineageOrigin.Origin != "seed" || detail0.LineageDrift.DietThreshold != LineageForkDietDist {
+		t.Fatalf("unexpected initial organism lineage metadata: origin=%+v drift=%+v", detail0.LineageOrigin, detail0.LineageDrift)
+	}
+
+	// 2. Diet-triggered fork records parent lineage, trigger="diet", reason containing "+P", and detail.
+	parent := eng.organisms[0]
+	parent.Genome.Herbivory, parent.Genome.Carrion, parent.Genome.Carnivory = 0.80, 0.10, 0.10
+	parent.Genome.BodySize = 1.0
+	parent.Genome.Armor = 0.05
+	eng.lineageFounders[parent.LineageID] = seedFounderFromGenome(parent.Genome)
+
+	dietChild := organism.New(100, parent.ID, parent.LineageID, 1, 50, 50, 0, 120, cfg.Population.MaxEnergy, parent.Genome.Clone(100))
+	dietChild.Genome.Herbivory, dietChild.Genome.Carrion, dietChild.Genome.Carnivory = 0.50, 0.10, 0.40 // L1 = 0.60 >= 0.40
+	eng.tick = 250
+	eng.maybeForkLineage(dietChild)
+	if dietChild.LineageID != dietChild.ID {
+		t.Fatalf("expected diet divergence to fork new lineage, kept %d", dietChild.LineageID)
+	}
+	df := eng.lineageFounders[dietChild.LineageID]
+	if df.Origin != "fork" || df.ParentLineageID != parent.LineageID || df.Trigger != "diet" || df.FoundedTick != 250 {
+		t.Fatalf("unexpected diet fork metadata: %+v", df)
+	}
+	if df.Reason == "" || df.Detail == "" {
+		t.Fatalf("expected non-empty fork reason and detail, got reason=%q detail=%q", df.Reason, df.Detail)
+	}
+
+	// 3. Combined trait-triggered fork (diet < 0.40, combined >= 0.58) records trigger="traits".
+	traitChild := organism.New(101, parent.ID, parent.LineageID, 1, 52, 50, 0, 120, cfg.Population.MaxEnergy, parent.Genome.Clone(101))
+	traitChild.Genome.Herbivory, traitChild.Genome.Carrion, traitChild.Genome.Carnivory = 0.65, 0.25, 0.10 // L1 = 0.30 < 0.40
+	traitChild.Genome.BodySize = 1.65                                                                       // 0.5*ln(1.65) ≈ 0.25
+	traitChild.Genome.Armor = 0.45                                                                          // 0.4*0.40 = 0.16 -> total ≈ 0.71 >= 0.58
+	eng.tick = 300
+	eng.maybeForkLineage(traitChild)
+	if traitChild.LineageID != traitChild.ID {
+		t.Fatalf("expected combined trait divergence to fork new lineage, kept %d", traitChild.LineageID)
+	}
+	tf := eng.lineageFounders[traitChild.LineageID]
+	if tf.Origin != "fork" || tf.Trigger != "traits" {
+		t.Fatalf("expected trait fork trigger=\"traits\", got %+v", tf)
+	}
+
+	// 4. Promoting an established fork once it reaches EstablishedForkMinPop living members.
+	sibling1 := organism.New(102, dietChild.ID, dietChild.LineageID, 2, 54, 50, 0, 120, cfg.Population.MaxEnergy, dietChild.Genome.Clone(102))
+	sibling2 := organism.New(103, dietChild.ID, dietChild.LineageID, 2, 56, 50, 0, 120, cfg.Population.MaxEnergy, dietChild.Genome.Clone(103))
+	// Give sibling2 slight drift toward next fork so InspectOrganism drift breakdown is non-zero.
+	sibling2.Genome.BodySize = 1.20
+	eng.organisms = append(eng.organisms, dietChild, traitChild, sibling1, sibling2)
+	eng.newborns = []*organism.Organism{sibling1, sibling2}
+	eng.tick = 360
+	eng.checkEstablishedForks()
+
+	forks := eng.EstablishedForks()
+	if len(forks) != 1 || forks[0].LineageID != dietChild.LineageID || forks[0].Pop != 3 {
+		t.Fatalf("expected 1 established fork for lineage %d (pop=3), got %+v", dietChild.LineageID, forks)
+	}
+
+	snapAfter := eng.Snapshot()
+	if snapAfter.Stats.SeedLineages != 4 || snapAfter.Stats.ForkedLineages != 2 {
+		t.Fatalf("expected 4 seed / 2 forked lineages, got seed=%d forked=%d",
+			snapAfter.Stats.SeedLineages, snapAfter.Stats.ForkedLineages)
+	}
+	if len(snapAfter.RecentForks) != 1 {
+		t.Fatalf("expected 1 recent fork in snapshot, got %d", len(snapAfter.RecentForks))
+	}
+
+	sibDetail, ok := eng.InspectOrganism(sibling2.ID)
+	if !ok {
+		t.Fatal("InspectOrganism failed for forked descendant")
+	}
+	if sibDetail.LineageOrigin.Origin != "fork" || sibDetail.LineageOrigin.ParentLineageID != parent.LineageID {
+		t.Fatalf("expected forked origin on descendant, got %+v", sibDetail.LineageOrigin)
+	}
+	if sibDetail.LineageDrift.SizeScore <= 0 || sibDetail.LineageDrift.TopTrait == "" {
+		t.Fatalf("expected non-zero size drift on descendant, got %+v", sibDetail.LineageDrift)
+	}
+}
+
+// Verifies TelemetrySample records accurate per-niche mean traits for active niches only.
+func TestTelemetryPerNicheTraits(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.Population.InitialSize = 2
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+
+	herb := eng.organisms[0]
+	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 0.95, 0.05, 0.0
+	herb.Genome.BodySize = 0.70
+	herb.Genome.Armor = 0.90
+	herb.Genome.Metabolism = 0.05
+	herb.Genome.EyeAngle = 50.0 * math.Pi / 180.0
+
+	pred := eng.organisms[1]
+	pred.Genome.Herbivory, pred.Genome.Carrion, pred.Genome.Carnivory = 0.0, 0.05, 0.95
+	pred.Genome.BodySize = 3.20
+	pred.Genome.Armor = 0.05
+	pred.Genome.Metabolism = 0.16
+	pred.Genome.EyeAngle = 15.0 * math.Pi / 180.0
+
+	sample := eng.TelemetrySample()
+	if len(sample.NicheTraits) != 2 {
+		t.Fatalf("expected exactly 2 active niches in NicheTraits, got %+v", sample.NicheTraits)
+	}
+	ht, okH := sample.NicheTraits["herbivore"]
+	pt, okP := sample.NicheTraits["predator"]
+	if !okH || !okP {
+		t.Fatalf("expected herbivore and predator entries in NicheTraits, got %+v", sample.NicheTraits)
+	}
+	if math.Abs(ht.AvgBodySize-0.70) > 1e-6 || math.Abs(ht.AvgArmor-0.90) > 1e-6 || math.Abs(ht.AvgEyeAngleDeg-50.0) > 1e-6 {
+		t.Fatalf("unexpected herbivore niche traits: %+v", ht)
+	}
+	if math.Abs(pt.AvgBodySize-3.20) > 1e-6 || math.Abs(pt.AvgArmor-0.05) > 1e-6 || math.Abs(pt.AvgMetabolism-0.16) > 1e-6 || math.Abs(pt.AvgEyeAngleDeg-15.0) > 1e-6 {
+		t.Fatalf("unexpected predator niche traits: %+v", pt)
 	}
 }

@@ -13,15 +13,15 @@ const (
 	defaultSeed                      = 42
 	defaultWorldWidth                = 520.0
 	defaultWorldHeight               = 320.0
-	defaultFoodDensity               = 0.12
+	defaultFoodDensity               = 0.14
 	defaultFoodEnergy                = 12.0
-	defaultFoodRegrowthRate          = 0.012
+	defaultFoodRegrowthRate          = 0.0030
 	defaultDayCycleTicks             = 400
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
 	defaultInitialPopSize            = 800
-	defaultInitialEnergy             = 120.0
-	defaultMaxEnergy                 = 280.0
-	defaultReproThreshold            = 175.0
+	defaultInitialEnergy             = 220.0
+	defaultMaxEnergy                 = 500.0
+	defaultReproThreshold            = 320.0
 	defaultVisionRange               = 28.0
 	defaultMaxSpeed                  = 2.0
 	defaultMutationRate              = 0.02

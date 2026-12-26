@@ -192,15 +192,55 @@ body {
 .speed-control {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.32rem;
   margin-left: 0.35rem;
   font-size: 0.8rem;
   color: var(--muted);
 }
 
 .speed-control input[type="range"] {
-  width: 110px;
+  width: 145px;
   accent-color: var(--accent);
+}
+
+.speed-step {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tps-input {
+  width: 50px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.16rem 0.3rem;
+  font-size: 0.78rem;
+  text-align: right;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.tps-input::-webkit-outer-spin-button,
+.tps-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.tps-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.tps-unit {
+  font-size: 0.74rem;
+  color: var(--muted);
 }
 
 .workspace {
@@ -365,6 +405,7 @@ body {
 
 .ui-hover-tip-body {
   color: #cbd5e1;
+  white-space: pre-line;
 }
 
 .label {
@@ -399,7 +440,7 @@ body {
 .dot.corpse { background: #facc15; }
 .dot.meadow { background: rgba(63, 185, 80, 0.42); border: 1.5px solid #4ade80; }
 .dot.fertile { background: rgba(63, 185, 80, 0.22); border: 1px dashed #4ade80; }
-.dot.safe { background: rgba(56, 189, 248, 0.30); border: 1px solid #7dd3fc; }
+.dot.safe { background: #05070a; border: 1px solid #64748b; }
 .dot.rock { background: #334155; border: 1px solid #64748b; }
 .dot.scent {
   background: linear-gradient(135deg, #34d399 0%, #f59e0b 50%, #ec4899 100%);
@@ -423,6 +464,8 @@ body {
 .dot.danger-solid { background: #f85149; }
 .dot.disease { background: #a3e635; }
 .dot.oldage { background: #a78bfa; }
+.dot.seed-lin { background: #38bdf8; }
+.dot.fork-lin { background: #facc15; }
 
 .species-grid {
   display: grid;
@@ -613,6 +656,237 @@ body {
 
 .lineage-hint {
   font-size: 0.71rem;
+}
+
+.panel-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.help-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  cursor: help;
+  user-select: none;
+}
+
+.lineage-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.lineage-origin-summary {
+  font-size: 0.69rem;
+  color: var(--muted);
+}
+
+.lin-origin-line {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.lin-origin-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.62rem;
+  font-weight: 600;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.lin-origin-tag.seed {
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.lin-origin-tag.fork-diet {
+  background: rgba(250, 204, 21, 0.15);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.42);
+}
+
+.lin-origin-tag.fork-traits {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+}
+
+.recent-forks-wrap {
+  margin-top: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.recent-forks-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+
+.recent-forks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.recent-forks-empty {
+  font-size: 0.71rem;
+  padding: 0.25rem 0;
+}
+
+.recent-fork-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.28rem 0.45rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 0.7rem;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.recent-fork-item:hover {
+  background: #222e40;
+  border-color: #3c4d66;
+}
+
+.recent-fork-item.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.recent-fork-left {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.recent-fork-reason {
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recent-fork-tick {
+  color: var(--muted);
+  font-size: 0.66rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ins-lineage-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.45rem 0.55rem;
+  margin-bottom: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.ins-lineage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.ins-origin-reason {
+  font-size: 0.7rem;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.ins-origin-detail {
+  font-size: 0.69rem;
+  line-height: 1.35;
+}
+
+.drift-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  margin-top: 0.1rem;
+  cursor: help;
+}
+
+.drift-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 56px;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.67rem;
+}
+
+.drift-label {
+  color: var(--muted);
+}
+
+.drift-bar {
+  height: 6px;
+  background: var(--bg);
+  border: 1px solid rgba(56, 75, 102, 0.5);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.drift-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.drift-fill.diet {
+  background: linear-gradient(90deg, #34d399, #facc15);
+}
+
+.drift-fill.genome {
+  background: linear-gradient(90deg, #38bdf8, #a78bfa);
+}
+
+.drift-fill.near-fork {
+  background: linear-gradient(90deg, #f59e0b, #ec4899);
+}
+
+.drift-val {
+  text-align: right;
+  color: #cbd5e1;
+  font-size: 0.66rem;
+}
+
+.ins-drift-top {
+  font-size: 0.66rem;
+  line-height: 1.3;
 }
 
 .lineage-table {
