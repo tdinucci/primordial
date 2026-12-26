@@ -436,6 +436,20 @@ body {
 .dot.scav { background: var(--scav); }
 .dot.pred { background: var(--pred); }
 .dot.omni { background: var(--omni); }
+.dot.ring { width: 9px; height: 9px; background: rgba(148, 163, 184, 0.35); border: 2px solid currentColor; }
+.dot.ring.herb { background: rgba(148, 163, 184, 0.35); border-color: var(--herb); }
+.dot.ring.scav { background: rgba(148, 163, 184, 0.35); border-color: var(--scav); }
+.dot.ring.pred { background: rgba(148, 163, 184, 0.35); border-color: var(--pred); }
+.dot.ring.omni { background: rgba(148, 163, 184, 0.35); border-color: var(--omni); }
+.color-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  vertical-align: -1px;
+  margin-right: 5px;
+}
 .dot.food { background: #4ade80; }
 .dot.corpse { background: #facc15; }
 .dot.meadow { background: rgba(63, 185, 80, 0.42); border: 1.5px solid #4ade80; }

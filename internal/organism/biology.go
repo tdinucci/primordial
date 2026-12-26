@@ -132,14 +132,10 @@ func (o *Organism) Radius() float64 {
 	return BaseBodyRadius * o.bodySize()
 }
 
-// BodyColor returns the organism's physical RGB reflectance in [0, 1], blending smoothly
-// across diet weights (green-teal herbivores, amber scavengers, magenta-red predators).
+// BodyColor returns the organism's heritable physical RGB cuticle reflectance in [0, 1],
+// evolving freely and independently of diet (enabling crypsis, mimicry, or signaling).
 func (o *Organism) BodyColor() (r, g, b float64) {
-	h, c, p := o.Genome.Herbivory, o.Genome.Carrion, o.Genome.Carnivory
-	r = 0.15*h + 0.95*c + 0.95*p
-	g = 0.85*h + 0.68*c + 0.22*p
-	b = 0.65*h + 0.10*c + 0.58*p
-	return r, g, b
+	return clamp(o.Genome.ColorR, 0, 1), clamp(o.Genome.ColorG, 0, 1), clamp(o.Genome.ColorB, 0, 1)
 }
 
 // --- Optics ---

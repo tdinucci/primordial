@@ -144,6 +144,7 @@
     insAge: document.getElementById("ins-age"),
     insEnergy: document.getElementById("ins-energy"),
     insSize: document.getElementById("ins-size"),
+    insColor: document.getElementById("ins-color"),
     insCombat: document.getElementById("ins-combat"),
     insVision: document.getElementById("ins-vision"),
     insLife: document.getElementById("ins-life"),
@@ -221,6 +222,26 @@
   function dietColor(h, c, p, alpha = 1.0) {
     const [r, g, b] = dietRGB(h, c, p);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function bodyRGB(o) {
+    if (o && o.color_r !== undefined && o.color_g !== undefined && o.color_b !== undefined) {
+      const r = Math.round(Math.max(0, Math.min(1, o.color_r)) * 255);
+      const g = Math.round(Math.max(0, Math.min(1, o.color_g)) * 255);
+      const b = Math.round(Math.max(0, Math.min(1, o.color_b)) * 255);
+      return [r, g, b];
+    }
+    return dietRGB(o ? o.herbivory : 1, o ? o.carrion : 0, o ? o.carnivory : 0);
+  }
+
+  function bodyColor(o, alpha = 1.0) {
+    const [r, g, b] = bodyRGB(o);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  function rgbHex(r, g, b) {
+    const h = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+    return `#${h(r)}${h(g)}${h(b)}`;
   }
 
   function lineageColor(lineageId, alpha = 1.0) {
@@ -1396,10 +1417,14 @@
     const light = snap.daylight !== undefined ? snap.daylight : 1.0;
     const phase = snap.day_phase !== undefined ? snap.day_phase : 0.25;
     const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0);
+    const ambientLight = 0.25 + 0.75 * light;
+    const gR = snap.ground_r !== undefined ? snap.ground_r : 0.46;
+    const gG = snap.ground_g !== undefined ? snap.ground_g : 0.43;
+    const gB = snap.ground_b !== undefined ? snap.ground_b : 0.35;
 
-    const bgR = Math.round(24 + light * 44 + twilight * 18);
-    const bgG = Math.round(27 + light * 46 + twilight * 10);
-    const bgB = Math.round(33 + light * 47 - twilight * 4);
+    const bgR = Math.round(Math.min(255, gR * ambientLight * 255 + twilight * 20));
+    const bgG = Math.round(Math.min(255, gG * ambientLight * 255 + twilight * 9));
+    const bgB = Math.round(Math.max(0, Math.min(255, gB * ambientLight * 255 - twilight * 6)));
     wctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
     wctx.fillRect(0, 0, cw, ch);
 
@@ -1407,7 +1432,9 @@
     wctx.translate(cam.x, cam.y);
     wctx.scale(cam.zoom, cam.zoom);
 
-    wctx.strokeStyle = `rgba(${Math.round(120 + light * 60)}, ${Math.round(128 + light * 60)}, ${Math.round(140 + light * 55)}, ${(0.10 + light * 0.10).toFixed(3)})`;
+    wctx.strokeStyle = light > 0.45
+      ? `rgba(15, 23, 42, ${(0.07 + light * 0.05).toFixed(3)})`
+      : `rgba(148, 163, 184, ${(0.10 + light * 0.08).toFixed(3)})`;
     wctx.lineWidth = 1 / cam.zoom;
     const step = snap.width >= 300 ? 40 : 20;
     const pxPerUnit = Math.min(sx, sy);
@@ -1624,7 +1651,7 @@
       }
     }
 
-    // Organisms colored smoothly by diet simplex (H=green/teal, C=amber, P=pink).
+    // Organisms: body fill = evolved natural RGB cuticle color; outer ring & shape = diet niche.
     let selectedDraw = null;
 
     for (const o of snap.organisms) {
@@ -1640,8 +1667,8 @@
       const cos = Math.cos(o.heading);
       const sin = Math.sin(o.heading);
 
-      const alpha = isSelected ? 1.0 : isDimmed ? 0.13 : isHighlighted ? 0.95 : 0.72 + eNorm * 0.28;
-      wctx.fillStyle = dietColor(o.herbivory, o.carrion, o.carnivory, alpha);
+      const alpha = isSelected ? 1.0 : isDimmed ? 0.13 : isHighlighted ? 0.96 : 0.86 + eNorm * 0.14;
+      wctx.fillStyle = bodyColor(o, alpha);
 
       wctx.beginPath();
       if (o.niche === "predator") {
@@ -1669,15 +1696,22 @@
       wctx.fill();
 
       if (!isDimmed) {
-        const armor = o.armor || 0;
-        if (!isSelected && !isHighlighted && armor >= 0.18) {
-          wctx.strokeStyle = `rgba(203, 213, 225, ${Math.min(0.95, 0.30 + armor * 0.65).toFixed(2)})`;
-          wctx.lineWidth = (1.1 + armor * 1.35) / cam.zoom;
-        } else {
-          wctx.strokeStyle = isSelected ? "#ffffff" : isHighlighted ? "rgba(255, 255, 255, 0.72)" : "rgba(8, 12, 17, 0.65)";
-          wctx.lineWidth = (isSelected ? 1.9 : isHighlighted ? 1.35 : 0.95) / cam.zoom;
-        }
+        // Diet-colored perimeter ring so ecological role stays clear alongside evolved camouflage/mimicry.
+        wctx.strokeStyle = isSelected
+          ? "#ffffff"
+          : dietColor(o.herbivory, o.carrion, o.carnivory, isHighlighted ? 1.0 : 0.92);
+        wctx.lineWidth = (isSelected ? 2.1 : isHighlighted ? 1.9 : 1.55) / cam.zoom;
         wctx.stroke();
+
+        // Subtle metallic dorsal carapace arc when carrying substantial armor.
+        const armor = o.armor || 0;
+        if (armor >= 0.18) {
+          wctx.strokeStyle = `rgba(226, 232, 240, ${Math.min(0.90, 0.35 + armor * 0.55).toFixed(2)})`;
+          wctx.lineWidth = (0.85 + armor * 0.95) / cam.zoom;
+          wctx.beginPath();
+          wctx.arc(px, py, r * 1.18, o.heading - 0.95, o.heading + 0.95);
+          wctx.stroke();
+        }
 
         const maxEyeRad = (125 * Math.PI) / 180;
         const spreadFrac = Math.max(0, Math.min(1, (o.eye_angle !== undefined ? o.eye_angle : 0.7) / maxEyeRad));
@@ -1685,11 +1719,14 @@
         const eyeDist = r * 0.72;
         const eyeR = Math.max(0.9, r * 0.21);
         wctx.fillStyle = "#ffffff";
+        wctx.strokeStyle = "rgba(15, 23, 42, 0.75)";
+        wctx.lineWidth = 0.65 / cam.zoom;
         for (const side of [-1, 1]) {
           const ea = o.heading + side * eyeSpread;
           wctx.beginPath();
           wctx.arc(px + Math.cos(ea) * eyeDist, py + Math.sin(ea) * eyeDist, eyeR, 0, Math.PI * 2);
           wctx.fill();
+          wctx.stroke();
         }
       }
 
@@ -2001,6 +2038,11 @@
     const bSize = detail.body_size || 1;
     const armPct = Math.round((detail.armor || 0) * 100);
     el.insSize.textContent = `${bSize.toFixed(2)}× · Arm ${armPct}%`;
+    if (el.insColor) {
+      const [cr, cg, cb] = bodyRGB(detail);
+      const hex = rgbHex(cr, cg, cb);
+      el.insColor.innerHTML = `<i class="color-swatch" style="background:${hex}"></i>${hex}`;
+    }
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
     const coneDeg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
     const aimDeg = Math.round(((detail.eye_angle || 0) * 180) / Math.PI);

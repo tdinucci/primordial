@@ -90,6 +90,11 @@ const (
 	initScentProfileMin   = 0.15
 	initScentProfileMax   = 0.85
 
+	colorRateScale = 2.0
+	colorStdDev    = 0.08
+	initColorMin   = 0.15
+	initColorMax   = 0.85
+
 	// Diet simplex mutation parameters.
 	dietMutateRateScale = 8.0
 	dietLargeJumpChance = 0.15
@@ -136,8 +141,11 @@ type Genome struct {
 	EyeAngle              float64          `json:"eye_angle"`     // Outward eye-axis angle from straight ahead [0, MaxEyeAngle]
 	BodySize              float64          `json:"body_size"`     // Relative body size (>0, bounded naturally by allometry)
 	Armor                 float64          `json:"armor,omitempty"` // Continuous carapace/shell investment [0, 1]
-	ScentProfile          float64          `json:"scent_profile"` // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
-	Herbivory             float64          `json:"herbivory"`     // Plant digestion affinity (H+C+P = 1)
+	ScentProfile          float64          `json:"scent_profile"`   // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
+	ColorR                float64          `json:"color_r"`         // Evolvable cuticle red reflectance [0, 1]
+	ColorG                float64          `json:"color_g"`         // Evolvable cuticle green reflectance [0, 1]
+	ColorB                float64          `json:"color_b"`         // Evolvable cuticle blue reflectance [0, 1]
+	Herbivory             float64          `json:"herbivory"`       // Plant digestion affinity (H+C+P = 1)
 	Carrion               float64          `json:"carrion"`      // Corpse digestion affinity (H+C+P = 1)
 	Carnivory             float64          `json:"carnivory"`    // Live predation & bite affinity (H+C+P = 1)
 }
@@ -175,6 +183,9 @@ func NewInitial(
 		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
 		Armor:                 randRange(rng, initArmorMin, initArmorMax),
 		ScentProfile:          randRange(rng, initScentProfileMin, initScentProfileMax),
+		ColorR:                randRange(rng, initColorMin, initColorMax),
+		ColorG:                randRange(rng, initColorMin, initColorMax),
+		ColorB:                randRange(rng, initColorMin, initColorMax),
 		Herbivory:             defaultHerbivory,
 		Carrion:               defaultCarrion,
 		Carnivory:             defaultCarnivory,
@@ -365,6 +376,11 @@ func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 	if isInvalidNonNeg(g.Armor) || g.Armor > 1.0 {
 		return fmt.Errorf("invalid armor value %v (must be in [0, 1])", g.Armor)
 	}
+	if isInvalidNonNeg(g.ColorR) || g.ColorR > 1.0 ||
+		isInvalidNonNeg(g.ColorG) || g.ColorG > 1.0 ||
+		isInvalidNonNeg(g.ColorB) || g.ColorB > 1.0 {
+		return fmt.Errorf("invalid body color RGB (%v, %v, %v) (must be in [0, 1])", g.ColorR, g.ColorG, g.ColorB)
+	}
 	if isInvalidNonNeg(g.Herbivory) || isInvalidNonNeg(g.Carrion) || isInvalidNonNeg(g.Carnivory) {
 		return fmt.Errorf("invalid diet values (H=%v C=%v P=%v)", g.Herbivory, g.Carrion, g.Carnivory)
 	}
@@ -454,6 +470,15 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 	}
 	if rng.Float64() < rate*scentProfileRateScale {
 		g.ScentProfile = clamp(g.ScentProfile+rng.NormFloat64()*scentProfileStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*colorRateScale {
+		g.ColorR = clamp(g.ColorR+rng.NormFloat64()*colorStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*colorRateScale {
+		g.ColorG = clamp(g.ColorG+rng.NormFloat64()*colorStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*colorRateScale {
+		g.ColorB = clamp(g.ColorB+rng.NormFloat64()*colorStdDev, 0, 1)
 	}
 }
 

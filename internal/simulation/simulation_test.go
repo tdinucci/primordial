@@ -132,39 +132,46 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	o.Genome.VisionAngle = 90.0 * math.Pi / 180.0
 	o.Genome.EyeAngle = 20.0 * math.Pi / 180.0
 
-	// 1. A green plant straight ahead lights up BOTH inner eye sectors (L-inner=1, R-inner=2) with green.
+	const summerPhase = 0.375
+	const winterPhase = 0.875
+	bgR, bgG, bgB := GroundColor(summerPhase)
+
+	// 1. A green plant straight ahead raises Green strongly above sunlit ground and lowers Red on both inner eyes.
 	eng.world.AddFood(60, 50, 12, false)
 	eng.world.RebuildFoodIndex()
 	eng.rebuildOrganismGrid()
 
-	inp := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	inp := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	rLIn := inp[organism.InputEyeRedStart+1]
 	gLIn := inp[organism.InputEyeGreenStart+1]
 	bLIn := inp[organism.InputEyeBlueStart+1]
 	gRIn := inp[organism.InputEyeGreenStart+2]
-	if !(gLIn > 0.4 && gRIn > 0.4 && gLIn > rLIn*3 && gLIn > bLIn*2) {
-		t.Fatalf("expected plant ahead to read strongly green on both inner eyes, got L=(%.2f,%.2f,%.2f) R_G=%.2f",
-			rLIn, gLIn, bLIn, gRIn)
+	if !(gLIn > bgG+0.25 && gRIn > bgG+0.25 && rLIn < bgR-0.15 && gLIn > bLIn*2) {
+		t.Fatalf("expected plant ahead to read strongly green vs sunlit ground (%.2f,%.2f,%.2f), got L=(%.2f,%.2f,%.2f) R_G=%.2f",
+			bgR, bgG, bgB, rLIn, gLIn, bLIn, gRIn)
 	}
 
-	// 2. Placing a closer amber carcass ahead occludes the plant behind it (Eye Red > Eye Blue and strongly amber).
+	// 2. Placing a closer amber carcass ahead occludes the plant behind it (Red rises sharply above ground, Blue drops).
 	eng.world.AddFood(55, 50, 20, true)
 	eng.world.RebuildFoodIndex()
-	inpCorp := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	if !(inpCorp[organism.InputEyeRedStart+1] > 0.5 && inpCorp[organism.InputEyeRedStart+2] > 0.5) {
-		t.Fatalf("expected closer carcass to occlude plant with strong red/amber on both inner eyes, got L_R=%.2f R_R=%.2f",
-			inpCorp[organism.InputEyeRedStart+1], inpCorp[organism.InputEyeRedStart+2])
+	inpCorp := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if !(inpCorp[organism.InputEyeRedStart+1] > bgR+0.20 && inpCorp[organism.InputEyeRedStart+2] > bgR+0.20 &&
+		inpCorp[organism.InputEyeBlueStart+1] < bgB-0.12) {
+		t.Fatalf("expected closer amber carcass to occlude plant vs ground (%.2f,%.2f,%.2f), got L=(%.2f,%.2f,%.2f) R_R=%.2f",
+			bgR, bgG, bgB,
+			inpCorp[organism.InputEyeRedStart+1], inpCorp[organism.InputEyeGreenStart+1], inpCorp[organism.InputEyeBlueStart+1],
+			inpCorp[organism.InputEyeRedStart+2])
 	}
 
-	// 3. Darkness contracts visual range (so distant objects dim/vanish); cover dims brightness and warms Temperature.
-	inpOpen := eng.buildInputs(0, o, 30, 1.0, 1.0, 0.0, 0.0)
-	inpDark := eng.buildInputs(0, o, 30, 0.0, 1.0, 0.0, 0.0)
-	if inpDark[organism.InputEyeRedStart+1] >= inpOpen[organism.InputEyeRedStart+1]*0.65 {
+	// 3. Darkness dims ambient light and contracts visual range; cover shade dims brightness and warms Temperature.
+	inpOpen := eng.buildInputs(0, o, 30, 1.0, summerPhase, 1.0, 0.0, 0.0)
+	inpDark := eng.buildInputs(0, o, 30, 0.0, summerPhase, 1.0, 0.0, 0.0)
+	if inpDark[organism.InputEyeRedStart+1] >= inpOpen[organism.InputEyeRedStart+1]*0.40 {
 		t.Fatalf("expected midnight eye RGB (%.3f) significantly dimmer than daylight (%.3f)",
 			inpDark[organism.InputEyeRedStart+1], inpOpen[organism.InputEyeRedStart+1])
 	}
-	inpCover := eng.buildInputs(0, o, 30, 1.0, 1.0, 1.0, 0.0)
-	if !(inpCover[organism.InputEyeRedStart+1] < inpOpen[organism.InputEyeRedStart+1] &&
+	inpCover := eng.buildInputs(0, o, 30, 1.0, summerPhase, 1.0, 1.0, 0.0)
+	if !(inpCover[organism.InputEyeRedStart+1] < inpOpen[organism.InputEyeRedStart+1]*0.5 &&
 		inpCover[organism.InputTemperature] > inpOpen[organism.InputTemperature]) {
 		t.Fatalf("expected cover to dim eye brightness and warm felt temp: open=(%.2f,%.2f) cover=(%.2f,%.2f)",
 			inpOpen[organism.InputEyeRedStart+1], inpOpen[organism.InputTemperature],
@@ -173,7 +180,7 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 
 	// 4. Bite damage registers acute Pain, which fades on subsequent ticks.
 	o.TakeBiteDamage(6.0)
-	inpPain := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	inpPain := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	if inpPain[organism.InputPain] <= 0.3 {
 		t.Fatalf("expected acute Pain after bite damage, got %.2f", inpPain[organism.InputPain])
 	}
@@ -182,7 +189,7 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 		t.Fatalf("expected Pain to decay after Step: before=%.2f after=%.2f", inpPain[organism.InputPain], o.Pain)
 	}
 
-	// 5. Wide-set eyes open a real frontal blind spot while preserving flank/side vision,
+	// 5. Wide-set eyes open a real frontal blind spot (seeing pure ambient ground) while preserving flank vision,
 	//    and converged binocular eyes detect distant frontal targets beyond monocular range.
 	eng.world.Foods = eng.world.Foods[:0]
 	o.X, o.Y, o.Heading = 50, 50, 0
@@ -192,26 +199,26 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 
 	o.Genome.VisionAngle = 100.0 * math.Pi / 180.0
 	o.Genome.EyeAngle = 80.0 * math.Pi / 180.0 // 60° frontal blind spot [-30°, +30°]
-	inpBlind := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	inpBlind := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	for sec := 0; sec < world.NumVisionSectors; sec++ {
-		if inpBlind[organism.InputEyeGreenStart+sec] != 0 {
-			t.Fatalf("expected plant dead ahead to fall inside frontal blind spot, got sector %d green=%.3f",
-				sec, inpBlind[organism.InputEyeGreenStart+sec])
+		if math.Abs(inpBlind[organism.InputEyeGreenStart+sec]-bgG) > 1e-9 {
+			t.Fatalf("expected plant dead ahead to fall inside frontal blind spot (pure ground %.3f), got sector %d green=%.3f",
+				bgG, sec, inpBlind[organism.InputEyeGreenStart+sec])
 		}
 	}
 
-	// Place a plant on the right flank (+80° = right eye axis): wide-set right eye sees it clearly.
+	// Place a plant on the right flank (+80° = right eye axis): wide-set right eye sees it clearly above ground.
 	eng.world.Foods = eng.world.Foods[:0]
 	eng.world.AddFood(50+10*math.Cos(80*math.Pi/180), 50+10*math.Sin(80*math.Pi/180), 12, false)
 	eng.world.RebuildFoodIndex()
-	inpFlank := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
-	if inpFlank[organism.InputEyeGreenStart+2] == 0 && inpFlank[organism.InputEyeGreenStart+3] == 0 {
-		t.Fatalf("expected wide-set right eye to see plant on right flank, got R sectors=(%.3f,%.3f)",
-			inpFlank[organism.InputEyeGreenStart+2], inpFlank[organism.InputEyeGreenStart+3])
+	inpFlank := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if inpFlank[organism.InputEyeGreenStart+2] <= bgG+0.15 && inpFlank[organism.InputEyeGreenStart+3] <= bgG+0.15 {
+		t.Fatalf("expected wide-set right eye to see plant on right flank above bg %.3f, got R sectors=(%.3f,%.3f)",
+			bgG, inpFlank[organism.InputEyeGreenStart+2], inpFlank[organism.InputEyeGreenStart+3])
 	}
 
 	// Distant plant at 1.15x monocular range straight ahead: visible to converged binocular eyes,
-	// invisible when eyes are barely touching (no binocular overlap).
+	// indistinguishable from ground when eyes have no binocular overlap.
 	o.Genome.VisionAngle = 90.0 * math.Pi / 180.0
 	monoRange := o.VisionRange(28.0, 1.0) // exactly 28.0
 	eng.world.Foods = eng.world.Foods[:0]
@@ -219,19 +226,55 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	eng.world.RebuildFoodIndex()
 
 	o.Genome.EyeAngle = 15.0 * math.Pi / 180.0 // 60° binocular overlap -> range = 1.30 * monoRange
-	inpBino := eng.buildInputs(0, o, 28.0, 1.0, 0.0, 0.0, 0.0)
-	if inpBino[organism.InputEyeGreenStart+1] <= 0 || inpBino[organism.InputEyeGreenStart+2] <= 0 {
-		t.Fatalf("expected converged binocular eyes to spot plant at 1.15x monocular range, got L_in=%.3f R_in=%.3f",
-			inpBino[organism.InputEyeGreenStart+1], inpBino[organism.InputEyeGreenStart+2])
+	inpBino := eng.buildInputs(0, o, 28.0, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if inpBino[organism.InputEyeGreenStart+1] <= bgG+0.02 || inpBino[organism.InputEyeGreenStart+2] <= bgG+0.02 {
+		t.Fatalf("expected converged binocular eyes to spot plant at 1.15x monocular range above bg %.3f, got L_in=%.3f R_in=%.3f",
+			bgG, inpBino[organism.InputEyeGreenStart+1], inpBino[organism.InputEyeGreenStart+2])
 	}
 	o.Genome.EyeAngle = 45.0 * math.Pi / 180.0 // Touching cones, zero binocular overlap
-	inpNoBino := eng.buildInputs(0, o, 28.0, 1.0, 0.0, 0.0, 0.0)
-	if inpNoBino[organism.InputEyeGreenStart+1] != 0 || inpNoBino[organism.InputEyeGreenStart+2] != 0 {
-		t.Fatalf("expected non-overlapping eyes not to reach 1.15x monocular range, got L_in=%.3f R_in=%.3f",
-			inpNoBino[organism.InputEyeGreenStart+1], inpNoBino[organism.InputEyeGreenStart+2])
+	inpNoBino := eng.buildInputs(0, o, 28.0, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if math.Abs(inpNoBino[organism.InputEyeGreenStart+1]-bgG) > 1e-9 || math.Abs(inpNoBino[organism.InputEyeGreenStart+2]-bgG) > 1e-9 {
+		t.Fatalf("expected non-overlapping eyes to see pure ground %.3f at 1.15x monocular range, got L_in=%.3f R_in=%.3f",
+			bgG, inpNoBino[organism.InputEyeGreenStart+1], inpNoBino[organism.InputEyeGreenStart+2])
 	}
 
-	// 6. Passive body odor blend follows genome ScentProfile (C = 1-p, D = p) on left/right antennae.
+	// 6. Dark cave mouth produces strong negative contrast against sunlit ground, and Winter frost is paler than Summer earth.
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.RebuildFoodIndex()
+	o.Genome.EyeAngle = 20.0 * math.Pi / 180.0
+	wBgR, wBgG, wBgB := GroundColor(winterPhase)
+	if !(wBgB > bgB+0.25 && wBgG > bgG+0.15) {
+		t.Fatalf("expected frosty Winter ground (%.2f,%.2f,%.2f) paler/cooler than Summer (%.2f,%.2f,%.2f)",
+			wBgR, wBgG, wBgB, bgR, bgG, bgB)
+	}
+	eng.world.SafeZones = []world.Zone{{X: 60, Y: 50, Radius: 6}}
+	inpCave := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if !(inpCave[organism.InputEyeRedStart+1] < bgR*0.45 &&
+		inpCave[organism.InputEyeGreenStart+1] < bgG*0.45 &&
+		inpCave[organism.InputEyeBlueStart+1] < bgB*0.55) {
+		t.Fatalf("expected dark cave ahead to drop RGB sharply below ground (%.2f,%.2f,%.2f), got (%.2f,%.2f,%.2f)",
+			bgR, bgG, bgB,
+			inpCave[organism.InputEyeRedStart+1], inpCave[organism.InputEyeGreenStart+1], inpCave[organism.InputEyeBlueStart+1])
+	}
+	eng.world.SafeZones = nil
+
+	// 7. Evolvable organism cuticle RGB: pitch-black (0,0,0) stands out as a dark silhouette in daylight
+	//    (not an invisibility cloak) and does not depend on diet.
+	otherG := o.Genome.Clone(2)
+	otherG.ColorR, otherG.ColorG, otherG.ColorB = 0.0, 0.0, 0.0
+	otherG.Herbivory, otherG.Carrion, otherG.Carnivory = 0.0, 0.0, 1.0
+	blackOrg := organism.New(2, 0, 2, 0, 56, 50, 0, 150, 300, otherG)
+	eng.organisms = append(eng.organisms, blackOrg)
+	eng.rebuildOrganismGrid()
+	inpBlack := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if !(inpBlack[organism.InputEyeRedStart+1] < bgR*0.35 && inpBlack[organism.InputEyeGreenStart+1] < bgG*0.35) {
+		t.Fatalf("expected pitch-black organism to stand out as a dark silhouette vs sunlit ground (%.2f,%.2f), got (%.2f,%.2f)",
+			bgR, bgG, inpBlack[organism.InputEyeRedStart+1], inpBlack[organism.InputEyeGreenStart+1])
+	}
+	eng.organisms = eng.organisms[:1]
+	eng.rebuildOrganismGrid()
+
+	// 8. Passive body odor blend follows genome ScentProfile (C = 1-p, D = p) on left/right antennae.
 	o.X, o.Y, o.Heading = 50, 50, 0
 	for c := 0; c < world.NumChemicals; c++ {
 		clear(eng.world.Chemicals[c])
@@ -241,7 +284,7 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 		X: 57, Y: 56, Speed: 1.0,
 		Genome: o.Genome,
 	}, 2.0, 0.0)
-	inpChem := eng.buildInputs(0, o, 30, 1.0, 0.0, 0.0, 0.0)
+	inpChem := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	if !(inpChem[organism.InputChemDRight] > inpChem[organism.InputChemCRight]*4 &&
 		inpChem[organism.InputChemCLeft] == 0 && inpChem[organism.InputChemDLeft] == 0) {
 		t.Fatalf("expected right antenna to read ~85%% Chem D vs Chem C, got L=(%.3f,%.3f) R=(%.3f,%.3f)",

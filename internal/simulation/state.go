@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	stateFormatVersion    = 20
+	stateFormatVersion    = 21
 	minSupportedFormatVer = 20
 	loadTempPRNGSeed      = 1
 	stateFileMode         = 0o644
@@ -227,6 +227,13 @@ func (e *Engine) Load(path string) error {
 
 	orgs := make([]*organism.Organism, len(st.Organisms))
 	for i, so := range st.Organisms {
+		if st.FormatVersion < 21 && so.Genome.ColorR == 0 && so.Genome.ColorG == 0 && so.Genome.ColorB == 0 {
+			// Migrate pre-v21 checkpoints that lacked heritable RGB genes from their legacy diet tint.
+			h, c, p := so.Genome.Herbivory, so.Genome.Carrion, so.Genome.Carnivory
+			so.Genome.ColorR = clamp01(0.15*h + 0.95*c + 0.95*p)
+			so.Genome.ColorG = clamp01(0.85*h + 0.68*c + 0.22*p)
+			so.Genome.ColorB = clamp01(0.65*h + 0.10*c + 0.58*p)
+		}
 		o := organism.New(
 			so.ID,
 			so.ParentID,

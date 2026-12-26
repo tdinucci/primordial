@@ -8,37 +8,54 @@ import (
 	"github.com/tdinucci/primordial/internal/world"
 )
 
-// Physical RGB light reflectance for objects in the world (matching what the observer renders).
-// The compound eye only receives raw light intensities — never pre-labeled object types.
+// Physical RGB light reflectance for non-evolving environmental objects in the world.
+// The compound eye receives raw lit RGB intensities against sunlit seasonal ground —
+// never pre-labeled object types.
 const (
-	plantColorR, plantColorG, plantColorB    = 0.15, 0.95, 0.25 // Bright green foliage
-	corpseColorR, corpseColorG, corpseColorB = 0.62, 0.72, 0.12 // Warm ochre-olive carcass (separated from predator peak Red)
-	coverColorR, coverColorG, coverColorB    = 0.04, 0.06, 0.42 // Distinct cool-blue burrow/cave mouth (near-zero green/red)
-	rockColorR, rockColorG, rockColorB       = 0.38, 0.42, 0.48 // Dim neutral rock face
+	summerGroundR, summerGroundG, summerGroundB = 0.46, 0.43, 0.35 // Warm sunlit earth/steppe in Summer
+	winterGroundR, winterGroundG, winterGroundB = 0.62, 0.67, 0.74 // Pale frosty blue-gray terrain in Winter
+
+	plantColorR, plantColorG, plantColorB    = 0.14, 0.92, 0.22 // Bright green foliage
+	corpseColorR, corpseColorG, corpseColorB = 0.78, 0.64, 0.12 // Warm ochre-amber carcass
+	coverColorR, coverColorG, coverColorB    = 0.04, 0.05, 0.08 // Dark shadowed cave/burrow mouth (negative contrast in daylight)
+	rockColorR, rockColorG, rockColorB       = 0.58, 0.60, 0.63 // Neutral pale stone barrier
 
 	zoneInnerSkipFrac = 0.50 // Skip projecting a zone's rim when already deep inside it
 	coverShadeFrac    = 0.65 // Shaded burrow/cave interior dims visibility by up to 65%
 )
 
+// GroundColor returns the physical ambient ground RGB reflectance for the current seasonal phase,
+// shifting smoothly from warm sunlit earth in mid-Summer to pale frosty terrain in mid-Winter.
+func GroundColor(seasonPhase float64) (r, g, b float64) {
+	seasonWave := math.Sin((seasonPhase - seasonWavePhaseShift) * 2 * math.Pi)
+	winterFrac := clamp01((1.0 - seasonWave) * 0.5)
+	r = summerGroundR + winterFrac*(winterGroundR-summerGroundR)
+	g = summerGroundG + winterFrac*(winterGroundG-summerGroundG)
+	b = summerGroundB + winterFrac*(winterGroundB-summerGroundB)
+	return r, g, b
+}
+
 // buildInputs fills the 23 raw physical sensory channels for one organism:
-// 12 compound-eye RGB values (2 eyes x 2 sectors, dimmed by darkness/shade), 8 left/right
-// antennae chemicals (4 plumes), and 3 body sensations.
+// 12 compound-eye RGB values (2 eyes x 2 sectors against sunlit seasonal ground, dimmed by
+// night and cave shade), 8 left/right antennae chemicals (4 plumes), and 3 body sensations.
 func (e *Engine) buildInputs(
 	selfIdx int,
 	o *organism.Organism,
-	visionRange, daylight, ambientCold, coverFactor, clusterWarmth float64,
+	visionRange, daylight, seasonPhase, ambientCold, coverFactor, clusterWarmth float64,
 ) [organism.NumInputs]float64 {
 	var inputs [organism.NumInputs]float64
 
 	// 1. Two-eye compound vision: 4 angular sectors (L-outer, L-inner, R-inner, R-outer) x RGB.
-	// Darkness contracts effective sight distance smoothly down to NightLightFloor (single dimming);
-	// cover shade dims local light inside canopies.
-	localLight := clamp01(1.0 - coverShadeFrac*coverFactor)
+	// Ambient light dims smoothly from full daylight (1.0) down to NightLightFloor at midnight,
+	// and shaded cave interiors dim incoming light further by coverShadeFrac.
+	ambientLight := organism.NightLightFloor + (1.0-organism.NightLightFloor)*clamp01(daylight)
+	localLight := clamp01(ambientLight * (1.0 - coverShadeFrac*coverFactor))
+	bgR, bgG, bgB := GroundColor(seasonPhase)
 	orgVision := o.VisionRange(visionRange, daylight)
 	binoVision := o.BinocularVisionRange(visionRange, daylight)
 	halfEyeCone := clamp01(o.Genome.VisionAngle/genetics.MaxVisionAngle) * genetics.MaxVisionAngle * 0.5
 	eyeAngle := clamp01(o.Genome.EyeAngle/genetics.MaxEyeAngle) * genetics.MaxEyeAngle
-	eyeR, eyeG, eyeB := e.senseCompoundEye(selfIdx, o, orgVision, binoVision, halfEyeCone, eyeAngle, localLight)
+	eyeR, eyeG, eyeB := e.senseCompoundEye(selfIdx, o, orgVision, binoVision, halfEyeCone, eyeAngle, localLight, bgR, bgG, bgB)
 	for s := 0; s < world.NumVisionSectors; s++ {
 		inputs[organism.InputEyeRedStart+s] = eyeR[s]
 		inputs[organism.InputEyeGreenStart+s] = eyeG[s]
@@ -81,7 +98,7 @@ func (e *Engine) buildInputs(
 func (e *Engine) senseCompoundEye(
 	selfIdx int,
 	self *organism.Organism,
-	maxRange, binoRange, halfEyeCone, eyeAngle, localLight float64,
+	maxRange, binoRange, halfEyeCone, eyeAngle, localLight, bgR, bgG, bgB float64,
 ) (eyeR, eyeG, eyeB [world.NumVisionSectors]float64) {
 	if maxRange <= 0 || halfEyeCone <= 0 || localLight <= 0 {
 		return
@@ -96,6 +113,9 @@ func (e *Engine) senseCompoundEye(
 	var bestDist [world.NumVisionSectors]float64
 	for s := range bestDist {
 		bestDist[s] = queryRange + 1.0
+		eyeR[s] = clamp01(bgR * localLight)
+		eyeG[s] = clamp01(bgG * localLight)
+		eyeB[s] = clamp01(bgB * localLight)
 	}
 
 	recordHit := func(sec int, dist, effRange, r, g, b float64) {
@@ -103,10 +123,10 @@ func (e *Engine) senseCompoundEye(
 			return
 		}
 		bestDist[sec] = dist
-		prox := clamp01(1.0-dist/effRange) * localLight
-		eyeR[sec] = clamp01(r * prox)
-		eyeG[sec] = clamp01(g * prox)
-		eyeB[sec] = clamp01(b * prox)
+		prox := clamp01(1.0 - dist/effRange)
+		eyeR[sec] = clamp01((bgR + prox*(r-bgR)) * localLight)
+		eyeG[sec] = clamp01((bgG + prox*(g-bgG)) * localLight)
+		eyeB[sec] = clamp01((bgB + prox*(b-bgB)) * localLight)
 	}
 
 	// classifyAngle maps a relative angle to left-eye sector (0/1 or -1), right-eye sector (2/3 or -1),
@@ -165,9 +185,10 @@ func (e *Engine) senseCompoundEye(
 		}
 	})
 
-	// 2. Other living organisms (pure body color + physical size prominence).
-	queryRangeSq := queryRange * queryRange
-	e.orgGrid.VisitRange(self.X, self.Y, queryRange, func(otherIdx int) {
+	// 2. Other living organisms (heritable cuticle RGB reflectance; larger bodies extend closer).
+	orgQueryRange := queryRange + organism.BaseBodyRadius*4.0
+	orgQueryRangeSq := orgQueryRange * orgQueryRange
+	e.orgGrid.VisitRange(self.X, self.Y, orgQueryRange, func(otherIdx int) {
 		if otherIdx == selfIdx {
 			return
 		}
@@ -177,16 +198,17 @@ func (e *Engine) senseCompoundEye(
 		}
 		dx, dy := e.world.Delta(self.X, self.Y, other.X, other.Y)
 		d2 := dx*dx + dy*dy
-		if d2 > queryRangeSq {
+		if d2 > orgQueryRangeSq {
 			return
 		}
 		dist := math.Sqrt(d2)
+		edgeDist := math.Max(0, dist-other.Radius())
 		rel := wrapAngle(math.Atan2(dy, dx) - self.Heading)
 		secL, secR, effRange := classifyAngle(rel)
-		if (secL < 0 && secR < 0) || dist > effRange {
+		if (secL < 0 && secR < 0) || edgeDist > effRange {
 			return
 		}
-		improves := (secL >= 0 && dist < bestDist[secL]) || (secR >= 0 && dist < bestDist[secR])
+		improves := (secL >= 0 && edgeDist < bestDist[secL]) || (secR >= 0 && edgeDist < bestDist[secR])
 		if !improves {
 			return
 		}
@@ -194,12 +216,11 @@ func (e *Engine) senseCompoundEye(
 			return
 		}
 		r, g, b := other.BodyColor()
-		sizeScale := 0.75 + 0.25*other.Radius()
 		if secL >= 0 {
-			recordHit(secL, dist, effRange, r*sizeScale, g*sizeScale, b*sizeScale)
+			recordHit(secL, edgeDist, effRange, r, g, b)
 		}
 		if secR >= 0 {
-			recordHit(secR, dist, effRange, r*sizeScale, g*sizeScale, b*sizeScale)
+			recordHit(secR, edgeDist, effRange, r, g, b)
 		}
 	})
 

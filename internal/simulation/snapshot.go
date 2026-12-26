@@ -15,7 +15,7 @@ const (
 	radToDeg           = 180.0 / math.Pi
 )
 
-// NicheTraitStats records mean morphology, optics, and brain metrics for one active ecological niche.
+// NicheTraitStats records mean morphology, optics, color, and brain metrics for one active ecological niche.
 type NicheTraitStats struct {
 	AvgBodySize    float64 `json:"body_size"`
 	AvgArmor       float64 `json:"armor,omitempty"`
@@ -24,6 +24,9 @@ type NicheTraitStats struct {
 	AvgEyeAngleDeg float64 `json:"eye_angle_deg"`
 	AvgHidden      float64 `json:"hidden"`
 	AvgAge         float64 `json:"age"`
+	AvgColorR      float64 `json:"color_r"`
+	AvgColorG      float64 `json:"color_g"`
+	AvgColorB      float64 `json:"color_b"`
 }
 
 // TelemetrySample is a compact per-window summary used for long-run logging and analysis.
@@ -208,6 +211,10 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		nicheAccum[ni].AvgEyeAngleDeg += eyeDeg
 		nicheAccum[ni].AvgHidden += hiddenF
 		nicheAccum[ni].AvgAge += ageF
+		cr, cg, cb := o.BodyColor()
+		nicheAccum[ni].AvgColorR += cr
+		nicheAccum[ni].AvgColorG += cg
+		nicheAccum[ni].AvgColorB += cb
 	}
 
 	popF := float64(len(e.organisms))
@@ -254,6 +261,9 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			AvgEyeAngleDeg: acc.AvgEyeAngleDeg * inv,
 			AvgHidden:      acc.AvgHidden * inv,
 			AvgAge:         acc.AvgAge * inv,
+			AvgColorR:      acc.AvgColorR * inv,
+			AvgColorG:      acc.AvgColorG * inv,
+			AvgColorB:      acc.AvgColorB * inv,
 		}
 	}
 	if len(nicheTraits) > 0 {
@@ -326,6 +336,9 @@ type OrganismSnapshot struct {
 	MaxEnergy      float64 `json:"max_energy"`
 	BodySize       float64 `json:"body_size"`
 	Armor          float64 `json:"armor,omitempty"`
+	ColorR         float64 `json:"color_r"`
+	ColorG         float64 `json:"color_g"`
+	ColorB         float64 `json:"color_b"`
 	Age            uint64  `json:"age"`
 	BioAge         float64 `json:"bio_age"`
 	MaxBioAge      float64 `json:"max_bio_age"`
@@ -362,8 +375,12 @@ type WorldSnapshot struct {
 	Daylight          float64            `json:"daylight"`
 	IsNight           bool               `json:"is_night"`
 	Season            string             `json:"season"`
+	SeasonPhase       float64            `json:"season_phase"`
 	SeasonGrowth      float64            `json:"season_growth"`
 	AmbientCold       float64            `json:"ambient_cold"`
+	GroundR           float64            `json:"ground_r"`
+	GroundG           float64            `json:"ground_g"`
+	GroundB           float64            `json:"ground_b"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
 	Width             float64            `json:"width"`
@@ -415,7 +432,8 @@ type OrganismDetail struct {
 
 // Snapshot builds an immutable view of the current world state.
 func (e *Engine) Snapshot() WorldSnapshot {
-	dayNum, dayPhase, daylight, isNight, seasonName, _, seasonGrowth, ambientCold := e.dayAndSeason()
+	dayNum, dayPhase, daylight, isNight, seasonName, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
+	groundR, groundG, groundB := GroundColor(seasonPhase)
 	orgs := make([]OrganismSnapshot, len(e.organisms))
 	inSafe := make([]bool, len(e.organisms))
 	for i, o := range e.organisms {
@@ -468,8 +486,12 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		Daylight:          daylight,
 		IsNight:           isNight,
 		Season:            seasonName,
+		SeasonPhase:       seasonPhase,
 		SeasonGrowth:      seasonGrowth,
 		AmbientCold:       ambientCold,
+		GroundR:           groundR,
+		GroundG:           groundG,
+		GroundB:           groundB,
 		AvgOasisFertility: avgFert,
 		AvgHuddleWarmth:   avgHuddle,
 		Width:             e.world.Width,
@@ -561,6 +583,7 @@ func computeLineageDrift(g genetics.Genome, f lineageFounder) LineageDrift {
 }
 
 func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) OrganismSnapshot {
+	cr, cg, cb := o.BodyColor()
 	return OrganismSnapshot{
 		ID:             o.ID,
 		ParentID:       o.ParentID,
@@ -578,6 +601,9 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		MaxEnergy:      o.MaxEnergy,
 		BodySize:       o.Genome.BodySize,
 		Armor:          o.Genome.Armor,
+		ColorR:         cr,
+		ColorG:         cg,
+		ColorB:         cb,
 		Age:            o.Age,
 		BioAge:         o.BioAge,
 		MaxBioAge:      o.MaxBioAge,

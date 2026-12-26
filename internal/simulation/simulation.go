@@ -326,7 +326,7 @@ func (e *Engine) Step() {
 
 		coverFactor := e.world.CoverFactor(o.X, o.Y)
 		clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
-		inputs := e.buildInputs(i, o, visionRange, daylight, ambientCold, coverFactor, clusterWarmth)
+		inputs := e.buildInputs(i, o, visionRange, daylight, seasonPhase, ambientCold, coverFactor, clusterWarmth)
 
 		o.PrevEnergy = o.Energy
 		dx, dy := o.Step(inputs, organism.Environment{
