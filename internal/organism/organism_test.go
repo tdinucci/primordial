@@ -536,3 +536,50 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 		t.Fatalf("expected proto-jaw bite cost (%.5f) << apex bite cost (%.5f)", protoCost, apexCost)
 	}
 }
+
+// Verifies BodySize locomotion allometry (mass-scaled move cost and mild inertia speed drag)
+// and tight-burrow constriction inside cover for bodies larger than 1.0x.
+func TestBodySizeLocomotionAndBurrowDrag(t *testing.T) {
+	makeSized := func(size float64) *Organism {
+		g := testGenome()
+		g.Armor = 0.0
+		g.BodySize = size
+		return New(1, 0, 1, 0, 50, 50, 0, 400, 500, g)
+	}
+
+	var inp [NumInputs]float64
+	inp[InputEyeGreenStart] = 1.0
+	openEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0, CoverFactor: 0.0}
+	coverEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0, CoverFactor: 1.0}
+
+	smallOpen := makeSized(0.8)
+	giantOpen := makeSized(3.0)
+	for i := 0; i < 40; i++ {
+		smallOpen.Energy, giantOpen.Energy = 400, 400
+		smallOpen.Step(inp, openEnv)
+		giantOpen.Step(inp, openEnv)
+	}
+	if giantOpen.Speed >= smallOpen.Speed*0.85 {
+		t.Fatalf("expected giant top speed (%.3f) < small top speed (%.3f)", giantOpen.Speed, smallOpen.Speed)
+	}
+	smallMoveDelta := smallOpen.tickEnergyCost(1.0, openEnv) - smallOpen.tickEnergyCost(0.0, openEnv)
+	giantMoveDelta := giantOpen.tickEnergyCost(1.0, openEnv) - giantOpen.tickEnergyCost(0.0, openEnv)
+	if giantMoveDelta <= smallMoveDelta*3.5 {
+		t.Fatalf("expected mass-scaled move cost for 3.0x body (%.5f) >> 0.8x body (%.5f)", giantMoveDelta, smallMoveDelta)
+	}
+
+	// Inside cover burrows, small bodies (<= 1.0x) move at full open speed while giants suffer constriction drag.
+	smallCover := makeSized(0.8)
+	giantCover := makeSized(3.0)
+	for i := 0; i < 40; i++ {
+		smallCover.Energy, giantCover.Energy = 400, 400
+		smallCover.Step(inp, coverEnv)
+		giantCover.Step(inp, coverEnv)
+	}
+	if math.Abs(smallCover.Speed-smallOpen.Speed) > 1e-6 {
+		t.Fatalf("expected small body speed inside cover (%.4f) == open speed (%.4f)", smallCover.Speed, smallOpen.Speed)
+	}
+	if giantCover.Speed >= giantOpen.Speed*0.70 {
+		t.Fatalf("expected giant speed inside burrow (%.4f) significantly slower than open (%.4f)", giantCover.Speed, giantOpen.Speed)
+	}
+}

@@ -20,8 +20,8 @@ const (
 	DefaultCheckpointInterval = 5000 // Save 1 gzipped checkpoint every 5,000 ticks
 	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints
 	DefaultBottleneckPop      = 30   // Log a bottleneck event below this population
-	DefaultStagnationYears    = 3    // Flag stagnation after 3 consecutive flat single-niche years
-	DefaultMonocultureYears   = 5    // Flag stagnation after 5 consecutive single-niche years with flat diet regardless of neutral drift
+	DefaultStagnationYears    = 5    // Flag stagnation after 5 consecutive flat single-niche years
+	DefaultMonocultureYears   = 7    // Flag stagnation after 7 consecutive single-niche years with flat diet/armor regardless of neutral drift
 
 	bottleneckRecoveryMult  = 2
 	nicheEmergeMinPop       = 5
@@ -97,12 +97,16 @@ type TelemetryRow struct {
 	Weather            string  `json:"weather,omitempty"`
 	WeatherFactor      float64 `json:"weather_factor,omitempty"`
 	ClimateGrowth      float64 `json:"climate_growth,omitempty"`
-	BirthsDelta        uint64  `json:"births"`
-	DeathsStarveDelta  uint64  `json:"deaths_starve"`
-	DeathsOldAgeDelta  uint64  `json:"deaths_old_age"`
-	DeathsPredDelta    uint64  `json:"deaths_predation"`
-	DeathsDangerDelta  uint64  `json:"deaths_danger,omitempty"`
-	DeathsIllnessDelta uint64  `json:"deaths_illness,omitempty"`
+	BirthsDelta         uint64  `json:"births"`
+	DeathsStarveDelta   uint64  `json:"deaths_starve"`
+	DeathsOldAgeDelta   uint64  `json:"deaths_old_age"`
+	DeathsPredDelta     uint64  `json:"deaths_predation"`
+	DeathsPredHerbDelta uint64  `json:"deaths_pred_h,omitempty"`
+	DeathsPredScavDelta uint64  `json:"deaths_pred_s,omitempty"`
+	DeathsPredPredDelta uint64  `json:"deaths_pred_p,omitempty"`
+	DeathsPredOmniDelta uint64  `json:"deaths_pred_o,omitempty"`
+	DeathsDangerDelta   uint64  `json:"deaths_danger,omitempty"`
+	DeathsIllnessDelta  uint64  `json:"deaths_illness,omitempty"`
 }
 
 // RunEvent is one JSONL line in events.jsonl marking a milestone or crisis.
@@ -376,6 +380,10 @@ func (r *Recorder) recordSample(eng *simulation.Engine) error {
 		row.DeathsStarveDelta = subSat(sample.DeathsStarvation, r.prevSample.DeathsStarvation)
 		row.DeathsOldAgeDelta = subSat(sample.DeathsOldAge, r.prevSample.DeathsOldAge)
 		row.DeathsPredDelta = subSat(sample.DeathsPredation, r.prevSample.DeathsPredation)
+		row.DeathsPredHerbDelta = subSat(sample.DeathsPredHerbivore, r.prevSample.DeathsPredHerbivore)
+		row.DeathsPredScavDelta = subSat(sample.DeathsPredScavenger, r.prevSample.DeathsPredScavenger)
+		row.DeathsPredPredDelta = subSat(sample.DeathsPredPredator, r.prevSample.DeathsPredPredator)
+		row.DeathsPredOmniDelta = subSat(sample.DeathsPredOmnivore, r.prevSample.DeathsPredOmnivore)
 	}
 
 	if err := appendJSONLine(r.telemetryFile, row); err != nil {
@@ -552,7 +560,7 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 		return true
 	}
 
-	// 1. Short window (default 3 years): single niche AND all tracked traits/behaviors flat.
+	// 1. Short window (default 5 years): single niche AND all tracked traits/behaviors flat.
 	win := history[len(history)-windowYears:]
 	if allSingleNiche(win) &&
 		spread(win, func(y yearSummary) float64 { return y.avgHidden }) < stagnantMaxHiddenDrift &&
@@ -566,7 +574,7 @@ func isWindowStagnant(history []yearSummary, windowYears int) bool {
 		return true
 	}
 
-	// 2. Long monoculture guard (default 5+ years): persistent single niche with flat diet
+	// 2. Long monoculture guard (default 7+ years): persistent single niche with flat diet
 	//    and flat armor, even if neutral mutation noise wobbles hidden neurons or body size.
 	//    Defer if the latest year shows an emerging minor-niche cohort or established diet fork.
 	monoYears := max(DefaultMonocultureYears, windowYears+2)

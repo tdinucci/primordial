@@ -19,17 +19,29 @@
     dragModeTabs: document.getElementById("drag-mode-tabs"),
     btnZoomReset: document.getElementById("btn-chart-zoom-reset"),
     popScaleTabs: document.getElementById("pop-scale-tabs"),
+    worldScaleTabs: document.getElementById("world-scale-tabs"),
+    nicheScaleTabs: document.getElementById("niche-scale-tabs"),
+    lineageScaleTabs: document.getElementById("lineage-scale-tabs"),
     echartsMissing: document.getElementById("echarts-missing"),
     eventsCount: document.getElementById("events-count"),
     eventsTbody: document.getElementById("events-tbody"),
     ckptsCount: document.getElementById("ckpts-count"),
     ckptsTbody: document.getElementById("ckpts-tbody"),
     trackPop: document.getElementById("track-pop"),
+    trackDiet: document.getElementById("track-diet"),
     trackWorld: document.getElementById("track-world"),
     trackWeather: document.getElementById("track-weather"),
     weatherTrackSummary: document.getElementById("weather-track-summary"),
     trackDeaths: document.getElementById("track-deaths"),
     trackEvo: document.getElementById("track-evo"),
+    trackNicheTraits: document.getElementById("track-niche-traits"),
+    nicheTraitTabs: document.getElementById("niche-trait-tabs"),
+    trackOptics: document.getElementById("track-optics"),
+    opticsModeTabs: document.getElementById("optics-mode-tabs"),
+    trackColorBlock: document.getElementById("track-color-block"),
+    trackColor: document.getElementById("track-color"),
+    colorTrackSummary: document.getElementById("color-track-summary"),
+    trackLineages: document.getElementById("track-lineages"),
     trackBrain: document.getElementById("track-brain"),
     trackMemory: document.getElementById("track-memory"),
   };
@@ -59,7 +71,12 @@
   let currentDetail = null;
   let activeView = "report"; // "report" or "reference"
   let popScale = "lin";
+  let worldScale = "lin";
+  let nicheScale = "lin";
+  let lineageScale = "lin";
   let dragMode = "select"; // "select" (box zoom) or "pan" (drag scroll)
+  let nicheTraitMetric = "metabolism";
+  let opticsMode = "all"; // "all" or "niche"
   let charts = [];
 
   function fmtInt(n) {
@@ -526,16 +543,22 @@
 
     const containers = [
       el.trackPop,
+      el.trackDiet,
       el.trackWorld,
       el.trackWeather,
       el.trackDeaths,
       el.trackEvo,
+      el.trackNicheTraits,
+      el.trackOptics,
+      el.trackColor,
+      el.trackLineages,
       el.trackBrain,
       el.trackMemory,
     ];
     charts = containers.map((dom) => {
       const inst = window.echarts.init(dom, null, { renderer: "canvas" });
       inst.group = CHART_GROUP;
+      attachLegendFilter(inst, dom);
       return inst;
     });
     window.echarts.connect(CHART_GROUP);
@@ -543,6 +566,58 @@
       for (const ch of charts) ch.resize();
     });
     return true;
+  }
+
+  // Clicking a legend key isolates (filters to) that series; clicking the sole
+  // active key again restores all series. Shift/Ctrl/Cmd+click toggles multiple.
+  let lastLegendClick = { chart: null, multi: false };
+
+  function attachLegendFilter(inst, dom) {
+    const recordClick = (evt) => {
+      lastLegendClick = {
+        chart: inst,
+        multi: Boolean(evt.shiftKey || evt.ctrlKey || evt.metaKey),
+      };
+    };
+    dom.addEventListener("pointerdown", recordClick, true);
+    dom.addEventListener("click", recordClick, true);
+
+    inst.on("legendselectchanged", (params) => {
+      const selected = params && params.selected;
+      const name = params && params.name;
+      if (!selected || !name) return;
+
+      const names = Object.keys(selected);
+      const preSelected = { ...selected, [name]: !selected[name] };
+
+      // Ignore legend toggles forwarded from another chart via echarts.connect().
+      if (lastLegendClick.chart !== inst) {
+        inst.setOption({ legend: { selected: preSelected } });
+        return;
+      }
+
+      if (names.length <= 1) {
+        inst.setOption({ legend: { selected: { [name]: true } } });
+        return;
+      }
+
+      if (lastLegendClick.multi) {
+        if (!names.some((k) => selected[k])) {
+          const allOn = {};
+          for (const k of names) allOn[k] = true;
+          inst.setOption({ legend: { selected: allOn } });
+        }
+        return;
+      }
+
+      const preOn = names.filter((k) => preSelected[k]);
+      const wasSoleSelected = preOn.length === 1 && preOn[0] === name;
+      const next = {};
+      for (const k of names) {
+        next[k] = wasSoleSelected ? true : k === name;
+      }
+      inst.setOption({ legend: { selected: next } });
+    });
   }
 
   function buildSeasonMarkAreas(rows) {
@@ -658,10 +733,24 @@
       });
     }
 
-    // Attach background bands & event lines to the first series cleanly.
+    // Keep seasonal background bands & event lines on a silent backdrop series
+    // so filtering out series[0] via the legend never hides them.
+    const legendData = series.map((s) => s.name);
+    const plotSeries = series.slice();
     if (series.length > 0) {
-      series[0].markArea = { silent: true, data: markAreas !== null ? markAreas : buildSeasonMarkAreas(rows) };
-      series[0].markLine = { silent: true, symbol: "none", animation: false, data: buildEventMarkLines(events) };
+      plotSeries.push({
+        name: "__backdrop__",
+        type: "line",
+        data: [],
+        silent: true,
+        showSymbol: false,
+        legendHoverLink: false,
+        tooltip: { show: false },
+        lineStyle: { opacity: 0 },
+        itemStyle: { opacity: 0 },
+        markArea: { silent: true, data: markAreas !== null ? markAreas : buildSeasonMarkAreas(rows) },
+        markLine: { silent: true, symbol: "none", animation: false, data: buildEventMarkLines(events) },
+      });
     }
 
     return {
@@ -674,6 +763,7 @@
         bottom: hasSlider ? 52 : 24,
       },
       legend: {
+        data: legendData,
         top: 4,
         left: 54,
         textStyle: { color: "#9fb0c7", fontSize: 11 },
@@ -722,7 +812,7 @@
       },
       yAxis: yAxes,
       dataZoom,
-      series,
+      series: plotSeries,
     };
   }
 
@@ -769,52 +859,34 @@
     const events = d.events || [];
     const rowByTick = buildRowLookup(rows);
 
-    const logVal = (v) => (popScale === "log" ? Math.max(1, v || 0) : (v || 0));
-
     // 1. Population by Niche
-    charts[0].setOption(
-      baseTrackOption(rows, events, rowByTick, {
-        yAxes: [makeYAxis({ log: popScale === "log" })],
-        series: [
-          lineSeries("Herbivore", rows.map((r) => [r.tick, logVal(r.herbivores)]), "#34d399", { width: 2.0 }),
-          lineSeries("Scavenger", rows.map((r) => [r.tick, logVal(r.scavengers)]), "#f59e0b"),
-          lineSeries("Predator", rows.map((r) => [r.tick, logVal(r.predators)]), "#ec4899"),
-          lineSeries("Omnivore", rows.map((r) => [r.tick, logVal(r.omnivores)]), "#a78bfa", { width: 1.5 }),
-          lineSeries("Total Pop", rows.map((r) => [r.tick, logVal(r.pop)]), "rgba(226, 232, 240, 0.55)", { width: 1.2, dash: true }),
-        ],
-        tooltipFmt: (name, val, r) => {
-          if (!r) return fmtInt(val);
-          const actual = {
-            Herbivore: r.herbivores,
-            Scavenger: r.scavengers,
-            Predator: r.predators,
-            Omnivore: r.omnivores,
-            "Total Pop": r.pop,
-          }[name];
-          return fmtInt(actual !== undefined ? actual : val);
-        },
-      }),
-      true
-    );
+    renderPopTrack(charts[0], rows, events, rowByTick);
 
-    // 2. World Resources & Oasis Fertility
+    // 2. Continuous Diet Drift (Simplex Averages)
+    const dietSeries = [
+      lineSeries("Mean Herbivory %", rows.map((r) => [r.tick, Number(((r.diet_h || 0) * 100).toFixed(1))]), "#34d399", { width: 1.9 }),
+      lineSeries("Mean Carrion %", rows.map((r) => [r.tick, Number(((r.diet_c || 0) * 100).toFixed(1))]), "#f59e0b", { width: 1.8 }),
+      lineSeries("Mean Carnivory %", rows.map((r) => [r.tick, Number(((r.diet_p || 0) * 100).toFixed(1))]), "#ec4899", { width: 1.8 }),
+    ];
+    dietSeries[1].markLine = {
+      silent: true,
+      symbol: "none",
+      animation: false,
+      data: [{ yAxis: 55, lineStyle: { color: "rgba(148, 163, 184, 0.40)", type: "dashed", width: 1 }, label: { show: false } }],
+    };
     charts[1].setOption(
       baseTrackOption(rows, events, rowByTick, {
-        yAxes: [
-          makeYAxis({}),
-          makeYAxis({ max: 100, color: "#4ade80", splitLine: false, formatter: (v) => `${v}%` }),
-        ],
-        series: [
-          lineSeries("Plants", rows.map((r) => [r.tick, r.food || 0]), "#4ade80", { width: 1.8 }),
-          lineSeries("Corpses", rows.map((r) => [r.tick, r.corpses || 0]), "#facc15", { width: 1.5 }),
-          lineSeries("Oasis Fertility", rows.map((r) => [r.tick, Number(((r.avg_oasis_fertility || 0) * 100).toFixed(1))]), "rgba(74, 222, 128, 0.65)", { yAxisIndex: 1, width: 1.3, dash: true }),
-        ],
-        tooltipFmt: (name, val) => (name === "Oasis Fertility" ? `${Number(val).toFixed(1)}%` : fmtInt(val)),
+        yAxes: [makeYAxis({ min: 0, max: 100, formatter: (v) => `${v}%` })],
+        series: dietSeries,
+        tooltipFmt: (_name, val) => `${Number(val).toFixed(1)}%`,
       }),
       true
     );
 
-    // 3. Weather & Climate (stochastic Rain/Drought bands + Effective Regrowth + Ambient Temperature)
+    // 3. World Resources & Oasis Fertility
+    renderWorldTrack(charts[2], rows, events, rowByTick);
+
+    // 4. Weather & Climate (stochastic Rain/Drought bands + Effective Regrowth + Ambient Temperature)
     const analysis = d.analysis || {};
     const hasWeather = Boolean(analysis.has_weather) || rows.some((r) => Boolean(r.weather));
     if (el.weatherTrackSummary) {
@@ -859,7 +931,7 @@
         },
       ],
     };
-    charts[2].setOption(
+    charts[3].setOption(
       baseTrackOption(rows, events, rowByTick, {
         markAreas: hasWeather ? buildWeatherMarkAreas(rows) : null,
         yAxes: [
@@ -883,7 +955,7 @@
       true
     );
 
-    // 4. Deaths per Sample Window (stacked bars)
+    // 5. Births & Deaths per Sample Window (stacked death bars + births + cannibalism line)
     const barSeries = (name, data, color) => ({
       name,
       type: "bar",
@@ -892,39 +964,55 @@
       barMaxWidth: 10,
       itemStyle: { color },
     });
-    charts[3].setOption(
+    const hasPredBreakdown = rows.some((r) => (r.deaths_pred_h || 0) + (r.deaths_pred_p || 0) + (r.deaths_pred_s || 0) + (r.deaths_pred_o || 0) > 0);
+    const deathSeries = [
+      barSeries("Starvation", rows.map((r) => [r.tick, r.deaths_starve || 0]), "#f59e0b"),
+      barSeries("Predation", rows.map((r) => [r.tick, r.deaths_predation || 0]), "#ec4899"),
+      barSeries("Hazards", rows.map((r) => [r.tick, r.deaths_danger || 0]), "#f85149"),
+      barSeries("Illness", rows.map((r) => [r.tick, r.deaths_illness || 0]), "#a3e635"),
+      barSeries("Old Age", rows.map((r) => [r.tick, r.deaths_old_age || 0]), "#a78bfa"),
+      lineSeries("Births", rows.map((r) => [r.tick, r.births || 0]), "#34d399", { width: 1.7, dash: true }),
+    ];
+    if (hasPredBreakdown) {
+      deathSeries.push(lineSeries("Cannibalism (P→P)", rows.map((r) => [r.tick, r.deaths_pred_p || 0]), "#38bdf8", { width: 1.6, dash: true }));
+    }
+    charts[4].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [makeYAxis({})],
-        series: [
-          barSeries("Starvation", rows.map((r) => [r.tick, r.deaths_starve || 0]), "#f59e0b"),
-          barSeries("Predation", rows.map((r) => [r.tick, r.deaths_predation || 0]), "#ec4899"),
-          barSeries("Hazards", rows.map((r) => [r.tick, r.deaths_danger || 0]), "#f85149"),
-          barSeries("Illness", rows.map((r) => [r.tick, r.deaths_illness || 0]), "#a3e635"),
-          barSeries("Old Age", rows.map((r) => [r.tick, r.deaths_old_age || 0]), "#a78bfa"),
-        ],
-        tooltipFmt: (_name, val) => fmtInt(val),
+        series: deathSeries,
+        tooltipFmt: (name, val, r) => {
+          if (name === "Predation" && r && hasPredBreakdown && (r.deaths_predation || 0) > 0) {
+            return `${fmtInt(val)} (H:${fmtInt(r.deaths_pred_h || 0)} P:${fmtInt(r.deaths_pred_p || 0)} S:${fmtInt(r.deaths_pred_s || 0)} O:${fmtInt(r.deaths_pred_o || 0)})`;
+          }
+          return fmtInt(val);
+        },
       }),
       true
     );
 
-    // 5. Behaviour, Cover, Clustering & Swarming (with Body Size & Vision in tooltip)
-    charts[4].setOption(
+    // 6. Behaviour, Cover, Speed, Clustering & Swarming (with Body Size & Vision in tooltip)
+    charts[5].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
-          makeYAxis({ max: 100, formatter: (v) => `${v}%` }),
-          makeYAxis({ color: "#f59e0b", splitLine: false, formatter: (v) => `${Number(v).toFixed(1)}×` }),
+          makeYAxis({
+            max: (v) => Math.min(100, Math.max(20, Math.ceil((v.max * 1.15) / 5) * 5)),
+            formatter: (v) => `${v}%`,
+          }),
+          makeYAxis({ color: "#f59e0b", splitLine: false, formatter: (v) => Number(v).toFixed(1) }),
         ],
         series: [
-          lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#7dd3fc", { width: 1.8, area: "rgba(125, 211, 252, 0.14)" }),
-          lineSeries("Cluster Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#fb7185", { width: 1.8 }),
-          lineSeries("Avg Armor %", rows.map((r) => [r.tick, Number(((r.avg_armor || 0) * 100).toFixed(1))]), "#94a3b8", { width: 1.6, dash: true }),
+          lineSeries("% In Cover", rows.map((r) => [r.tick, r.pop > 0 ? Number(((r.in_cover / r.pop) * 100).toFixed(1)) : 0]), "#38bdf8", { width: 1.8, area: "rgba(56, 189, 248, 0.14)" }),
+          lineSeries("Cluster Warmth %", rows.map((r) => [r.tick, Number(((r.avg_huddle_warmth || 0) * 100).toFixed(1))]), "#f43f5e", { width: 1.8 }),
+          lineSeries("Avg Armor %", rows.map((r) => [r.tick, Number(((r.avg_armor || 0) * 100).toFixed(1))]), "#cbd5e1", { width: 1.5, dash: true }),
+          lineSeries("Avg Speed", rows.map((r) => [r.tick, Number((r.avg_speed || 0).toFixed(2))]), "#c084fc", { yAxisIndex: 1, width: 1.7 }),
           lineSeries("Avg Body Size", rows.map((r) => [r.tick, Number((r.avg_body_size || 1).toFixed(2))]), "#34d399", { yAxisIndex: 1, width: 1.5, dash: true }),
-          lineSeries("Swarm Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.6 }),
+          lineSeries("Swarm Index", rows.map((r) => [r.tick, Number((r.cluster_index || 1).toFixed(2))]), "#f59e0b", { yAxisIndex: 1, width: 1.7 }),
         ],
         tooltipFmt: (name, val, r) => {
           if (name === "% In Cover") return `${Number(val).toFixed(1)}% (${fmtInt(r ? r.in_cover : 0)})`;
           if (name === "Cluster Warmth %") return `+${Number(val).toFixed(1)}% chill saved`;
           if (name === "Avg Armor %") return `${Number(val).toFixed(1)}% carapace`;
+          if (name === "Avg Speed") return `${Number(val).toFixed(2)} u/t`;
           if (name === "Avg Body Size") {
             const aim = r && r.avg_eye_angle_deg ? ` @ ±${Math.round(r.avg_eye_angle_deg)}°` : "";
             return `${Number(val).toFixed(2)}× (FOV ${Math.round((r && r.avg_vision_deg) || 0)}°${aim})`;
@@ -935,8 +1023,20 @@
       true
     );
 
-    // 6. Brain Complexity
-    charts[5].setOption(
+    // 7. Arms Race & Per-Niche Trait Divergence
+    renderNicheTraitsTrack(charts[6], rows, events, rowByTick);
+
+    // 8. Optics Evolution (Vision Cone, Eye Spread & Blind Spot)
+    renderOpticsTrack(charts[7], rows, events, rowByTick);
+
+    // 9. Body Colour Evolution by Niche (true-colour synchronized ribbons vs. seasonal ground)
+    renderColorEvolutionTrack(charts[8], d, rows, events, rowByTick);
+
+    // 10. Lineage Diversity, Speciation & Lifespan
+    renderLineagesTrack(charts[9], rows, events, rowByTick);
+
+    // 11. Brain Complexity
+    charts[10].setOption(
       baseTrackOption(rows, events, rowByTick, {
         yAxes: [
           makeYAxis({}),
@@ -944,7 +1044,7 @@
         ],
         series: [
           lineSeries("Avg Hidden Neurons", rows.map((r) => [r.tick, Number((r.avg_hidden || 0).toFixed(2))]), "#34d399", { width: 2.0 }),
-          lineSeries("Max Hidden Neurons", rows.map((r) => [r.tick, r.max_hidden || 0]), "#6ee7b7", { width: 1.3, dash: true }),
+          lineSeries("Max Hidden Neurons", rows.map((r) => [r.tick, r.max_hidden || 0]), "#f59e0b", { width: 1.4, dash: true }),
           lineSeries("Avg Connections", rows.map((r) => [r.tick, Number((r.avg_conns || 0).toFixed(1))]), "#a78bfa", { yAxisIndex: 1, width: 1.7 }),
         ],
         tooltipFmt: (name, val) => (name === "Max Hidden Neurons" ? fmtInt(val) : Number(val).toFixed(2)),
@@ -952,19 +1052,18 @@
       true
     );
 
-    // 7. Memory & Lifetime Plasticity (includes shared bottom zoom/pan slider)
-    charts[6].setOption(
+    // 12. Memory & Lifetime Plasticity
+    charts[11].setOption(
       baseTrackOption(rows, events, rowByTick, {
-        hasSlider: true,
         yAxes: [
           makeYAxis({}),
-          makeYAxis({ max: 100, color: "#7dd3fc", splitLine: false, formatter: (v) => `${v}%` }),
+          makeYAxis({ max: 100, color: "#34d399", splitLine: false, formatter: (v) => `${v}%` }),
         ],
         series: [
           lineSeries("Avg Recurrent Synapses", rows.map((r) => [r.tick, Number((r.avg_recurrent || 0).toFixed(2))]), "#22d3ee", { width: 2.0 }),
           lineSeries("Lifetime Learning Δ", rows.map((r) => [r.tick, Number((r.avg_plastic_delta || 0).toFixed(3))]), "#facc15", { width: 1.8 }),
-          lineSeries("% Recurrent Brains", rows.map((r) => [r.tick, Number(((r.recurrent_share || 0) * 100).toFixed(1))]), "rgba(125, 211, 252, 0.75)", { yAxisIndex: 1, width: 1.5 }),
-          lineSeries("Learning Rate (×100)", rows.map((r) => [r.tick, Number(((r.avg_learning_rate || 0) * 100).toFixed(2))]), "#f472b6", { width: 1.3, dash: true }),
+          lineSeries("% Recurrent Brains", rows.map((r) => [r.tick, Number(((r.recurrent_share || 0) * 100).toFixed(1))]), "#34d399", { yAxisIndex: 1, width: 1.6 }),
+          lineSeries("Learning Rate (×100)", rows.map((r) => [r.tick, Number(((r.avg_learning_rate || 0) * 100).toFixed(2))]), "#f472b6", { width: 1.4, dash: true }),
         ],
         tooltipFmt: (name, val, r) => {
           if (name === "% Recurrent Brains") return `${Number(val).toFixed(1)}%`;
@@ -979,8 +1078,585 @@
     applyDragMode();
   }
 
+  function renderPopTrack(chart, rows, events, rowByTick) {
+    const logVal = (v) => (popScale === "log" ? Math.max(1, v || 0) : (v || 0));
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [makeYAxis({ log: popScale === "log" })],
+        series: [
+          lineSeries("Herbivore", rows.map((r) => [r.tick, logVal(r.herbivores)]), "#34d399", { width: 2.0 }),
+          lineSeries("Scavenger", rows.map((r) => [r.tick, logVal(r.scavengers)]), "#f59e0b"),
+          lineSeries("Predator", rows.map((r) => [r.tick, logVal(r.predators)]), "#ec4899"),
+          lineSeries("Omnivore", rows.map((r) => [r.tick, logVal(r.omnivores)]), "#a78bfa", { width: 1.5 }),
+          lineSeries("Total Pop", rows.map((r) => [r.tick, logVal(r.pop)]), "rgba(226, 232, 240, 0.55)", { width: 1.2, dash: true }),
+        ],
+        tooltipFmt: (name, val, r) => {
+          if (!r) return fmtInt(val);
+          const actual = {
+            Herbivore: r.herbivores,
+            Scavenger: r.scavengers,
+            Predator: r.predators,
+            Omnivore: r.omnivores,
+            "Total Pop": r.pop,
+          }[name];
+          return fmtInt(actual !== undefined ? actual : val);
+        },
+      }),
+      true
+    );
+  }
+
+  function renderWorldTrack(chart, rows, events, rowByTick) {
+    const isLog = worldScale === "log";
+    const lv = (v) => (isLog ? Math.max(1, v || 0) : (v || 0));
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [
+          makeYAxis({ log: isLog }),
+          makeYAxis({ max: 100, color: "#38bdf8", splitLine: false, formatter: (v) => `${v}%` }),
+        ],
+        series: [
+          lineSeries("Plants", rows.map((r) => [r.tick, lv(r.food)]), "#4ade80", { width: 1.8 }),
+          lineSeries("Corpses", rows.map((r) => [r.tick, lv(r.corpses)]), "#facc15", { width: 1.5 }),
+          lineSeries("Oasis Fertility", rows.map((r) => [r.tick, Number(((r.avg_oasis_fertility || 0) * 100).toFixed(1))]), "#38bdf8", { yAxisIndex: 1, width: 1.4, dash: true }),
+        ],
+        tooltipFmt: (name, val, r) => {
+          if (name === "Oasis Fertility") return `${Number(val).toFixed(1)}%`;
+          if (r && name === "Plants") return fmtInt(r.food || 0);
+          if (r && name === "Corpses") return fmtInt(r.corpses || 0);
+          return fmtInt(val);
+        },
+      }),
+      true
+    );
+  }
+
+  function renderLineagesTrack(chart, rows, events, rowByTick) {
+    const isLog = lineageScale === "log";
+    const lv = (v) => (isLog ? Math.max(1, v || 0) : (v || 0));
+    const hasOriginSplit = rows.some((r) => (r.seed_lineages || 0) > 0 || (r.forked_lineages || 0) > 0);
+    const lineageSeries = hasOriginSplit
+      ? [
+          lineSeries("Starter Lineages", rows.map((r) => [r.tick, lv(r.seed_lineages)]), "#38bdf8", { width: 1.8 }),
+          lineSeries("Forked Lineages", rows.map((r) => [r.tick, lv(r.forked_lineages)]), "#facc15", { width: 1.8 }),
+          lineSeries("Total Lineages", rows.map((r) => [r.tick, lv(r.lineages)]), "rgba(226, 232, 240, 0.55)", { width: 1.2, dash: true }),
+          lineSeries("Avg Age", rows.map((r) => [r.tick, Math.round(r.avg_age || 0)]), "#c084fc", { yAxisIndex: 1, width: 1.8 }),
+          lineSeries("Oldest Age", rows.map((r) => [r.tick, r.oldest_age || 0]), "#fb923c", { yAxisIndex: 1, width: 1.4, dash: true }),
+        ]
+      : [
+          lineSeries("Total Lineages", rows.map((r) => [r.tick, lv(r.lineages)]), "#38bdf8", { width: 1.9 }),
+          lineSeries("Avg Age", rows.map((r) => [r.tick, Math.round(r.avg_age || 0)]), "#c084fc", { yAxisIndex: 1, width: 1.8 }),
+          lineSeries("Oldest Age", rows.map((r) => [r.tick, r.oldest_age || 0]), "#fb923c", { yAxisIndex: 1, width: 1.4, dash: true }),
+        ];
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [
+          makeYAxis({ log: isLog }),
+          makeYAxis({ color: "#c084fc", splitLine: false, formatter: (v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`) }),
+        ],
+        series: lineageSeries,
+        tooltipFmt: (name, val, r) => {
+          if (name === "Avg Age" || name === "Oldest Age") {
+            const genSuffix = name === "Oldest Age" && r ? ` (max gen ${fmtInt(r.max_gen)})` : "";
+            return `${fmtInt(val)}t${genSuffix}`;
+          }
+          if (r) {
+            if (name === "Starter Lineages") return fmtInt(r.seed_lineages || 0);
+            if (name === "Forked Lineages") return fmtInt(r.forked_lineages || 0);
+            if (name === "Total Lineages") return fmtInt(r.lineages || 0);
+          }
+          return fmtInt(val);
+        },
+      }),
+      true
+    );
+  }
+
+  function renderNicheTraitsTrack(chart, rows, events, rowByTick) {
+    const metricDefs = {
+      metabolism: {
+        label: "Metabolism",
+        scale: 1,
+        digits: 4,
+        fmt: (v) => Number(v).toFixed(4),
+        axisFmt: (v) => Number(v).toFixed(2),
+        overall: (r) => r.avg_metabolism || 0,
+        nicheField: "metabolism",
+        allowLog: true,
+        logMin: 0.01,
+      },
+      body_size: {
+        label: "Body Size",
+        scale: 1,
+        digits: 2,
+        fmt: (v) => `${Number(v).toFixed(2)}×`,
+        axisFmt: (v) => `${Number(v).toFixed(1)}×`,
+        overall: (r) => r.avg_body_size || 1,
+        nicheField: "body_size",
+        allowLog: true,
+        logMin: 0.25,
+      },
+      armor: {
+        label: "Armor %",
+        scale: 100,
+        digits: 1,
+        fmt: (v) => `${Number(v).toFixed(1)}%`,
+        axisFmt: (v) => `${v}%`,
+        overall: (r) => (r.avg_armor || 0) * 100,
+        nicheField: "armor",
+        maxPct: true,
+      },
+      hidden: {
+        label: "Hidden Neurons",
+        scale: 1,
+        digits: 2,
+        fmt: (v) => Number(v).toFixed(2),
+        axisFmt: (v) => Number(v).toFixed(1),
+        overall: (r) => r.avg_hidden || 0,
+        nicheField: "hidden",
+      },
+      age: {
+        label: "Avg Age",
+        scale: 1,
+        digits: 0,
+        fmt: (v) => `${fmtInt(Math.round(v))}t`,
+        axisFmt: (v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`),
+        overall: (r) => r.avg_age || 0,
+        nicheField: "age",
+        allowLog: true,
+        logMin: 10,
+      },
+      speed: {
+        label: "Avg Speed",
+        scale: 1,
+        digits: 2,
+        fmt: (v) => `${Number(v).toFixed(2)} u/t`,
+        axisFmt: (v) => Number(v).toFixed(1),
+        overall: (r) => r.avg_speed || 0,
+        nicheField: "speed",
+      },
+      cover_share: {
+        label: "% In Cover",
+        scale: 100,
+        digits: 1,
+        fmt: (v) => `${Number(v).toFixed(1)}%`,
+        axisFmt: (v) => `${v}%`,
+        overall: (r) => (r.pop > 0 ? (r.in_cover / r.pop) * 100 : 0),
+        nicheField: "cover_share",
+        maxPct: true,
+      },
+    };
+    const def = metricDefs[nicheTraitMetric] || metricDefs.metabolism;
+    const useLog = Boolean(def.allowLog) && nicheScale === "log";
+    if (el.nicheScaleTabs) {
+      el.nicheScaleTabs.classList.toggle("hidden", !def.allowLog);
+    }
+    const fmtVal = (v) => {
+      if (v === null || v === undefined) return null;
+      const scaled = v * def.scale;
+      if (useLog) return scaled > 0 ? Number(Math.max(def.logMin || 0.001, scaled).toFixed(def.digits)) : null;
+      return Number(scaled.toFixed(def.digits));
+    };
+    const nicheDefs = [
+      { key: "herbivore", name: "Herbivore", color: "#34d399", count: (r) => r.herbivores || 0, width: 2.0 },
+      { key: "predator", name: "Predator", color: "#ec4899", count: (r) => r.predators || 0, width: 2.0 },
+      { key: "scavenger", name: "Scavenger", color: "#f59e0b", count: (r) => r.scavengers || 0, width: 1.7 },
+      { key: "omnivore", name: "Omnivore", color: "#a78bfa", count: (r) => r.omnivores || 0, width: 1.5 },
+    ];
+
+    const series = [];
+    for (const nd of nicheDefs) {
+      let hasData = false;
+      const pts = rows.map((r) => {
+        const st = r.niche_traits && r.niche_traits[nd.key];
+        const raw = st ? st[def.nicheField] : undefined;
+        if (nd.count(r) > 0 && st && raw !== undefined) {
+          const val = fmtVal(raw);
+          if (val !== null) hasData = true;
+          return [r.tick, val];
+        }
+        return [r.tick, null];
+      });
+      if (hasData) {
+        series.push(lineSeries(nd.name, pts, nd.color, { width: nd.width }));
+      }
+    }
+    series.push(
+      lineSeries(
+        "Overall Mean",
+        rows.map((r) => {
+          if (r.pop <= 0) return [r.tick, null];
+          const raw = def.overall(r);
+          if (useLog) return [r.tick, raw > 0 ? Number(Math.max(def.logMin || 0.001, raw).toFixed(def.digits)) : null];
+          return [r.tick, Number(raw.toFixed(def.digits))];
+        }),
+        "rgba(226, 232, 240, 0.55)",
+        { width: 1.3, dash: true }
+      )
+    );
+
+    const yAxisOpts = { formatter: def.axisFmt, log: useLog };
+    if (useLog) {
+      yAxisOpts.min = def.logMin || 0.01;
+      yAxisOpts.scale = true;
+    } else if (def.maxPct) {
+      yAxisOpts.max = (v) => Math.min(100, Math.max(20, Math.ceil((v.max * 1.15) / 5) * 5));
+    }
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [makeYAxis(yAxisOpts)],
+        series,
+        tooltipFmt: (_name, val) => (val === null || val === undefined ? "—" : def.fmt(val)),
+      }),
+      true
+    );
+  }
+
+  function renderOpticsTrack(chart, rows, events, rowByTick) {
+    const hasNicheOptics = rows.some((r) => r.niche_traits && Object.keys(r.niche_traits).length > 0);
+    const useNiche = opticsMode === "niche" && hasNicheOptics;
+
+    let series;
+    if (useNiche) {
+      series = [];
+      const niches = [
+        { key: "herbivore", label: "Herb", color: "#34d399", count: (r) => r.herbivores || 0 },
+        { key: "predator", label: "Pred", color: "#ec4899", count: (r) => r.predators || 0 },
+        { key: "scavenger", label: "Scav", color: "#f59e0b", count: (r) => r.scavengers || 0 },
+        { key: "omnivore", label: "Omni", color: "#a78bfa", count: (r) => r.omnivores || 0 },
+      ];
+      for (const n of niches) {
+        let hasAny = false;
+        const conePts = rows.map((r) => {
+          const st = r.niche_traits && r.niche_traits[n.key];
+          if (n.count(r) > 0 && st && st.vision_deg !== undefined) {
+            hasAny = true;
+            return [r.tick, Number(st.vision_deg.toFixed(1))];
+          }
+          return [r.tick, null];
+        });
+        const aimPts = rows.map((r) => {
+          const st = r.niche_traits && r.niche_traits[n.key];
+          if (n.count(r) > 0 && st && st.eye_angle_deg !== undefined) {
+            return [r.tick, Number(st.eye_angle_deg.toFixed(1))];
+          }
+          return [r.tick, null];
+        });
+        if (hasAny) {
+          series.push(lineSeries(`${n.label} Cone`, conePts, n.color, { width: 1.9 }));
+          series.push(lineSeries(`${n.label} Eye ±°`, aimPts, n.color, { width: 1.3, dash: true }));
+        }
+      }
+    } else {
+      series = [
+        lineSeries("Vision Cone (°/eye)", rows.map((r) => [r.tick, Number((r.avg_vision_deg || 0).toFixed(1))]), "#38bdf8", { width: 1.9 }),
+        lineSeries("Eye Placement (±°)", rows.map((r) => [r.tick, Number((r.avg_eye_angle_deg || 0).toFixed(1))]), "#f59e0b", { width: 1.8 }),
+        lineSeries("Frontal Blind Spot (°)", rows.map((r) => [r.tick, Number((r.avg_blind_spot_deg || 0).toFixed(1))]), "#fb7185", { width: 1.5, dash: true }),
+      ];
+    }
+
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [makeYAxis({ min: 0, max: 145, formatter: (v) => `${v}°` })],
+        series,
+        tooltipFmt: (name, val) => {
+          if (val === null || val === undefined) return "—";
+          if (name.includes("±°") || name.includes("Placement")) return `±${Number(val).toFixed(1)}°`;
+          return `${Number(val).toFixed(1)}°`;
+        },
+      }),
+      true
+    );
+  }
+
+  function currentZoomWindow() {
+    if (charts.length === 0) return null;
+    const opt = charts[0].getOption();
+    if (!opt || !opt.dataZoom || opt.dataZoom.length === 0) return null;
+    const dz = opt.dataZoom[0];
+    if (dz.startValue !== undefined && dz.endValue !== undefined) {
+      return { startValue: dz.startValue, endValue: dz.endValue };
+    }
+    return { start: dz.start ?? 0, end: dz.end ?? 100 };
+  }
+
+  function restoreZoomOnChart(ch, win) {
+    if (!ch || !win) return;
+    ch.dispatchAction({ type: "dataZoom", ...win });
+  }
+
+  function groundColorAtTick(tick, seasonCycle) {
+    const cycle = seasonCycle > 0 ? seasonCycle : 32000;
+    const phase = (tick % cycle) / cycle;
+    const wave = Math.sin((phase - 0.125) * 2 * Math.PI);
+    const winterFrac = Math.max(0, Math.min(1, (1 - wave) * 0.5));
+    return [
+      0.46 + winterFrac * (0.62 - 0.46),
+      0.43 + winterFrac * (0.67 - 0.43),
+      0.35 + winterFrac * (0.74 - 0.35),
+    ];
+  }
+
+  function rgbCss(r, g, b) {
+    return `rgb(${Math.round(Math.max(0, Math.min(1, r)) * 255)}, ${Math.round(Math.max(0, Math.min(1, g)) * 255)}, ${Math.round(Math.max(0, Math.min(1, b)) * 255)})`;
+  }
+
+  function describeRgbName(r, g, b) {
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const sat = maxC - minC;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    if (sat < 0.13) {
+      if (lum < 0.22) return "dark charcoal";
+      if (lum < 0.44) return "slate gray";
+      if (lum < 0.72) return "pale stone";
+      return "frost white";
+    }
+    const prefix = lum < 0.30 ? "dark " : lum > 0.72 ? "pale " : "";
+    if (g >= r + 0.12 && g >= b + 0.10) {
+      if (r > b + 0.10) return `${prefix}olive green`;
+      if (b > r + 0.10) return `${prefix}teal green`;
+      return `${prefix}foliage green`;
+    }
+    if (r >= g + 0.12 && r >= b + 0.12) {
+      if (g > b + 0.12) return `${prefix}warm amber`;
+      if (b > g + 0.12) return `${prefix}magenta-crimson`;
+      return `${prefix}crimson red`;
+    }
+    if (b >= r + 0.10 && b >= g + 0.10) {
+      if (g > r + 0.10) return `${prefix}frosty cyan`;
+      if (r > g + 0.10) return `${prefix}violet-blue`;
+      return `${prefix}cool blue`;
+    }
+    if (r > b + 0.12 && g > b + 0.12) return lum < 0.52 ? `${prefix}earthy tan` : `${prefix}warm ochre`;
+    if (r > g + 0.10 && b > g + 0.10) return `${prefix}magenta`;
+    return `${prefix}cyan-teal`;
+  }
+
+  function renderColorEvolutionTrack(chart, d, rows, events, rowByTick) {
+    const hasColor = rows.some((r) => {
+      const nt = r.niche_traits;
+      if (!nt) return false;
+      return Object.values(nt).some((s) => s && (s.color_r > 0 || s.color_g > 0 || s.color_b > 0));
+    });
+
+    if (el.trackColorBlock) {
+      el.trackColorBlock.classList.toggle("hidden", !hasColor);
+    }
+    if (!hasColor) {
+      chart.clear();
+      return;
+    }
+
+    const seasonCycle = (d.meta && d.meta.config && d.meta.config.world && d.meta.config.world.season_cycle_ticks) || 32000;
+    const lanes = [
+      { key: "ground", label: "Ground" },
+      { key: "omnivore", label: "Omnivore" },
+      { key: "scavenger", label: "Scavenger" },
+      { key: "predator", label: "Predator" },
+      { key: "herbivore", label: "Herbivore" },
+    ];
+    const nicheKeys = ["herbivore", "predator", "scavenger", "omnivore"];
+    const nicheCounts = (r, k) => ({
+      herbivore: r.herbivores || 0,
+      predator: r.predators || 0,
+      scavenger: r.scavengers || 0,
+      omnivore: r.omnivores || 0,
+    }[k] || 0);
+
+    // Build start -> latest colour summary badges in header.
+    if (el.colorTrackSummary) {
+      const chips = [];
+      for (const k of nicheKeys) {
+        let firstC = null;
+        let lastC = null;
+        for (const r of rows) {
+          const st = r.niche_traits && r.niche_traits[k];
+          if (st && nicheCounts(r, k) > 0 && (st.color_r > 0 || st.color_g > 0 || st.color_b > 0)) {
+            if (!firstC) firstC = [st.color_r, st.color_g, st.color_b];
+            lastC = [st.color_r, st.color_g, st.color_b];
+          }
+        }
+        if (firstC && lastC) {
+          const lbl = k.charAt(0).toUpperCase() + k.slice(1);
+          chips.push(
+            `<span class="color-evo-chip">` +
+            `<span class="niche-dot ${k}"></span>${lbl} ` +
+            `<i class="color-evo-swatch" style="background:${rgbCss(...firstC)}" title="Start: ${describeRgbName(...firstC)}"></i>` +
+            `<span class="arrow">→</span>` +
+            `<i class="color-evo-swatch" style="background:${rgbCss(...lastC)}" title="Latest: ${describeRgbName(...lastC)}"></i>` +
+            `</span>`
+          );
+        }
+      }
+      el.colorTrackSummary.innerHTML = chips.join("");
+    }
+
+    // Build tile intervals [tStart, tEnd, laneIdx, r, g, b] for the custom ribbon series.
+    const tiles = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const t0 = r.tick;
+      const t1 = i + 1 < rows.length
+        ? rows[i + 1].tick
+        : (i > 0 ? t0 + Math.max(200, t0 - rows[i - 1].tick) : t0 + 200);
+      const [gr, gg, gb] = groundColorAtTick(t0, seasonCycle);
+      tiles.push([t0, t1, 0, gr, gg, gb]);
+
+      const nt = r.niche_traits || {};
+      for (let li = 1; li < lanes.length; li++) {
+        const k = lanes[li].key;
+        const st = nt[k];
+        if (st && nicheCounts(r, k) > 0 && (st.color_r > 0 || st.color_g > 0 || st.color_b > 0)) {
+          tiles.push([t0, t1, li, st.color_r, st.color_g, st.color_b]);
+        }
+      }
+    }
+
+    const minT = rows.length > 0 ? rows[0].tick : 0;
+    const maxT = rows.length > 0 ? Math.max(rows[rows.length - 1].tick, minT + 1) : 1;
+
+    chart.setOption({
+      animation: false,
+      backgroundColor: "transparent",
+      grid: { left: 72, right: 18, top: 14, bottom: 24 },
+      toolbox: {
+        show: true,
+        right: 12,
+        top: 0,
+        itemSize: 12,
+        feature: {
+          dataZoom: { yAxisIndex: "none", title: { zoom: "Drag zoom", back: "Undo zoom" } },
+        },
+        iconStyle: { borderColor: "#64748b" },
+      },
+      tooltip: {
+        trigger: "axis",
+        confine: true,
+        padding: [6, 10],
+        backgroundColor: "rgba(15, 23, 42, 0.96)",
+        borderColor: "#334155",
+        borderWidth: 1,
+        textStyle: { color: "#e6edf3" },
+        axisPointer: {
+          type: "line",
+          lineStyle: { color: "rgba(226, 232, 240, 0.65)", width: 1 },
+        },
+        formatter: (params) => {
+          if (!params || params.length === 0) return "";
+          const tick = params[0].value[0];
+          const r = rowByTick.get(tick);
+          if (!r) return `<strong>t=${fmtInt(tick)}</strong>`;
+          const header = `<strong>t=${fmtInt(tick)}</strong> · D${r.day} ${r.is_night ? "Night" : "Day"} · ${escapeHTML(r.season)}`;
+          const [gr, gg, gb] = groundColorAtTick(tick, seasonCycle);
+          const sw = (cr, cg, cb) =>
+            `<i style="display:inline-block;width:24px;height:11px;border-radius:3px;border:1px solid rgba(255,255,255,0.45);background:${rgbCss(cr, cg, cb)};vertical-align:-1px;margin-right:6px;"></i>`;
+          const lines = [
+            `<div style="display:flex;justify-content:space-between;gap:14px;align-items:center">` +
+            `<span>Ground</span><span>${sw(gr, gg, gb)}<span style="color:#cbd5e1">${describeRgbName(gr, gg, gb)}</span></span></div>`,
+          ];
+          const nt = r.niche_traits || {};
+          for (const k of nicheKeys) {
+            const st = nt[k];
+            const cnt = nicheCounts(r, k);
+            if (!st || cnt <= 0 || (st.color_r === 0 && st.color_g === 0 && st.color_b === 0)) continue;
+            const lbl = k.charAt(0).toUpperCase() + k.slice(1);
+            lines.push(
+              `<div style="display:flex;justify-content:space-between;gap:14px;align-items:center">` +
+              `<span>${lbl} <span style="color:#94a3b8">(${fmtInt(cnt)})</span></span>` +
+              `<span>${sw(st.color_r, st.color_g, st.color_b)}<strong>${describeRgbName(st.color_r, st.color_g, st.color_b)}</strong></span></div>`
+            );
+          }
+          return `<div style="font-size:12px;line-height:1.55">` +
+            `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1">${header}</div>` +
+            lines.join("") +
+            `</div>`;
+        },
+      },
+      xAxis: {
+        type: "value",
+        min: minT,
+        max: maxT,
+        axisLine: { lineStyle: { color: "#273244" } },
+        axisLabel: {
+          color: "#8b9bb0",
+          fontSize: 10,
+          fontFamily: "ui-monospace, monospace",
+          formatter: (v) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : `${Math.round(v)}`),
+        },
+        splitLine: { show: false },
+      },
+      yAxis: {
+        type: "category",
+        data: lanes.map((l) => l.label),
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: "#9fb0c7", fontSize: 11 },
+        splitLine: { show: true, lineStyle: { color: "rgba(148, 163, 184, 0.08)" } },
+      },
+      dataZoom: [
+        {
+          type: "inside",
+          xAxisIndex: 0,
+          filterMode: "weakFilter",
+          zoomOnMouseWheel: true,
+          moveOnMouseMove: dragMode === "pan",
+          moveOnMouseWheel: false,
+        },
+      ],
+      series: [
+        // Invisible anchor series at every sample tick so synchronized axis tooltips snap cleanly to every tick.
+        {
+          name: "TickAnchor",
+          type: "line",
+          data: rows.map((r) => [r.tick, "Ground"]),
+          symbol: "none",
+          lineStyle: { opacity: 0 },
+          silent: true,
+          markLine: { silent: true, symbol: "none", animation: false, data: buildEventMarkLines(events) },
+        },
+        {
+          name: "BodyColour",
+          type: "custom",
+          silent: true,
+          progressive: 0,
+          renderItem: (params, api) => {
+            const lane = api.value(2);
+            const start = api.coord([api.value(0), lane]);
+            const end = api.coord([api.value(1), lane]);
+            const bandH = api.size([0, 1])[1] * 0.68;
+            const rect = window.echarts.graphic.clipRectByRect(
+              {
+                x: start[0],
+                y: start[1] - bandH * 0.5,
+                width: Math.max(1.2, end[0] - start[0] + 0.6),
+                height: bandH,
+              },
+              {
+                x: params.coordSys.x,
+                y: params.coordSys.y,
+                width: params.coordSys.width,
+                height: params.coordSys.height,
+              }
+            );
+            if (!rect) return null;
+            return {
+              type: "rect",
+              shape: rect,
+              style: { fill: rgbCss(api.value(3), api.value(4), api.value(5)) },
+            };
+          },
+          encode: { x: [0, 1], y: 2 },
+          data: tiles,
+        },
+      ],
+    }, true);
+  }
+
   function applyDragMode() {
     for (const ch of charts) {
+      const opt = ch.getOption();
+      if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
       ch.setOption({
         dataZoom: [{ moveOnMouseMove: dragMode === "pan" }],
       });
@@ -994,6 +1670,8 @@
 
   function resetAllZoom() {
     for (const ch of charts) {
+      const opt = ch.getOption();
+      if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
       ch.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
     }
   }
@@ -1008,6 +1686,8 @@
     const startValue = Math.max(minT, centerTick - halfWin);
     const endValue = Math.min(maxT, centerTick + halfWin);
     for (const ch of charts) {
+      const opt = ch.getOption();
+      if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
       ch.dispatchAction({ type: "dataZoom", startValue, endValue });
     }
   }
@@ -1024,15 +1704,68 @@
 
   el.btnZoomReset.addEventListener("click", resetAllZoom);
 
-  el.popScaleTabs.addEventListener("click", (evt) => {
-    const btn = evt.target.closest("[data-scale]");
-    if (!btn) return;
-    popScale = btn.dataset.scale;
-    for (const b of el.popScaleTabs.querySelectorAll(".tab-btn")) {
-      b.classList.toggle("active", b === btn);
-    }
-    if (currentDetail) renderECharts(currentDetail);
-  });
+  function bindScaleTabs(container, setScale, chartIdx, renderFn) {
+    if (!container) return;
+    container.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-scale]");
+      if (!btn) return;
+      setScale(btn.dataset.scale);
+      for (const b of container.querySelectorAll(".tab-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      if (currentDetail && charts[chartIdx]) {
+        const win = currentZoomWindow();
+        const rows = currentDetail.telemetry || [];
+        const events = currentDetail.events || [];
+        renderFn(charts[chartIdx], rows, events, buildRowLookup(rows));
+        restoreZoomOnChart(charts[chartIdx], win);
+        applyDragMode();
+      }
+    });
+  }
+
+  bindScaleTabs(el.popScaleTabs, (s) => { popScale = s; }, 0, renderPopTrack);
+  bindScaleTabs(el.worldScaleTabs, (s) => { worldScale = s; }, 2, renderWorldTrack);
+  bindScaleTabs(el.nicheScaleTabs, (s) => { nicheScale = s; }, 6, renderNicheTraitsTrack);
+  bindScaleTabs(el.lineageScaleTabs, (s) => { lineageScale = s; }, 9, renderLineagesTrack);
+
+  if (el.nicheTraitTabs) {
+    el.nicheTraitTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-metric]");
+      if (!btn) return;
+      nicheTraitMetric = btn.dataset.metric;
+      for (const b of el.nicheTraitTabs.querySelectorAll(".tab-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      if (currentDetail && charts[6]) {
+        const win = currentZoomWindow();
+        const rows = currentDetail.telemetry || [];
+        const events = currentDetail.events || [];
+        renderNicheTraitsTrack(charts[6], rows, events, buildRowLookup(rows));
+        restoreZoomOnChart(charts[6], win);
+        applyDragMode();
+      }
+    });
+  }
+
+  if (el.opticsModeTabs) {
+    el.opticsModeTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-optics]");
+      if (!btn) return;
+      opticsMode = btn.dataset.optics;
+      for (const b of el.opticsModeTabs.querySelectorAll(".tab-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      if (currentDetail && charts[7]) {
+        const win = currentZoomWindow();
+        const rows = currentDetail.telemetry || [];
+        const events = currentDetail.events || [];
+        renderOpticsTrack(charts[7], rows, events, buildRowLookup(rows));
+        restoreZoomOnChart(charts[7], win);
+        applyDragMode();
+      }
+    });
+  }
 
   el.viewTabs.addEventListener("click", (evt) => {
     const btn = evt.target.closest("[data-view]");

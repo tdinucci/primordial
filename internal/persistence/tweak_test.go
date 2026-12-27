@@ -27,6 +27,25 @@ func TestProposeNextConfigDiagnoses(t *testing.T) {
 			stagNext.Seed, stagNext.World.FoodDensity, stagNext.World.FoodRegrowthRate, stagNext.Evolution.MutationRate)
 	}
 
+	// Post-coexistence stagnation (after substantial prior predator/scavenger presence) advances seed without ratcheting config.
+	postCoexNext, postCoexInfo := ProposeNextConfig(cfg, "exp-001-coex", TriggerStagnant, RunAnalysis{
+		FinalTick:    1600000,
+		FinalSeason:  "Spring",
+		YearsElapsed: 50.0,
+		Deaths:       DeathTotals{Predation: 40000, Starvation: 10000, Total: 50000},
+		Niches: []NicheSummary{
+			{Niche: "herbivore", PeakCount: 800, FinalCount: 250},
+			{Niche: "predator", PeakCount: 250, FinalCount: 0},
+		},
+	})
+	if postCoexInfo.Diagnosis != "post_coexistence_stagnation" {
+		t.Fatalf("expected post_coexistence_stagnation, got %q", postCoexInfo.Diagnosis)
+	}
+	if postCoexNext.Seed != cfg.Seed+1 || postCoexNext.World.FoodDensity != cfg.World.FoodDensity || postCoexNext.Evolution.MutationRate != cfg.Evolution.MutationRate {
+		t.Fatalf("expected only seed change on post_coexistence_stagnation, got seed=%d density=%v mut=%v",
+			postCoexNext.Seed, postCoexNext.World.FoodDensity, postCoexNext.Evolution.MutationRate)
+	}
+
 	// Predation collapse boosts plant density and lowers reproduction threshold.
 	predNext, predInfo := ProposeNextConfig(cfg, "run-pred", TriggerExtinction, RunAnalysis{
 		FinalSeason:    "Autumn",

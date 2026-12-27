@@ -236,39 +236,42 @@ func TestStagnationWindowDetection(t *testing.T) {
 		t.Fatal("expected multi-niche year to prevent stagnation flag")
 	}
 
-	// Persistent 5+ year single-niche monoculture with flat diet and flat armor should flag stagnation
-	// even if neutral mutation noise wobbles avgHidden or avgBodySize.
-	noisyMono := []yearSummary{flatYear, flatYear, flatYear, flatYear, flatYear}
+	// Persistent 7+ year single-niche monoculture with flat diet and flat armor should flag stagnation
+	// even if neutral mutation noise wobbles avgHidden or avgBodySize; 5 noisy years should not trigger early.
+	noisyMono := []yearSummary{flatYear, flatYear, flatYear, flatYear, flatYear, flatYear, flatYear}
 	noisyMono[1].avgHidden = 0.2
 	noisyMono[3].avgHidden = 1.6
 	noisyMono[2].avgBodySize = 1.25
-	if !isWindowStagnant(noisyMono, 3) {
-		t.Fatal("expected 5-year single-niche flat-diet monoculture to flag stagnation despite neutral hidden/size drift")
+	if isWindowStagnant(noisyMono[:5], DefaultStagnationYears) {
+		t.Fatal("expected 5 noisy years not to trigger 7-year monoculture guard prematurely")
+	}
+	if !isWindowStagnant(noisyMono, DefaultStagnationYears) {
+		t.Fatal("expected 7-year single-niche flat-diet monoculture to flag stagnation despite neutral hidden/size drift")
 	}
 
 	// Active armor shedding (e.g. post-predator relaxation) should prevent monoculture stagnation.
 	sheddingArmor := append([]yearSummary(nil), noisyMono...)
 	sheddingArmor[0].avgArmor = 0.98
-	sheddingArmor[4].avgArmor = 0.93
-	if isWindowStagnant(sheddingArmor, 3) {
+	sheddingArmor[6].avgArmor = 0.93
+	if isWindowStagnant(sheddingArmor, DefaultStagnationYears) {
 		t.Fatal("expected active armor drift >= 0.03 to prevent monoculture stagnation flag")
 	}
 
 	// An established diet fork or emerging minor-niche cohort in the latest year should defer monoculture cutoff.
 	dietForking := append([]yearSummary(nil), noisyMono...)
-	dietForking[4].hasDietFork = true
-	if isWindowStagnant(dietForking, 3) {
+	dietForking[6].hasDietFork = true
+	if isWindowStagnant(dietForking, DefaultStagnationYears) {
 		t.Fatal("expected established diet fork in latest year to defer monoculture stagnation flag")
 	}
 	minorNicheEmerging := append([]yearSummary(nil), noisyMono...)
-	minorNicheEmerging[4].maxMinorNiche = nicheEmergeMinPop
-	if isWindowStagnant(minorNicheEmerging, 3) {
+	minorNicheEmerging[6].maxMinorNiche = nicheEmergeMinPop
+	if isWindowStagnant(minorNicheEmerging, DefaultStagnationYears) {
 		t.Fatal("expected emerging minor-niche cohort in latest year to defer monoculture stagnation flag")
 	}
 
-	noisyMono[4].dietH = 0.85
-	noisyMono[4].dietC = 0.11
-	if isWindowStagnant(noisyMono, 3) {
+	noisyMono[6].dietH = 0.85
+	noisyMono[6].dietC = 0.11
+	if isWindowStagnant(noisyMono, DefaultStagnationYears) {
 		t.Fatal("expected active diet shift to prevent monoculture stagnation flag")
 	}
 }
@@ -306,5 +309,54 @@ func TestBackfillClimateFieldsLegacyRuns(t *testing.T) {
 	if withoutWeather[1].AmbientCold <= withoutWeather[0].AmbientCold {
 		t.Fatalf("expected Midnight ambient_cold (%.2f) > Noon ambient_cold (%.2f)",
 			withoutWeather[1].AmbientCold, withoutWeather[0].AmbientCold)
+	}
+}
+
+// Verifies colour evolution insight detects per-niche camouflage shifts and predator-prey divergence.
+func TestColorEvolutionInsight(t *testing.T) {
+	rows := []TelemetryRow{
+		{
+			TelemetrySample: simulation.TelemetrySample{
+				Tick: 200, Pop: 100, Herbivores: 80, Predators: 20,
+				NicheTraits: map[string]simulation.NicheTraitStats{
+					"herbivore": {AvgColorR: 0.50, AvgColorG: 0.50, AvgColorB: 0.50},
+					"predator":  {AvgColorR: 0.50, AvgColorG: 0.50, AvgColorB: 0.50},
+				},
+			},
+		},
+		{
+			TelemetrySample: simulation.TelemetrySample{
+				Tick: 32000, Pop: 120, Herbivores: 90, Predators: 30,
+				NicheTraits: map[string]simulation.NicheTraitStats{
+					"herbivore": {AvgColorR: 0.18, AvgColorG: 0.86, AvgColorB: 0.25},
+					"predator":  {AvgColorR: 0.08, AvgColorG: 0.09, AvgColorB: 0.11},
+				},
+			},
+		},
+	}
+
+	ins, ok := buildColorEvolutionInsight(rows)
+	if !ok {
+		t.Fatal("expected colour evolution insight to be generated")
+	}
+	if !strings.Contains(ins.Detail, "foliage") || !strings.Contains(ins.Detail, "cave shadow") || !strings.Contains(ins.Detail, "diverged") {
+		t.Fatalf("expected foliage camouflage, cave shadow match, and niche divergence in detail, got: %s", ins.Detail)
+	}
+
+	// Verify intraguild predator cannibalism insight triggers when P->P kills are >= 25% of predation deaths.
+	predRows := []TelemetryRow{
+		{TelemetrySample: simulation.TelemetrySample{Tick: 200, Pop: 100, Herbivores: 70, Predators: 30}, DeathsPredDelta: 60, DeathsPredHerbDelta: 20, DeathsPredPredDelta: 40},
+		{TelemetrySample: simulation.TelemetrySample{Tick: 400, Pop: 95, Herbivores: 68, Predators: 27}, DeathsPredDelta: 50, DeathsPredHerbDelta: 15, DeathsPredPredDelta: 35},
+	}
+	a := analyzeRun(RunMeta{Config: smallTestConfig()}, predRows, nil)
+	foundCannibal := false
+	for _, bi := range a.Insights {
+		if strings.Contains(bi.Title, "Intraguild predator combat") {
+			foundCannibal = true
+			break
+		}
+	}
+	if !foundCannibal {
+		t.Fatalf("expected Intraguild predator combat insight, got %+v", a.Insights)
 	}
 }

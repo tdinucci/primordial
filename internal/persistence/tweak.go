@@ -12,7 +12,9 @@ const (
 	TriggerExtinction = "extinction"
 	TriggerStagnant   = "stagnant"
 
-	predationCollapseMinShare = 0.30
+	predationCollapseMinShare   = 0.30
+	coexistenceMinTrophicPeak   = 20
+	coexistenceMinPredationKill = 500
 
 	// Explicit parameter clamp bounds so unattended runs never drift into unphysical regimes.
 	minTweakFoodDensity      = 0.06
@@ -63,7 +65,7 @@ func AnalyzeRunDir(runDir string) (RunAnalysis, error) {
 }
 
 // ProposeNextConfig computes the next deterministic config after total extinction or
-// 3-year single-niche stagnation by incrementing the seed and applying gentle bounded nudges.
+// multi-year single-niche stagnation by incrementing the seed and applying gentle bounded nudges.
 func ProposeNextConfig(
 	prevCfg experiment.Config,
 	prevRunID string,
@@ -80,10 +82,22 @@ func ProposeNextConfig(
 	}
 
 	if trigger == TriggerStagnant {
-		info.Diagnosis = "stagnant_monoculture"
-		info.Reason = "Persistent single-niche monoculture; gently boosted primary productivity to support higher trophic levels and nudged mutation rate up."
-		next.World.FoodDensity *= 1.06
-		next.Evolution.MutationRate *= 1.15
+		hadHigherTrophic := analysis.Deaths.Predation >= coexistenceMinPredationKill
+		for _, ns := range analysis.Niches {
+			if (ns.Niche == "predator" || ns.Niche == "scavenger") && ns.PeakCount >= coexistenceMinTrophicPeak {
+				hadHigherTrophic = true
+				break
+			}
+		}
+		if hadHigherTrophic {
+			info.Diagnosis = "post_coexistence_stagnation"
+			info.Reason = "Single-niche stagnation following prior multi-trophic coexistence; advancing to a fresh seed without ratcheting productivity or mutation rate."
+		} else {
+			info.Diagnosis = "stagnant_monoculture"
+			info.Reason = "Persistent single-niche monoculture; gently boosted primary productivity to support higher trophic levels and nudged mutation rate up."
+			next.World.FoodDensity *= 1.06
+			next.Evolution.MutationRate *= 1.15
+		}
 	} else {
 		deaths := analysis.CollapseDeaths
 		if deaths.Total == 0 {

@@ -383,7 +383,56 @@
 
 .echart-track.h-225 { height: 225px; }
 .echart-track.h-195 { height: 195px; }
+.track-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.track-tabs .tab-btn {
+  padding: 0.16rem 0.5rem;
+  font-size: 0.72rem;
+}
+.echart-track.h-175 { height: 175px; }
 .echart-track.h-185 { height: 185px; }
+.color-track-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.74rem;
+}
+.color-evo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.14rem 0.45rem;
+  color: #cbd5e1;
+}
+.color-evo-chip .arrow {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.color-evo-swatch {
+  display: inline-block;
+  width: 24px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+}
+.color-evo-chip .niche-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.color-evo-chip .niche-dot.herbivore { background: var(--herb); }
+.color-evo-chip .niche-dot.predator { background: var(--pred); }
+.color-evo-chip .niche-dot.scavenger { background: var(--scav); }
+.color-evo-chip .niche-dot.omnivore { background: var(--omni); }
 .echart-track.h-235 { height: 235px; }
 
 .track-explain {

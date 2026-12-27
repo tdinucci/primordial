@@ -19,10 +19,10 @@ const (
 
 	// CorpseDecayTicks is the accumulated decay age at which an uneaten carcass finishes decomposing.
 	// Warm corpses advance +3/tick (1,800t in Summer), slowing smoothly down to +1/tick (5,400t frozen in Winter).
-	// Fresh carcasses stay clean for CorpseFreshTicks decay units (100t in Summer, 300t in Winter),
-	// after which they transition to carrion-only rot (losing energy slowly until decomposing into soil nutrients).
+	// Fresh carcasses stay clean for CorpseFreshTicks decay units (50t in Summer, 150t in Winter),
+	// after which they transition to carrion-only rot (emitting ChemDecay and losing energy slowly until decomposing into soil nutrients).
 	CorpseDecayTicks       = 5400
-	CorpseFreshTicks       = 300
+	CorpseFreshTicks       = 150
 	corpseDecayStepWarm    = 3.0
 	corpseDecayStepColdSub = 2.0
 	corpseRotEnergyDecay   = 0.0006 // Fractional energy lost per decay-unit step while rotting
@@ -386,9 +386,11 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 			continue
 		}
 		if f.Corpse {
-			w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth)
 			f.Age += corpseAgeStep
 			if f.Age > CorpseFreshTicks {
+				// Only rotting carcasses emit ChemDecay volatiles so fresh kill sites don't train
+				// herbivores to flee ChemB or predators to camp their own fresh kills.
+				w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth)
 				// Rotting carcasses gradually lose energy to microbial decay (faster when warm, slower when frozen).
 				f.Energy *= math.Max(0, 1.0-corpseRotEnergyDecay*float64(corpseAgeStep))
 			}

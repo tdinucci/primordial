@@ -32,6 +32,10 @@ const (
 	meaningfulVisionDriftDeg  = 18.0
 	meaningfulPlasticActivity = 0.08
 	meaningfulRecurrentShare  = 0.25
+	meaningfulColorDrift      = 0.14
+	camouflageMatchMaxDist    = 0.28
+	nicheColorDivergeMinDist  = 0.30
+	nicheColorMimicMaxDist    = 0.16
 	collapseLookbackRows      = 25
 )
 
@@ -716,7 +720,242 @@ func buildBehaviorInsights(
 		}
 	}
 
+	// 7. Evolvable body coloration over time (camouflage, seasonal drift, and niche divergence/mimicry).
+	if colorInsight, ok := buildColorEvolutionInsight(rows); ok {
+		insights = append(insights, colorInsight)
+	}
+
+	// 8. Intraguild predator cannibalism (when per-niche predation death breakdown is recorded).
+	var predOnHerb, predOnPred, predOnAll uint64
+	for _, r := range rows {
+		predOnHerb += r.DeathsPredHerbDelta
+		predOnPred += r.DeathsPredPredDelta
+		predOnAll += r.DeathsPredHerbDelta + r.DeathsPredScavDelta + r.DeathsPredPredDelta + r.DeathsPredOmniDelta
+	}
+	if predOnAll >= 50 && predOnPred > 0 {
+		cannibalShare := float64(predOnPred) / float64(predOnAll)
+		if cannibalShare >= 0.25 {
+			insights = append(insights, BehaviorInsight{
+				Category: "niches",
+				Title:    fmt.Sprintf("Intraguild predator combat (%.0f%% of kills)", cannibalShare*100),
+				Detail:   fmt.Sprintf("Predator-on-predator kills accounted for %d of %d predation deaths (vs. %d herbivores predated).", predOnPred, predOnAll, predOnHerb),
+			})
+		}
+	}
+
 	return insights
+}
+
+func hasRowColor(nt map[string]simulation.NicheTraitStats) bool {
+	for _, s := range nt {
+		if s.AvgColorR > 0 || s.AvgColorG > 0 || s.AvgColorB > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func rgbDist(r1, g1, b1, r2, g2, b2 float64) float64 {
+	dr, dg, db := r1-r2, g1-g2, b1-b2
+	return math.Sqrt(dr*dr + dg*dg + db*db)
+}
+
+func describeColorName(r, g, b float64) string {
+	maxC := max(r, max(g, b))
+	minC := min(r, min(g, b))
+	sat := maxC - minC
+	lum := 0.299*r + 0.587*g + 0.114*b
+	if sat < 0.13 {
+		switch {
+		case lum < 0.22:
+			return "dark charcoal"
+		case lum < 0.44:
+			return "slate gray"
+		case lum < 0.72:
+			return "pale stone"
+		default:
+			return "frost white"
+		}
+	}
+	prefix := ""
+	if lum < 0.30 {
+		prefix = "dark "
+	} else if lum > 0.72 {
+		prefix = "pale "
+	}
+	switch {
+	case g >= r+0.12 && g >= b+0.10:
+		if r > b+0.10 {
+			return prefix + "olive green"
+		}
+		if b > r+0.10 {
+			return prefix + "teal green"
+		}
+		return prefix + "foliage green"
+	case r >= g+0.12 && r >= b+0.12:
+		if g > b+0.12 {
+			return prefix + "warm rust/amber"
+		}
+		if b > g+0.12 {
+			return prefix + "magenta-crimson"
+		}
+		return prefix + "crimson red"
+	case b >= r+0.10 && b >= g+0.10:
+		if g > r+0.10 {
+			return prefix + "frosty cyan-blue"
+		}
+		if r > g+0.10 {
+			return prefix + "violet-blue"
+		}
+		return prefix + "cool blue"
+	case r > b+0.12 && g > b+0.12:
+		if lum < 0.52 {
+			return prefix + "earthy brown/tan"
+		}
+		return prefix + "warm ochre"
+	case r > g+0.10 && b > g+0.10:
+		return prefix + "magenta"
+	default:
+		return prefix + "cyan-teal"
+	}
+}
+
+func closestEnvMatch(r, g, b float64) (string, float64) {
+	type envRef struct {
+		name    string
+		r, g, b float64
+	}
+	refs := []envRef{
+		{"foliage", 0.14, 0.92, 0.22},
+		{"summer earth", 0.46, 0.43, 0.35},
+		{"winter frost", 0.62, 0.67, 0.74},
+		{"cave shadow", 0.04, 0.05, 0.08},
+		{"rock/stone", 0.58, 0.60, 0.63},
+		{"carcass ochre", 0.78, 0.64, 0.12},
+	}
+	bestName := refs[0].name
+	bestDist := math.MaxFloat64
+	for _, ref := range refs {
+		if d := rgbDist(r, g, b, ref.r, ref.g, ref.b); d < bestDist {
+			bestDist = d
+			bestName = ref.name
+		}
+	}
+	return bestName, bestDist
+}
+
+func buildColorEvolutionInsight(rows []TelemetryRow) (BehaviorInsight, bool) {
+	firstIdx := -1
+	lastIdx := -1
+	for i := range rows {
+		if rows[i].Pop > 0 && hasRowColor(rows[i].NicheTraits) {
+			if firstIdx < 0 {
+				firstIdx = i
+			}
+			lastIdx = i
+		}
+	}
+	if firstIdx < 0 || lastIdx <= firstIdx {
+		return BehaviorInsight{}, false
+	}
+
+	// Track earliest and latest color per niche across the run.
+	type nicheColorSpan struct {
+		niche                string
+		startR, startG, startB float64
+		endR, endG, endB       float64
+		endCount             int
+		seen                 bool
+	}
+	order := []string{"herbivore", "predator", "scavenger", "omnivore"}
+	spans := make(map[string]*nicheColorSpan, len(order))
+	for _, n := range order {
+		spans[n] = &nicheColorSpan{niche: n}
+	}
+	for i := firstIdx; i <= lastIdx; i++ {
+		r := rows[i]
+		counts := map[string]int{
+			"herbivore": r.Herbivores,
+			"predator":  r.Predators,
+			"scavenger": r.Scavengers,
+			"omnivore":  r.Omnivores,
+		}
+		for _, n := range order {
+			st, ok := r.NicheTraits[n]
+			if !ok || counts[n] <= 0 || (st.AvgColorR == 0 && st.AvgColorG == 0 && st.AvgColorB == 0) {
+				continue
+			}
+			sp := spans[n]
+			if !sp.seen {
+				sp.startR, sp.startG, sp.startB = st.AvgColorR, st.AvgColorG, st.AvgColorB
+				sp.seen = true
+			}
+			sp.endR, sp.endG, sp.endB = st.AvgColorR, st.AvgColorG, st.AvgColorB
+			sp.endCount = counts[n]
+		}
+	}
+
+	var parts []string
+	maxDrift := 0.0
+	for _, n := range order {
+		sp := spans[n]
+		if !sp.seen {
+			continue
+		}
+		// Only summarize niches still active at the end (or that were major niches).
+		lastRow := rows[lastIdx]
+		activeNow := map[string]int{
+			"herbivore": lastRow.Herbivores,
+			"predator":  lastRow.Predators,
+			"scavenger": lastRow.Scavengers,
+			"omnivore":  lastRow.Omnivores,
+		}[n]
+		if activeNow == 0 && n != "herbivore" && n != "predator" {
+			continue
+		}
+		drift := rgbDist(sp.startR, sp.startG, sp.startB, sp.endR, sp.endG, sp.endB)
+		if drift > maxDrift {
+			maxDrift = drift
+		}
+		startName := describeColorName(sp.startR, sp.startG, sp.startB)
+		endName := describeColorName(sp.endR, sp.endG, sp.endB)
+		matchName, matchDist := closestEnvMatch(sp.endR, sp.endG, sp.endB)
+		label := strings.ToUpper(n[:1]) + n[1:] + "s"
+		matchNote := ""
+		if matchDist <= camouflageMatchMaxDist {
+			matchNote = fmt.Sprintf(" (near %s)", matchName)
+		}
+		if drift >= meaningfulColorDrift && startName != endName {
+			parts = append(parts, fmt.Sprintf("%s shifted from %s → %s%s", label, startName, endName, matchNote))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s settled at %s%s", label, endName, matchNote))
+		}
+	}
+
+	// Compare herbivore vs predator coloration when both are active.
+	hSp, pSp := spans["herbivore"], spans["predator"]
+	lastRow := rows[lastIdx]
+	if hSp.seen && pSp.seen && lastRow.Herbivores > 0 && lastRow.Predators > 0 {
+		hpDist := rgbDist(hSp.endR, hSp.endG, hSp.endB, pSp.endR, pSp.endG, pSp.endB)
+		if hpDist >= nicheColorDivergeMinDist {
+			parts = append(parts, fmt.Sprintf("predators and herbivores diverged strongly in coloration (RGB distance %.2f)", hpDist))
+		} else if hpDist <= nicheColorMimicMaxDist {
+			parts = append(parts, fmt.Sprintf("predators closely converged on herbivore coloration (mimicry distance %.2f)", hpDist))
+		}
+	}
+
+	if len(parts) == 0 {
+		return BehaviorInsight{}, false
+	}
+	title := "Body colour evolution"
+	if maxDrift >= meaningfulColorDrift {
+		title = "Evolved body colouration & crypsis"
+	}
+	return BehaviorInsight{
+		Category: "evolution",
+		Title:    title,
+		Detail:   strings.Join(parts, "; ") + ".",
+	}, true
 }
 
 func computeCollapseWindow(rows []TelemetryRow) (season string, deaths DeathTotals, startIdx, peakBefore int) {

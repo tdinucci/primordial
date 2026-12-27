@@ -15,10 +15,17 @@ const (
 	defaultBodySize = 1.0
 
 	// Body-size allometry exponents.
-	bodySizeEnergyExponent = 1.30
-	bodySizeAgeExponent    = 0.55
-	bodySizeMetabExponent  = 1.35
-	bodySizeTurnExponent   = 0.35
+	bodySizeEnergyExponent   = 1.30
+	bodySizeAgeExponent      = 0.55
+	bodySizeMetabExponent    = 1.35
+	bodySizeMoveCostExponent = 1.20 // Propelling heavier body mass costs more locomotion ATP
+	bodySizeSpeedExponent    = 0.20 // Mild inertia/drag penalty on top speed for larger bodies
+	bodySizeTurnExponent     = 0.35
+
+	// Tight-burrow size drag inside cover: bodies <= 1.0x move freely; larger bodies are progressively
+	// constricted inside burrows so caves serve as physical refuges for smaller prey.
+	burrowDragSizeStart = 1.0
+	burrowDragRate      = 0.35
 
 	// Pace-of-life metabolic trade-off exponents (relative to DefaultMetabolism):
 	// higher metabolism grants faster movement, bite power, and cold resistance —
@@ -31,12 +38,12 @@ const (
 	// concave bite mitigation (diminishing returns near 1.0) and minimal cold shielding,
 	// paid for by convex structural birth biomass, continuous skeletal/weight basal upkeep,
 	// slower speed/turning, and convex locomotion burn so heavy shells do not pin at 100%.
-	armorDamageReductionMax = 0.65 // Full armor cuts incoming bite damage by 65%
+	armorDamageReductionMax = 0.55 // Full armor cuts incoming bite damage by 55%
 	armorDamageExponent     = 0.70 // Concave mitigation: light/mid armor helps strongly; 0.8→1.0 has diminishing returns
 	armorColdInsulationMax  = 0.05 // Chitin/shell conducts cold (minimal 5% shielding vs. fur/blubber)
 	armorCostExponent       = 1.50 // Convex weight burden on biomass, basal maintenance, and locomotion
 	armorBiomassWeight      = 0.55 // Full armor adds +55% structural biomass cost at birth
-	armorMetabWeight        = 0.18 // Full armor adds +18% continuous basal weight/maintenance burn
+	armorMetabWeight        = 0.28 // Full armor adds +28% continuous basal weight/maintenance burn
 	armorSpeedPenalty       = 0.30 // Full armor cuts top speed by 30%
 	armorTurnPenalty        = 0.20 // Full armor cuts turn rate by 20%
 	armorMoveCostWeight     = 0.55 // Full armor adds +55% locomotion energy burn
@@ -64,7 +71,7 @@ const (
 	biteDamageMax           = 100.0
 	biteDamageExponent      = 0.82
 	bodyBiomassBase         = 140.0 // Structural tissue paid at birth (scales with BodySize^1.30 and Armor)
-	predationBiomassFrac    = 0.50  // Share of victim structural tissue consumed on a lethal bite
+	predationBiomassFrac    = 0.35  // Share of victim structural tissue consumed on a lethal bite (remainder drops as carcass)
 	naturalCorpseEnergyFrac = 0.50  // Share of remaining energy reserve preserved in a non-predated carcass
 	minReproBiomassMult     = 2.0   // Physical floor: parent must hold >= 2x daughter biomass to divide
 
@@ -280,10 +287,13 @@ func exposedColdStress(env Environment) float64 {
 func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio float64) {
 	size := o.bodySize()
 	armor := clamp(o.Genome.Armor, 0, 1)
+	cover := clamp(env.CoverFactor, 0, 1)
 	metabSpeed := math.Pow(o.metabolicRatio(), metabSpeedExponent)
+	sizeSpeedScale := math.Pow(size, -bodySizeSpeedExponent)
+	burrowScale := 1.0 / (1.0 + burrowDragRate*math.Max(0, size-burrowDragSizeStart)*cover)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)
 	armorSpeedScale := 1.0 - armorSpeedPenalty*armor
-	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * chillScale * armorSpeedScale
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * sizeSpeedScale * burrowScale * chillScale * armorSpeedScale
 
 	turnLimit := (MaxTurnRate / math.Pow(size, bodySizeTurnExponent)) * (1.0 - armorTurnPenalty*armor)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)
@@ -340,7 +350,7 @@ func (o *Organism) tickEnergyCost(speedRatio float64, env Environment) float64 {
 	armorColdScale := 1.0 - armorColdInsulationMax*armor
 	coldExposure := ColdExposureCostMax * sizeHeatLoss * metabColdScale * armorColdScale * exposedColdStress(env)
 
-	moveCost := movementCostFactor * math.Pow(speedRatio, movementCostExponent) * (1.0 + armorMoveCostWeight*armorCost)
+	moveCost := movementCostFactor * math.Pow(size, bodySizeMoveCostExponent) * math.Pow(speedRatio, movementCostExponent) * (1.0 + armorMoveCostWeight*armorCost)
 	return metab + coldExposure + brainCost + eyeCost + moveCost
 }
 

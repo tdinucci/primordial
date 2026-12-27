@@ -31,12 +31,52 @@
     };
   }
 
+  function attachLegendFilter(ch, dom) {
+    let multi = false;
+    const recordClick = (evt) => {
+      multi = Boolean(evt.shiftKey || evt.ctrlKey || evt.metaKey);
+    };
+    dom.addEventListener("pointerdown", recordClick, true);
+    dom.addEventListener("click", recordClick, true);
+
+    ch.on("legendselectchanged", (params) => {
+      const selected = params && params.selected;
+      const name = params && params.name;
+      if (!selected || !name) return;
+
+      const names = Object.keys(selected);
+      if (names.length <= 1) {
+        ch.setOption({ legend: { selected: { [name]: true } } });
+        return;
+      }
+
+      if (multi) {
+        if (!names.some((k) => selected[k])) {
+          const allOn = {};
+          for (const k of names) allOn[k] = true;
+          ch.setOption({ legend: { selected: allOn } });
+        }
+        return;
+      }
+
+      const preSelected = { ...selected, [name]: !selected[name] };
+      const preOn = names.filter((k) => preSelected[k]);
+      const wasSoleSelected = preOn.length === 1 && preOn[0] === name;
+      const next = {};
+      for (const k of names) {
+        next[k] = wasSoleSelected ? true : k === name;
+      }
+      ch.setOption({ legend: { selected: next } });
+    });
+  }
+
   function initOrGetChart(id) {
     if (typeof window.echarts === "undefined") return null;
     if (refCharts[id]) return refCharts[id];
     const dom = document.getElementById(id);
     if (!dom) return null;
     const ch = window.echarts.init(dom, null, { renderer: "canvas" });
+    attachLegendFilter(ch, dom);
     refCharts[id] = ch;
     return ch;
   }
@@ -514,7 +554,9 @@
 
     const energy = [];
     const metab = [];
+    const moveCost = [];
     const bioAge = [];
+    const speed = [];
     const turn = [];
     const heatLoss = [];
 
@@ -522,7 +564,9 @@
       const sv = Number(s.toFixed(3));
       energy.push([sv, Number(Math.pow(sv, 1.30).toFixed(2))]);
       metab.push([sv, Number(Math.pow(sv, 1.35).toFixed(2))]);
+      moveCost.push([sv, Number(Math.pow(sv, 1.20).toFixed(2))]);
       bioAge.push([sv, Number(Math.pow(sv, 0.55).toFixed(2))]);
+      speed.push([sv, Number(Math.pow(sv, -0.20).toFixed(2))]);
       turn.push([sv, Number(Math.pow(sv, -0.35).toFixed(2))]);
       heatLoss.push([sv, Number(Math.pow(sv, -0.80).toFixed(2))]);
     }
@@ -542,9 +586,11 @@
       yAxis: baseAxisStyle({ min: 0.3, max: 2.7, formatter: (v) => `${v.toFixed(1)}×` }),
       series: [
         { name: "Metabolic Cost (s^1.35)", type: "line", showSymbol: false, data: metab, lineStyle: { color: "#f87171", width: 2.0 }, itemStyle: { color: "#f87171" } },
+        { name: "Move Cost (s^1.20)", type: "line", showSymbol: false, data: moveCost, lineStyle: { color: "#fb923c", width: 1.8, type: "dashed" }, itemStyle: { color: "#fb923c" } },
         { name: "Energy Capacity (s^1.30)", type: "line", showSymbol: false, data: energy, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
         { name: "Exposed Cold Loss (s^-0.80)", type: "line", showSymbol: false, data: heatLoss, lineStyle: { color: "#22d3ee", width: 2.0 }, itemStyle: { color: "#22d3ee" } },
         { name: "BioAge Budget (s^0.55)", type: "line", showSymbol: false, data: bioAge, lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" }, itemStyle: { color: "#38bdf8" } },
+        { name: "Top Speed (s^-0.20)", type: "line", showSymbol: false, data: speed, lineStyle: { color: "#facc15", width: 1.6 }, itemStyle: { color: "#facc15" } },
         { name: "Turn Rate (s^-0.35)", type: "line", showSymbol: false, data: turn, lineStyle: { color: "#a78bfa", width: 1.6, type: "dashed" }, itemStyle: { color: "#a78bfa" } },
       ],
     });
@@ -673,8 +719,8 @@
 
     const traits = [
       ["Metabolism", "0.030", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
-      ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower; smaller ones cost less and turn faster."],
-      ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: concave bite mitigation (up to 65%, diminishing returns near 1.0) and minimal cold shielding (5%), paid for by convex birth biomass (+55%), ongoing basal maintenance (+18%), -30% speed, -20% turn rate, and convex move burn (+55%)."],
+      ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower — paid for by heavier locomotion burn (s^1.20), mild top-speed/turn drag, and tighter burrow constriction inside cover."],
+      ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: concave bite mitigation (up to 55%, diminishing returns near 1.0) and minimal cold shielding (5%), paid for by convex birth biomass (+55%), ongoing basal maintenance (+28%), -30% speed, -20% turn rate, and convex move burn (+55%)."],
       ["VisionAngle", "70° – 120° / eye", "0° – 140° / eye", "2.0× rate, σ = 12.6°", "Per-eye diffraction-limited cone width: narrower cones boost range & cut upkeep; 0° evolves blind eyes."],
       ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],

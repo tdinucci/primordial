@@ -15,7 +15,7 @@ const (
 	radToDeg           = 180.0 / math.Pi
 )
 
-// NicheTraitStats records mean morphology, optics, color, and brain metrics for one active ecological niche.
+// NicheTraitStats records mean morphology, optics, colour, speed, cover, and brain metrics for one active ecological niche.
 type NicheTraitStats struct {
 	AvgBodySize    float64 `json:"body_size"`
 	AvgArmor       float64 `json:"armor,omitempty"`
@@ -24,6 +24,8 @@ type NicheTraitStats struct {
 	AvgEyeAngleDeg float64 `json:"eye_angle_deg"`
 	AvgHidden      float64 `json:"hidden"`
 	AvgAge         float64 `json:"age"`
+	AvgSpeed       float64 `json:"speed,omitempty"`
+	CoverShare     float64 `json:"cover_share,omitempty"`
 	AvgColorR      float64 `json:"color_r"`
 	AvgColorG      float64 `json:"color_g"`
 	AvgColorB      float64 `json:"color_b"`
@@ -74,10 +76,14 @@ type TelemetrySample struct {
 	AvgCarrion        float64                    `json:"diet_c"`
 	AvgCarnivory      float64                    `json:"diet_p"`
 	NicheTraits       map[string]NicheTraitStats `json:"niche_traits,omitempty"`
-	TotalBirths       uint64                     `json:"-"`
-	DeathsStarvation  uint64  `json:"-"`
-	DeathsOldAge      uint64  `json:"-"`
-	DeathsPredation   uint64  `json:"-"`
+	TotalBirths         uint64 `json:"-"`
+	DeathsStarvation    uint64 `json:"-"`
+	DeathsOldAge        uint64 `json:"-"`
+	DeathsPredation     uint64 `json:"-"`
+	DeathsPredHerbivore uint64 `json:"-"`
+	DeathsPredScavenger uint64 `json:"-"`
+	DeathsPredPredator  uint64 `json:"-"`
+	DeathsPredOmnivore  uint64 `json:"-"`
 }
 
 // Population returns the current count of living organisms in O(1) time.
@@ -128,6 +134,10 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		sample.DeathsOldAge += nc.Deaths.OldAge
 		sample.DeathsPredation += nc.Deaths.Predation
 	}
+	sample.DeathsPredHerbivore = e.nicheCounters[int(organism.NicheHerbivore)].Deaths.Predation
+	sample.DeathsPredScavenger = e.nicheCounters[int(organism.NicheScavenger)].Deaths.Predation
+	sample.DeathsPredPredator = e.nicheCounters[int(organism.NichePredator)].Deaths.Predation
+	sample.DeathsPredOmnivore = e.nicheCounters[int(organism.NicheOmnivore)].Deaths.Predation
 
 	if len(e.organisms) == 0 {
 		return sample
@@ -163,7 +173,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			sample.Omnivores++
 		}
 
-		if e.world.CoverFactor(o.X, o.Y) > 0 {
+		inCov := e.world.CoverFactor(o.X, o.Y) > 0
+		if inCov {
 			sample.InCover++
 		}
 
@@ -211,6 +222,10 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		nicheAccum[ni].AvgEyeAngleDeg += eyeDeg
 		nicheAccum[ni].AvgHidden += hiddenF
 		nicheAccum[ni].AvgAge += ageF
+		nicheAccum[ni].AvgSpeed += o.Speed
+		if inCov {
+			nicheAccum[ni].CoverShare += 1.0
+		}
 		cr, cg, cb := o.BodyColor()
 		nicheAccum[ni].AvgColorR += cr
 		nicheAccum[ni].AvgColorG += cg
@@ -261,6 +276,8 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			AvgEyeAngleDeg: acc.AvgEyeAngleDeg * inv,
 			AvgHidden:      acc.AvgHidden * inv,
 			AvgAge:         acc.AvgAge * inv,
+			AvgSpeed:       acc.AvgSpeed * inv,
+			CoverShare:     acc.CoverShare * inv,
 			AvgColorR:      acc.AvgColorR * inv,
 			AvgColorG:      acc.AvgColorG * inv,
 			AvgColorB:      acc.AvgColorB * inv,

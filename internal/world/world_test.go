@@ -183,13 +183,16 @@ func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 		t.Fatalf("expected final bite=18 and remaining=0, got bite=%v rem=%v", b2, w.Foods[0].Energy)
 	}
 
-	// Carcass stays at full energy while fresh, then loses energy gradually while rotting.
+	// Carcass stays at full energy and emits no ChemDecay while fresh, then emits ChemDecay and loses energy while rotting.
 	w.Foods = []Food{{ID: 2, X: 50, Y: 50, Energy: 40, Corpse: true, Age: 0}}
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 40; i++ {
 		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
 	if len(w.Foods) != 1 || math.Abs(w.Foods[0].Energy-40) > 1e-9 {
 		t.Fatalf("expected fresh carcass to keep full energy, got %+v", w.Foods)
+	}
+	if freshScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; freshScent != 0 {
+		t.Fatalf("expected fresh carcass (Age=%d <= %d) not to emit ChemDecay, got %v", w.Foods[0].Age, CorpseFreshTicks, freshScent)
 	}
 	w.Foods[0].Age = CorpseFreshTicks
 	for i := 0; i < 80; i++ {
@@ -197,5 +200,8 @@ func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 	}
 	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 0 && w.Foods[0].Energy < 35) {
 		t.Fatalf("expected rotting carcass energy to decay smoothly below 35, got %+v", w.Foods)
+	}
+	if rotScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; rotScent <= 0 {
+		t.Fatalf("expected rotting carcass to emit ChemDecay, got %v", rotScent)
 	}
 }

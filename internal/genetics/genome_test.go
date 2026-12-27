@@ -81,6 +81,29 @@ func TestPruneDeadHidden(t *testing.T) {
 	if len(g.Connections) != 5 {
 		t.Fatalf("expected 5 surviving connections, got %d: %+v", len(g.Connections), g.Connections)
 	}
+	// Reject output -> other neuron synapses (prevents motor outputs acting as free interneurons),
+	// while permitting motor self-loops when recurrence is enabled.
+	outToOther := Genome{
+		ID:          2,
+		NeuronCount: 6,
+		Herbivory:   1.0,
+		Connections: []GeneConnection{{From: 3, To: 2, Weight: 0.5}}, // output 3 -> output 2
+	}
+	if err := outToOther.Validate(2, 2, true); err == nil {
+		t.Fatal("expected output -> other neuron synapse to fail validation")
+	}
+	outSelf := Genome{
+		ID:          3,
+		NeuronCount: 6,
+		Herbivory:   1.0,
+		Connections: []GeneConnection{{From: 3, To: 3, Weight: 0.5}}, // output 3 -> output 3
+	}
+	if err := outSelf.Validate(2, 2, true); err != nil {
+		t.Fatalf("expected output self-loop to pass validation when recurrent, got: %v", err)
+	}
+	if err := outSelf.Validate(2, 2, false); err == nil {
+		t.Fatal("expected output self-loop to fail validation when feedforward-only")
+	}
 }
 
 // Verifies combined genome distance separates distant morphs/diets cleanly.

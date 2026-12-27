@@ -85,10 +85,6 @@
               <button class="tab-btn" data-drag="pan" title="Click &amp; drag on any chart to pan left/right">Pan</button>
             </div>
             <button id="btn-chart-zoom-reset" class="btn small mono" title="Reset zoom to full run">Reset Zoom</button>
-            <div class="tab-group" id="pop-scale-tabs">
-              <button class="tab-btn active" data-scale="lin">Linear</button>
-              <button class="tab-btn" data-scale="log">Log</button>
-            </div>
           </div>
         </div>
 
@@ -97,7 +93,13 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Population by Niche</span></div>
+          <div class="track-head">
+            <span class="track-title">Population by Niche</span>
+            <div class="tab-group track-tabs" id="pop-scale-tabs">
+              <button class="tab-btn active" data-scale="lin">Linear</button>
+              <button class="tab-btn" data-scale="log">Log</button>
+            </div>
+          </div>
           <div id="track-pop" class="echart-track h-225"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
@@ -112,14 +114,33 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">World Resources &amp; Oasis Fertility</span></div>
+          <div class="track-head"><span class="track-title">Continuous Diet Drift (Simplex Averages)</span></div>
+          <div id="track-diet" class="echart-track h-175"></div>
+          <details class="track-explain">
+            <summary>What this graph measures</summary>
+            <div class="track-explain-body">
+              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Mean Herbivory %:</strong> Population average of the continuous <span class="mono">Herbivory</span> gene (<span class="mono">H + C + P = 1</span>).</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#f59e0b"></i><div><strong>Mean Carrion %:</strong> Population average of <span class="mono">Carrion</span> affinity — surfaces early proto-scavenger drift even before any lineage crosses the <span class="mono">55%</span> specialist threshold.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#ec4899"></i><div><strong>Mean Carnivory %:</strong> Population average of <span class="mono">Carnivory</span> affinity — surfaces incipient predator drift before <span class="mono">Predators</span> appear on the niche-count graph.</div></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head">
+            <span class="track-title">World Resources &amp; Oasis Fertility</span>
+            <div class="tab-group track-tabs" id="world-scale-tabs">
+              <button class="tab-btn active" data-scale="lin">Linear</button>
+              <button class="tab-btn" data-scale="log">Log</button>
+            </div>
+          </div>
           <div id="track-world" class="echart-track h-195"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
-              <div class="track-explain-item"><i class="track-key line" style="--k:#4ade80"></i><div><strong>Plants (left axis):</strong> Living plants currently available to graze. Plants regrow during daylight and wilt after <span class="mono">1,800</span> ticks.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#4ade80"></i><div><strong>Plants (left axis):</strong> Living plants currently available to graze. Plants regrow during daylight and wilt after <span class="mono">3,600</span> ticks.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#facc15"></i><div><strong>Corpses (left axis):</strong> Uneaten carcasses dropped by dead organisms. They rot slower in freezing Winter and faster in Summer, enriching nearby soil when they decompose.</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(74, 222, 128, 0.65)"></i><div><strong>Oasis Fertility (right axis, %):</strong> Average soil fertility (<span class="mono">15%–100%</span>) across the 8 rotating fertile oases — boosted by seasonal blooms and decomposing corpses, depleted by heavy grazing.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#38bdf8"></i><div><strong>Oasis Fertility (right axis, %):</strong> Average soil nutrient richness (<span class="mono">15%–100%</span>) across the 8 phase-staggered fertile oases — boosted by seasonal blooms and decomposing corpses, depleted by dormancy and plant regrowth. Actual plant yield multiplies this by seasonal sunlight (see Weather &amp; Climate below).</div></div>
             </div>
           </details>
         </div>
@@ -134,38 +155,125 @@
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
               <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Effective Regrowth (left axis, ×):</strong> Actual plant regrowth multiplier in effect (seasonal sun wave, plus stochastic Rain/Drought multipliers on older runs that recorded weather).</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(148, 163, 184, 0.72)"></i><div><strong>Seasonal Baseline (left axis, ×):</strong> Pure seasonal regrowth curve (<span class="mono">0.65×</span> deep Winter to <span class="mono">1.35×</span> peak Summer).</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(148, 163, 184, 0.72)"></i><div><strong>Seasonal Baseline (left axis, ×):</strong> Pure seasonal regrowth curve (<span class="mono">0.30×</span> deep Winter to <span class="mono">1.45×</span> peak Summer).</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#fb923c"></i><div><strong>Ambient Temperature (right axis, 0.00–1.00):</strong> Global warmth combining season and time of day (<span class="mono">1.00</span> = Summer noon, <span class="mono">0.00</span> = Winter midnight). The dashed <span class="mono">0.82</span> line marks where exposed cold-drain stress starts.</div></div>
             </div>
           </details>
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Deaths per Sample Window</span></div>
+          <div class="track-head"><span class="track-title">Births &amp; Deaths per Sample Window</span></div>
           <div id="track-deaths" class="echart-track h-185"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
-              <div class="track-explain-item"><i class="track-key bar" style="--k:#f59e0b"></i><div><strong>Starvation:</strong> Deaths per telemetry window (default <span class="mono">200</span> ticks) caused by energy reaching <span class="mono">0</span>.</div></div>
-              <div class="track-explain-item"><i class="track-key bar" style="--k:#ec4899"></i><div><strong>Predation:</strong> Deaths per window caused by a lethal mandible bite from another organism.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#34d399"></i><div><strong>Births:</strong> New offspring born per telemetry window — compare directly against stacked deaths to read net growth and reproduction stalls.</div></div>
+              <div class="track-explain-item"><i class="track-key bar" style="--k:#f59e0b"></i><div><strong>Starvation:</strong> Deaths per telemetry window caused by energy reaching <span class="mono">0</span>.</div></div>
+              <div class="track-explain-item"><i class="track-key bar" style="--k:#ec4899"></i><div><strong>Predation:</strong> Total lethal mandible kills per window (hover for per-niche prey vs. predator breakdown on runs recording it).</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#38bdf8"></i><div><strong>Cannibalism (P→P):</strong> Predator-on-predator intraguild predation deaths per window (shown when recorded).</div></div>
               <div class="track-explain-item"><i class="track-key bar" style="--k:#a78bfa"></i><div><strong>Old Age:</strong> Deaths per window caused by exhausting the organism's rate-of-living <span class="mono">BioAge</span> metabolic-wear budget.</div></div>
-              <div class="track-explain-item"><i class="track-key bar" style="--k:#f85149"></i><div><strong>Hazards (legacy):</strong> Deaths from ephemeral danger zones on older recorded runs.</div></div>
-              <div class="track-explain-item"><i class="track-key bar" style="--k:#a3e635"></i><div><strong>Illness (legacy):</strong> Deaths from rotting-carcass illness on older recorded runs.</div></div>
+              <div class="track-explain-item"><i class="track-key bar" style="--k:#f85149"></i><div><strong>Hazards / Illness (legacy):</strong> Deaths from ephemeral hazards or carcass illness on older recorded runs.</div></div>
             </div>
           </details>
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Behaviour, Cover, Clustering &amp; Swarming</span></div>
+          <div class="track-head"><span class="track-title">Behaviour, Cover, Speed &amp; Swarming</span></div>
           <div id="track-evo" class="echart-track h-195"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
-              <div class="track-explain-item"><i class="track-key line" style="--k:#7dd3fc"></i><div><strong>% In Cover (left axis):</strong> Share of living organisms sheltered inside dark burrows (calms metabolism by <span class="mono">45%–80%</span> when resting, shields <span class="mono">85%</span> of cold, blocks sightlines, and muffles scent).</div></div>
-              <div class="track-explain-item"><i class="track-key line" style="--k:#fb7185"></i><div><strong>Cluster Warmth % (left axis):</strong> Average exposed-cold reduction (up to <span class="mono">65%</span>) gained from huddling within <span class="mono">8</span> world units of neighbors.</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:#94a3b8"></i><div><strong>Avg Armor % (left axis):</strong> Mean carapace gene (<span class="mono">0–100%</span>); cuts incoming bite damage (up to <span class="mono">65%</span>) and cold drain (<span class="mono">25%</span>) at the cost of slower speed and heavier birth/move energy.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#38bdf8"></i><div><strong>% In Cover (left axis):</strong> Share of living organisms sheltered inside dark burrows (calms metabolism by <span class="mono">45%–80%</span> when resting, shields <span class="mono">85%</span> of cold, blocks sightlines, and muffles scent). Left axis auto-scales to fit active percentages cleanly.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#f43f5e"></i><div><strong>Cluster Warmth % (left axis):</strong> Average exposed-cold reduction (up to <span class="mono">65%</span>) gained from huddling within <span class="mono">8</span> world units of neighbors.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#cbd5e1"></i><div><strong>Avg Armor % (left axis):</strong> Mean carapace gene (<span class="mono">0–100%</span>); cuts incoming bite damage (up to <span class="mono">65%</span>) and cold drain (<span class="mono">5%</span>) at the cost of slower speed and heavier birth/maintenance/move energy.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#c084fc"></i><div><strong>Avg Speed (right axis, u/t):</strong> Mean movement speed in world units per tick — makes day/night activity rhythms, Winter slowdowns, and high-metabolism predator pursuit races immediately visible.</div></div>
               <div class="track-explain-item"><i class="track-key dash" style="--k:#34d399"></i><div><strong>Avg Body Size (right axis, ×):</strong> Mean size multiplier (<span class="mono">1.0×</span> baseline); larger bodies store more energy, live longer, bite harder, and chill slower, at steeper metabolic upkeep.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#f59e0b"></i><div><strong>Swarm Index (right axis, ×):</strong> Spatial clumping ratio within a <span class="mono">12</span>-unit radius vs. uniform random spread: <span class="mono">~1.0×</span> = even spread, <span class="mono">&lt;1.0×</span> = spaced apart, <span class="mono">2.2×–5.0×</span> = herding/oasis grouping, <span class="mono">&gt;5.0×</span> = dense swarming or winter huddling.</div></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head">
+            <span class="track-title">Arms Race &amp; Per-Niche Trait Divergence</span>
+            <div class="track-controls">
+              <div class="tab-group track-tabs" id="niche-trait-tabs">
+                <button class="tab-btn active" data-metric="metabolism">Metabolism</button>
+                <button class="tab-btn" data-metric="body_size">Body Size</button>
+                <button class="tab-btn" data-metric="armor">Armor %</button>
+                <button class="tab-btn" data-metric="hidden">Hidden</button>
+                <button class="tab-btn" data-metric="age">Avg Age</button>
+                <button class="tab-btn" data-metric="speed">Speed</button>
+                <button class="tab-btn" data-metric="cover_share">% Cover</button>
+              </div>
+              <div class="tab-group track-tabs" id="niche-scale-tabs">
+                <button class="tab-btn active" data-scale="lin">Linear</button>
+                <button class="tab-btn" data-scale="log">Log</button>
+              </div>
+            </div>
+          </div>
+          <div id="track-niche-traits" class="echart-track h-195"></div>
+          <details class="track-explain">
+            <summary>What this graph measures</summary>
+            <div class="track-explain-body">
+              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Herbivore vs. Predator / Scavenger / Omnivore:</strong> Splits each trait cleanly by ecological niche so minority niches (like predators racing metabolism up to <span class="mono">0.16</span> or body size up to <span class="mono">3×</span>) aren't hidden inside the herbivore-dominated population average.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(226, 232, 240, 0.55)"></i><div><strong>Overall Mean:</strong> Population-wide average shown for comparison (and as fallback on older runs before per-niche telemetry).</div></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head">
+            <span class="track-title">Optics Evolution (Vision Cone, Eye Spread &amp; Blind Spot)</span>
+            <div class="tab-group track-tabs" id="optics-mode-tabs">
+              <button class="tab-btn active" data-optics="all">Population</button>
+              <button class="tab-btn" data-optics="niche">By Niche</button>
+            </div>
+          </div>
+          <div id="track-optics" class="echart-track h-185"></div>
+          <details class="track-explain">
+            <summary>What this graph measures</summary>
+            <div class="track-explain-body">
+              <div class="track-explain-item"><i class="track-key line" style="--k:#38bdf8"></i><div><strong>Vision Cone (°/eye):</strong> Per-eye cone width (<span class="mono">0°–140°</span>). Narrowing cones trade breadth for range and lower upkeep; extreme narrowing (&lt;25°) is vestigial "cavefish" eye loss.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#f59e0b"></i><div><strong>Eye Placement (±°):</strong> Outward aim of each eye (<span class="mono">0°–±125°</span>). Low values (<span class="mono">±0°–±15°</span>) converge forward for <span class="mono">+30%</span> binocular stereo range; wide values (<span class="mono">±45°+</span>) watch flanks/rear.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#fb7185"></i><div><strong>Frontal Blind Spot (°):</strong> Dead-ahead angular gap when <span class="mono">2 × EyeAngle &gt; VisionAngle</span>. Switch to <strong>By Niche</strong> to compare binocular predators against wide-eyed prey.</div></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="track-block" id="track-color-block">
+          <div class="track-head">
+            <span class="track-title">Body Colour Evolution by Niche</span>
+            <span id="color-track-summary" class="color-track-summary muted"></span>
+          </div>
+          <div id="track-color" class="echart-track h-175"></div>
+          <details class="track-explain">
+            <summary>What this graph measures</summary>
+            <div class="track-explain-body">
+              <div class="track-explain-item"><i class="track-key bar" style="--k:#756e59"></i><div><strong>Ground (reference ribbon):</strong> Physical sunlit terrain colour shifting smoothly each year from warm Summer earth to pale frosty Winter terrain.</div></div>
+              <div class="track-explain-item"><i class="track-key bar" style="--k:#34d399"></i><div><strong>Herbivore / Scavenger / Predator / Omnivore ribbons:</strong> True average evolved RGB cuticle colour (<span class="mono">ColorR/G/B</span>) for each active ecological niche at every tick. Gaps indicate ticks when a niche had 0 living members.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#e2e8f0"></i><div><strong>How to read it:</strong> Watch for lineages matching seasonal ground or green foliage (camouflage/crypsis), darkening toward cave shadows, converging on another niche (mimicry), or diverging into high-contrast colours.</div></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="track-block">
+          <div class="track-head">
+            <span class="track-title">Lineage Diversity, Speciation &amp; Lifespan</span>
+            <div class="tab-group track-tabs" id="lineage-scale-tabs">
+              <button class="tab-btn active" data-scale="lin">Linear</button>
+              <button class="tab-btn" data-scale="log">Log</button>
+            </div>
+          </div>
+          <div id="track-lineages" class="echart-track h-185"></div>
+          <details class="track-explain">
+            <summary>What this graph measures</summary>
+            <div class="track-explain-body">
+              <div class="track-explain-item"><i class="track-key line" style="--k:#38bdf8"></i><div><strong>Starter Lineages (left axis):</strong> Surviving original tick-0 founder lineages — drops sharply during genetic bottlenecks and competitive sweeps.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#facc15"></i><div><strong>Forked Lineages (left axis):</strong> Active speciated lineages that diverged in diet or morphology from their parent founder.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(226, 232, 240, 0.55)"></i><div><strong>Total Lineages (left axis):</strong> Combined distinct active lineages on the map.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#c084fc"></i><div><strong>Avg Age (right axis, ticks):</strong> Mean living organism age — falls during fast high-predation turnover and rises in slow-living Methuselah regimes.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#fb923c"></i><div><strong>Oldest Age (right axis, ticks):</strong> Chronological age of the oldest living individual (hover for <span class="mono">Max Gen</span>).</div></div>
             </div>
           </details>
         </div>
@@ -177,7 +285,7 @@
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
               <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Avg Hidden Neurons (left axis):</strong> Mean number of active internal hidden neurons per organism beyond the 23 raw sensory inputs and 3 motor outputs (unreachable hidden neurons are pruned).</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:#6ee7b7"></i><div><strong>Max Hidden Neurons (left axis):</strong> Highest hidden-neuron count of any single living organism at that tick.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#f59e0b"></i><div><strong>Max Hidden Neurons (left axis):</strong> Highest hidden-neuron count of any single living organism at that tick.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#a78bfa"></i><div><strong>Avg Connections (right axis):</strong> Mean number of directed synapses per brain. Extra neurons and synapses pay super-linear metabolic upkeep plus activity-dependent firing costs.</div></div>
             </div>
           </details>
@@ -185,13 +293,13 @@
 
         <div class="track-block">
           <div class="track-head"><span class="track-title">Memory &amp; Lifetime Plasticity</span></div>
-          <div id="track-memory" class="echart-track h-235"></div>
+          <div id="track-memory" class="echart-track h-195"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
               <div class="track-explain-item"><i class="track-key line" style="--k:#22d3ee"></i><div><strong>Avg Recurrent Synapses (left axis):</strong> Average number of feedback/self-loop connections (<span class="mono">State[t−1] → State[t]</span>) per brain — enabling short-term working memory traces and internal mode latches.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#facc15"></i><div><strong>Lifetime Learning Δ (left axis):</strong> Mean absolute synapse weight shift <span class="mono">|w − w_base|</span> produced by reward-modulated Hebbian learning during organisms' lifetimes (individual habits, never inherited directly).</div></div>
-              <div class="track-explain-item"><i class="track-key line" style="--k:rgba(125, 211, 252, 0.75)"></i><div><strong>% Recurrent Brains (right axis):</strong> Percentage of living organisms possessing at least one recurrent feedback synapse.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>% Recurrent Brains (right axis):</strong> Percentage of living organisms possessing at least one recurrent feedback synapse.</div></div>
               <div class="track-explain-item"><i class="track-key dash" style="--k:#f472b6"></i><div><strong>Learning Rate (×100) (left axis):</strong> Population average of the evolvable Hebbian <span class="mono">LearningRate</span> gene, multiplied by 100 for readability on the chart.</div></div>
             </div>
           </details>
@@ -259,7 +367,7 @@
           <div class="panel">
             <div class="panel-header">
               <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
-              <span class="muted mono">0.30× Winter – 1.50× Summer</span>
+              <span class="muted mono">0.30× Winter – 1.45× Summer</span>
             </div>
             <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while stochastic Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress starts when ambient temperature drops ≤ 0.82, making exposed nights and freezing winters costly.</p>
             <div id="ref-chart-year" class="ref-chart h-250"></div>
@@ -283,7 +391,7 @@
           <div class="ref-zone-grid">
             <div class="ref-zone-card oasis">
               <div class="ref-zone-title">8 Rotating Fertile Oases</div>
-              <p>Fertility rotates on a seasonal bloom wave (<span class="mono">0.25–1.00</span>): blooming oases recover <span class="mono">2.5×</span> faster while dormant patches subside, rewarding scouting &amp; migration.</p>
+              <p>Soil fertility rotates on a seasonal bloom wave (<span class="mono">0.15–1.00</span>): blooming oases recover up to <span class="mono">2.75×</span> base rate while dormant patches subside, rewarding scouting &amp; migration.</p>
             </div>
             <div class="ref-zone-card cover">
               <div class="ref-zone-title">36 Dark Burrows / Cover Patches</div>

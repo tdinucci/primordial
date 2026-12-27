@@ -47,6 +47,9 @@ type SpeciesStats struct {
 	AvgEyeAngleDeg float64        `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64        `json:"avg_body_size"`
 	AvgArmor       float64        `json:"avg_armor,omitempty"`
+	AvgColorR      float64        `json:"avg_color_r"`
+	AvgColorG      float64        `json:"avg_color_g"`
+	AvgColorB      float64        `json:"avg_color_b"`
 	AvgHerbivory   float64        `json:"avg_herbivory"`
 	AvgCarrion     float64        `json:"avg_carrion"`
 	AvgCarnivory   float64        `json:"avg_carnivory"`
@@ -98,6 +101,9 @@ type LineageStats struct {
 	AvgEyeAngleDeg float64 `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64 `json:"avg_body_size"`
 	AvgArmor       float64 `json:"avg_armor,omitempty"`
+	AvgColorR      float64 `json:"avg_color_r"`
+	AvgColorG      float64 `json:"avg_color_g"`
+	AvgColorB      float64 `json:"avg_color_b"`
 	AvgHerbivory   float64 `json:"avg_herbivory"`
 	AvgCarrion     float64 `json:"avg_carrion"`
 	AvgCarnivory   float64 `json:"avg_carnivory"`
@@ -151,6 +157,9 @@ type groupAccum struct {
 	sumEyeAngle float64
 	sumSize     float64
 	sumArmor    float64
+	sumColorR   float64
+	sumColorG   float64
+	sumColorB   float64
 	sumHerb    float64
 	sumCarr    float64
 	sumCarn    float64
@@ -182,6 +191,10 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngle
 	a.sumEyeAngle += eyeAngleDeg
 	a.sumSize += bodySize
 	a.sumArmor += o.Genome.Armor
+	cr, cg, cb := o.BodyColor()
+	a.sumColorR += cr
+	a.sumColorG += cg
+	a.sumColorB += cb
 	a.sumHerb += o.Genome.Herbivory
 	a.sumCarr += o.Genome.Carrion
 	a.sumCarn += o.Genome.Carnivory
@@ -221,6 +234,9 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool, ori
 		AvgEyeAngleDeg: a.sumEyeAngle / c,
 		AvgBodySize:    a.sumSize / c,
 		AvgArmor:       a.sumArmor / c,
+		AvgColorR:      a.sumColorR / c,
+		AvgColorG:      a.sumColorG / c,
+		AvgColorB:      a.sumColorB / c,
 		AvgHerbivory:   ah,
 		AvgCarrion:     ac,
 		AvgCarnivory:   ap,
@@ -353,6 +369,9 @@ func ComputeStats(
 			ss.AvgEyeAngleDeg = sa.sumEyeAngle / c
 			ss.AvgBodySize = sa.sumSize / c
 			ss.AvgArmor = sa.sumArmor / c
+			ss.AvgColorR = sa.sumColorR / c
+			ss.AvgColorG = sa.sumColorG / c
+			ss.AvgColorB = sa.sumColorB / c
 			ss.AvgHerbivory = sa.sumHerb / c
 			ss.AvgCarrion = sa.sumCarr / c
 			ss.AvgCarnivory = sa.sumCarn / c

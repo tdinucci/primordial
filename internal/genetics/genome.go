@@ -369,7 +369,10 @@ func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 		if c.To < numInputs || c.To >= g.NeuronCount {
 			return fmt.Errorf("connection %d has invalid To %d (must be in [%d, %d))", i, c.To, numInputs, g.NeuronCount)
 		}
-		if !allowRecurrent && !isFeedForward(c.From, c.To, numInputs, numOutputs) {
+		if !isAllowedSynapse(c.From, c.To, numInputs, numOutputs, allowRecurrent) {
+			if isOutputInterneuron(c.From, c.To, numInputs, numOutputs) {
+				return fmt.Errorf("connection %d (%d -> %d) routes motor output to another neuron", i, c.From, c.To)
+			}
 			return fmt.Errorf("connection %d (%d -> %d) is recurrent while recurrence is disabled", i, c.From, c.To)
 		}
 	}
@@ -548,7 +551,7 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 			for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 				from := unwired[rng.IntN(len(unwired))]
 				to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-				if !allowRecurrent && !isFeedForward(from, to, numInputs, numOutputs) {
+				if !isAllowedSynapse(from, to, numInputs, numOutputs, allowRecurrent) {
 					continue
 				}
 				if g.hasConnection(from, to) {
@@ -566,7 +569,7 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 		from := rng.IntN(g.NeuronCount)
 		to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-		if !allowRecurrent && !isFeedForward(from, to, numInputs, numOutputs) {
+		if !isAllowedSynapse(from, to, numInputs, numOutputs, allowRecurrent) {
 			continue
 		}
 		if g.hasConnection(from, to) {
@@ -586,7 +589,8 @@ func (g *Genome) addHiddenNeuron(rng *rand.Rand, numInputs, numOutputs int, allo
 	old := g.Connections[idx]
 
 	newNeuron := g.NeuronCount
-	if !allowRecurrent && (!isFeedForward(old.From, newNeuron, numInputs, numOutputs) || !isFeedForward(newNeuron, old.To, numInputs, numOutputs)) {
+	if !isAllowedSynapse(old.From, newNeuron, numInputs, numOutputs, allowRecurrent) ||
+		!isAllowedSynapse(newNeuron, old.To, numInputs, numOutputs, allowRecurrent) {
 		return
 	}
 
@@ -698,6 +702,25 @@ func (g Genome) hasConnection(from, to int) bool {
 		}
 	}
 	return false
+}
+
+// isOutputInterneuron reports whether a synapse routes a motor output neuron into a different
+// neuron (motor outputs actuate muscles; non-self outgoing edges would act as free hidden units).
+func isOutputInterneuron(from, to, numInputs, numOutputs int) bool {
+	hiddenStart := numInputs + numOutputs
+	return from >= numInputs && from < hiddenStart && to != from
+}
+
+// isAllowedSynapse enforces both motor-output terminality (no output -> other neuron edges,
+// while permitting self-loops when recurrent) and feedforward acyclicity when recurrence is off.
+func isAllowedSynapse(from, to, numInputs, numOutputs int, allowRecurrent bool) bool {
+	if isOutputInterneuron(from, to, numInputs, numOutputs) {
+		return false
+	}
+	if !allowRecurrent && !isFeedForward(from, to, numInputs, numOutputs) {
+		return false
+	}
+	return true
 }
 
 // isFeedForward checks strict acyclic layering:

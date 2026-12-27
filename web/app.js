@@ -1099,11 +1099,37 @@
     return { cls: "lin-origin-tag seed mono", text: "Starter" };
   }
 
+  function lineageBodyColor(lin) {
+    if (lin && lin.avg_color_r !== undefined && lin.avg_color_g !== undefined && lin.avg_color_b !== undefined) {
+      const r = Math.round(Math.max(0, Math.min(1, lin.avg_color_r)) * 255);
+      const g = Math.round(Math.max(0, Math.min(1, lin.avg_color_g)) * 255);
+      const b = Math.round(Math.max(0, Math.min(1, lin.avg_color_b)) * 255);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+    // Fallback for live snapshots before backend restart: average organism body colors in this lineage.
+    if (latestSnapshot && Array.isArray(latestSnapshot.organisms)) {
+      let sr = 0, sg = 0, sb = 0, n = 0;
+      for (const o of latestSnapshot.organisms) {
+        if (o.lineage_id === lin.lineage_id && o.niche === lin.niche && o.color_r !== undefined) {
+          sr += o.color_r;
+          sg += o.color_g;
+          sb += o.color_b;
+          n++;
+        }
+      }
+      if (n > 0) {
+        return `rgb(${Math.round((sr / n) * 255)}, ${Math.round((sg / n) * 255)}, ${Math.round((sb / n) * 255)})`;
+      }
+    }
+    return dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
+  }
+
   function updateLineageRow(tr, lin) {
     const r = tr._refs;
     const key = `${lin.lineage_id}:${lin.niche}`;
     lineageDataByKey.set(key, lin);
-    const color = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
+    const dietCol = dietColor(lin.avg_herbivory || 0, lin.avg_carrion || 0, lin.avg_carnivory || 0, 1);
+    const evolvedCol = lineageBodyColor(lin);
     const sharePct = (lin.share * 100).toFixed(1);
     const meta = NICHE_META[lin.niche] || NICHE_META.omnivore;
     const dietTxt = `${Math.round((lin.avg_herbivory || 0) * 100)}/${Math.round((lin.avg_carrion || 0) * 100)}/${Math.round((lin.avg_carnivory || 0) * 100)}`;
@@ -1111,7 +1137,9 @@
     tr.classList.toggle("active", highlightedLineageID === lin.lineage_id && highlightedNiche === lin.niche);
     tr.classList.remove("stale");
 
-    r.swatch.style.background = color;
+    r.swatch.style.background = evolvedCol;
+    r.swatch.style.borderColor = dietCol;
+    r.swatch.title = "Evolved lineage body colour (ring = diet)";
     const idStr = `#${lin.lineage_id} `;
     if (r.idText.nodeValue !== idStr) r.idText.nodeValue = idStr;
     const pillClass = `niche-pill ${lin.niche}`;
@@ -1121,7 +1149,7 @@
     if (r.originTag.className !== tag.cls) r.originTag.className = tag.cls;
     if (r.originTag.textContent !== tag.text) r.originTag.textContent = tag.text;
     r.barFill.style.width = `${Math.min(100, lin.share * 100)}%`;
-    r.barFill.style.background = color;
+    r.barFill.style.background = dietCol;
 
     const popStr = `${lin.count} `;
     if (r.popNum.nodeValue !== popStr) r.popNum.nodeValue = popStr;
@@ -2041,7 +2069,7 @@
     if (el.insColor) {
       const [cr, cg, cb] = bodyRGB(detail);
       const hex = rgbHex(cr, cg, cb);
-      el.insColor.innerHTML = `<i class="color-swatch" style="background:${hex}"></i>${hex}`;
+      el.insColor.innerHTML = `<i class="color-swatch" style="background:${hex}" title="${hex}"></i>`;
     }
     el.insCombat.textContent = (detail.bite_damage || 0).toFixed(0);
     const coneDeg = Math.round(((detail.vision_angle || 0) * 180) / Math.PI);
@@ -3736,7 +3764,7 @@
     },
     "m-oasis-fert": {
       title: "Oasis Fertility",
-      desc: "Average soil fertility across fertile oasis zones. Boosted by seasonal blooms, rain, and decomposing corpses; depleted by heavy grazing.",
+      desc: "Average soil nutrient richness (15%–100%) across the 8 rotating fertile oases — boosted by blooms and decomposing corpses, depleted by dormancy and plant regrowth. Actual plant yield also scales with seasonal sunlight (0.30× Winter to 1.45× Summer).",
     },
     "m-plants": {
       title: "Plants",
