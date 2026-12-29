@@ -20,10 +20,25 @@
     </div>
 
     <div class="controls">
+      <div class="tab-group run-filter-tabs" id="run-filter-tabs" title="Filter recorded runs in the picker">
+        <button class="tab-btn active" data-filter="all">All</button>
+        <button class="tab-btn" data-filter="5y">≥5y</button>
+        <button class="tab-btn" data-filter="20y">≥20y</button>
+        <button class="tab-btn" data-filter="running">Live</button>
+      </div>
+      <select id="run-sort" class="run-sort" title="Sort runs">
+        <option value="newest">Newest</option>
+        <option value="longest">Longest</option>
+        <option value="gen">Max Gen</option>
+        <option value="pop">Peak Pop</option>
+      </select>
       <label class="run-picker-label" for="run-select">
         <span>Run</span>
         <select id="run-select" class="run-select"></select>
       </label>
+      <select id="compare-select" class="run-compare-select" title="Compare this run side-by-side against another recorded run">
+        <option value="">Compare…</option>
+      </select>
       <button id="btn-refresh" class="btn primary">Refresh</button>
       <a href="/" class="btn">Live Observer</a>
     </div>
@@ -42,6 +57,9 @@
 
       <!-- 1. Headline Summary Cards -->
       <section class="summary-grid" id="summary-cards"></section>
+
+      <!-- 1b. Side-by-Side Run Comparison (shown when a comparison run is selected) -->
+      <section id="compare-panel" class="panel compare-panel hidden"></section>
 
       <!-- 2. Emergent Behaviors & Re-run Commands -->
       <section class="two-col">
@@ -67,6 +85,23 @@
         </div>
       </section>
 
+      <!-- 2b. Era-by-Era Ecological & Evolutionary Breakdown -->
+      <section id="era-panel" class="panel era-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>Era Breakdown</h2>
+            <span class="muted">Click any era row to zoom the synchronized timeline into that period</span>
+          </div>
+          <span id="era-count" class="muted mono"></span>
+        </div>
+        <div class="table-scroll era-scroll">
+          <table class="report-table era-table">
+            <thead id="era-thead"></thead>
+            <tbody id="era-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- 3. Synchronized ECharts Multi-Track Timeline -->
       <section class="panel charts-panel">
         <div class="panel-header">
@@ -80,6 +115,7 @@
             </div>
           </div>
           <div class="chart-toolbar">
+            <span id="zoom-res-badge" class="badge mono hidden" title="Timeline fetched at full recorded resolution for the zoomed window">Full-res</span>
             <div class="tab-group" id="drag-mode-tabs">
               <button class="tab-btn active" data-drag="select" title="Click &amp; drag on any chart to zoom into a section">Select Zoom</button>
               <button class="tab-btn" data-drag="pan" title="Click &amp; drag on any chart to pan left/right">Pan</button>
@@ -185,7 +221,7 @@
             <div class="track-explain-body">
               <div class="track-explain-item"><i class="track-key line" style="--k:#38bdf8"></i><div><strong>% In Cover (left axis):</strong> Share of living organisms sheltered inside dark burrows (calms metabolism by <span class="mono">45%–80%</span> when resting, shields <span class="mono">85%</span> of cold, blocks sightlines, and muffles scent). Left axis auto-scales to fit active percentages cleanly.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#f43f5e"></i><div><strong>Cluster Warmth % (left axis):</strong> Average exposed-cold reduction (up to <span class="mono">65%</span>) gained from huddling within <span class="mono">8</span> world units of neighbors.</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:#cbd5e1"></i><div><strong>Avg Armor % (left axis):</strong> Mean carapace gene (<span class="mono">0–100%</span>); cuts incoming bite damage (up to <span class="mono">65%</span>) and cold drain (<span class="mono">5%</span>) at the cost of slower speed and heavier birth/maintenance/move energy.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#cbd5e1"></i><div><strong>Avg Armor % (left axis):</strong> Mean carapace gene (<span class="mono">0–100%</span>); cuts incoming bite damage (up to <span class="mono">55%</span>) and cold drain (<span class="mono">5%</span>) at the cost of slower speed and heavier birth/maintenance/move energy.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#c084fc"></i><div><strong>Avg Speed (right axis, u/t):</strong> Mean movement speed in world units per tick — makes day/night activity rhythms, Winter slowdowns, and high-metabolism predator pursuit races immediately visible.</div></div>
               <div class="track-explain-item"><i class="track-key dash" style="--k:#34d399"></i><div><strong>Avg Body Size (right axis, ×):</strong> Mean size multiplier (<span class="mono">1.0×</span> baseline); larger bodies store more energy, live longer, bite harder, and chill slower, at steeper metabolic upkeep.</div></div>
               <div class="track-explain-item"><i class="track-key line" style="--k:#f59e0b"></i><div><strong>Swarm Index (right axis, ×):</strong> Spatial clumping ratio within a <span class="mono">12</span>-unit radius vs. uniform random spread: <span class="mono">~1.0×</span> = even spread, <span class="mono">&lt;1.0×</span> = spaced apart, <span class="mono">2.2×–5.0×</span> = herding/oasis grouping, <span class="mono">&gt;5.0×</span> = dense swarming or winter huddling.</div></div>
@@ -360,7 +396,7 @@
       <section class="ref-section">
         <div class="ref-section-head">
           <h2>1. World, Climate &amp; Nutrient Loop</h2>
-          <span class="muted">Deterministic day/night &amp; seasonal cycles, stochastic weather, and circular terrain zones</span>
+          <span class="muted">Deterministic day/night &amp; seasonal cycles, ambient ground optics, and circular terrain zones</span>
         </div>
 
         <div class="ref-grid-2">
@@ -369,16 +405,16 @@
               <h3>Annual Climate &amp; Plant Regrowth (1 Full Year)</h3>
               <span class="muted mono">0.30× Winter – 1.45× Summer</span>
             </div>
-            <p class="ref-desc">Seasonal sunlight modulates regrowth smoothly while stochastic Rain (1.65×) and Drought (0.42×) overlay on top, clamped at a 0.22× combined floor. Cold stress starts when ambient temperature drops ≤ 0.82, making exposed nights and freezing winters costly.</p>
+            <p class="ref-desc">Seasonal sunlight modulates plant regrowth smoothly from <span class="mono">0.30×</span> in deep Winter to <span class="mono">1.45×</span> in peak Summer while ground reflectance shifts from warm brown earth to pale Winter frost. Cold stress starts when ambient temperature drops ≤ 0.82, making exposed nights and freezing winters costly.</p>
             <div id="ref-chart-year" class="ref-chart h-250"></div>
           </div>
 
           <div class="panel">
             <div class="panel-header">
               <h3>Day / Night Cycle (1 Day)</h3>
-              <span class="muted mono">Eyes dim to 0 in darkness</span>
+              <span class="muted mono">25% moonlight floor at midnight</span>
             </div>
-            <p class="ref-desc">All organisms share the same diffraction-limited optics scaled directly by ambient light (dimmed at night and inside cover). Midnight drops ambient temperature by −0.35, pushing exposed organisms into cold drain.</p>
+            <p class="ref-desc">All organisms share uniform diffraction-limited optics scaled directly by ambient light (100% in daylight down to a <span class="mono">25%</span> moonlight floor at midnight, and dimmed <span class="mono">65%</span> inside shaded burrows). Midnight drops ambient temperature by −0.35, pushing exposed organisms into cold drain.</p>
             <div id="ref-chart-day" class="ref-chart h-250"></div>
           </div>
         </div>
@@ -394,16 +430,16 @@
               <p>Soil fertility rotates on a seasonal bloom wave (<span class="mono">0.15–1.00</span>): blooming oases recover up to <span class="mono">2.75×</span> base rate while dormant patches subside, rewarding scouting &amp; migration.</p>
             </div>
             <div class="ref-zone-card cover">
-              <div class="ref-zone-title">36 Dark Burrows / Cover Patches</div>
-              <p>Dark sheltered cavities blocking sightlines, dimming interior visibility by <span class="mono">85%</span>, muffling scent by <span class="mono">85%</span>, shielding <span class="mono">85%</span> of cold, and calming metabolism (<span class="mono">0.55×</span> moving → <span class="mono">0.20×</span> resting torpor).</p>
-            </div>
-            <div class="ref-zone-card danger">
-              <div class="ref-zone-title">5 Ephemeral Hazards</div>
-              <p>Active for <span class="mono">420–1,000t</span> with an <span class="mono">80t</span> fade warning, then relocate. Drain up to <span class="mono">3.0 energy/t</span> at full core intensity.</p>
+              <div class="ref-zone-title">36 Dark Burrows &amp; Caves</div>
+              <p>Size-graded 360° shelters blocking sightlines, dimming interior visibility by <span class="mono">65%</span>, muffling scent by <span class="mono">85%</span>, shielding <span class="mono">85%</span> of cold, and calming metabolism (<span class="mono">0.55×</span> moving → <span class="mono">0.20×</span> resting torpor). Physically exclude bodies larger than <span class="mono">0.16 × radius</span>.</p>
             </div>
             <div class="ref-zone-card obstacle">
-              <div class="ref-zone-title">10 Solid Obstacles</div>
-              <p>Impassable rock formations that push organisms around their perimeter and block visual line-of-sight.</p>
+              <div class="ref-zone-title">10 Solid Rock Barriers</div>
+              <p>Impassable neutral stone formations (<span class="mono">RGB 0.58, 0.60, 0.63</span>) that push organisms around their perimeter and block visual line-of-sight.</p>
+            </div>
+            <div class="ref-zone-card danger">
+              <div class="ref-zone-title">Carcass Freshness &amp; Rot</div>
+              <p>Fresh kills stay amber for <span class="mono">150</span> decay units (<span class="mono">50t</span> Summer / <span class="mono">150t</span> Winter), then turn bruised violet, emit <span class="mono">Chem B</span> decay scent, and lose energy gradually until enriching nearby soil.</p>
             </div>
           </div>
           <div class="nutrient-flow">
@@ -439,10 +475,10 @@
 
           <div class="panel">
             <div class="panel-header">
-              <h3>Lifecycle: Maturation &amp; Elder Senescence</h3>
-              <span class="muted mono">No hard chronological cap</span>
+              <h3>Carapace / Armor Trade-Off Curves</h3>
+              <span class="muted mono">Concave defense (a^0.70) vs. convex burden (a^1.50)</span>
             </div>
-            <p class="ref-desc">Newborns start at 45% maturity (smaller, slower, more fragile) and grow via time and meals to adulthood. Over the final 30% of BioAge, vitality smoothly tapers from 1.0 to 0.40 while metabolic wear rises +35%.</p>
+            <p class="ref-desc">Continuous <span class="mono">Armor</span> (<span class="mono">0–100%</span>) delivers concave bite mitigation (up to <span class="mono">55%</span>, diminishing returns near 100%) and minimal cold shielding (<span class="mono">5%</span>), paid for by convex birth biomass (<span class="mono">+55%</span>), ongoing basal maintenance (<span class="mono">+28%</span>), locomotion burn (<span class="mono">+55%</span>), and slower speed/turning (<span class="mono">−30% / −20%</span>).</p>
             <div id="ref-chart-lifecycle" class="ref-chart h-260"></div>
           </div>
         </div>
@@ -462,7 +498,7 @@
               <h3>Diet Specialization &amp; Bite Power</h3>
               <span class="muted mono">H + C + P = 1.0</span>
             </div>
-            <p class="ref-desc">Convex curves above a 5% zero-start floor reward specialists while keeping proto-predators viable; high Carnivory adds metabolic and cold-exposure upkeep.</p>
+            <p class="ref-desc">Digestion efficiencies stay strictly <span class="mono">≤ 1.0</span> above a <span class="mono">5%</span> zero-start floor for thermodynamic conservation, while mandible bite power ramps smoothly up to <span class="mono">100 dmg</span> (scaled by <span class="mono">BodySize</span> and metabolism) with zero hardcoded diet-specific upkeep penalties.</p>
             <div id="ref-chart-diet" class="ref-chart h-230"></div>
           </div>
 
@@ -543,7 +579,7 @@
               <div class="brain-col-title">3 Motor Outputs <span class="mono muted">[23..25]</span></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Move</strong><span>[−1, +1]: −1 stop/rest → +1 full speed (convex speed^2.5 energy cost)</span></div></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35 (− left, + right)</span></div></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 22t cooldown, damage ∝ Carnivory × BodySize</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 30t contact / 10t whiff cooldown, damage ∝ Carnivory × BodySize</span></div></div>
             </div>
           </div>
         </div>

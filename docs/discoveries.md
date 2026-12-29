@@ -334,6 +334,46 @@ Descending from a single common ancestor (`Seed #656`), herbivores and predators
 
 ---
 
+## Case Study 13: Aggressive Plant Mimicry ("Blind Venus Flytraps"), the Burrow Flypaper Paradox & Scavenger Lock-Out
+
+- **Date:** 2026-12-27 – 2026-12-29
+- **Runs:** `exp-001-20261227-123612` (`0 → 1,901,700+` ticks, 59.4+ years, Seed `42`, `max_gen = 710`, `547` lineage forks, live on `e137d4a`) compared against `0ecf2b8` baseline runs `exp-001-20261227-000335` (`82.0y`), `061437` (`40.0y`), and `091719` (`41.4y`)
+- **Context:** First multi-decade A/B test after introducing evolvable cuticle RGB (`ColorR/G/B`, `0ecf2b8`) and physical caps on Case Study #12's failure modes (`e137d4a`: `BodySize^1.20` move cost, `BodySize^-0.20` speed drag, interior burrow constriction drag, `armorDamageReductionMax 65% → 55%`, `armorMetabWeight 18% → 28%`, blocking motor-output interneurons, `predationBiomassFrac 50% → 35%`, and delaying `ChemDecay` until rot after `CorpseFreshTicks = 150`).
+
+### Symptom & Telemetry
+First, the `e137d4a` physical trade-offs cleanly fixed both runaways observed in the three `0ecf2b8` runs (`000335`, `061437`, `091719`), where predators ballooned to `4.14–5.14×` and herbivores pinned at `94–99%` armor (driving predators extinct in 2 of 3 runs). In `123612`, predator size plateaued at **`2.84–3.10×`** for 35+ years and herbivore armor equilibrated in the interior at **`35–40%`** (`48%` in predators, where `77.0%` of all predator deaths — `36,168 / 46,970` — remain intraguild cannibalism):
+
+| Era (Years) | Avg H / P | H Size / Arm / Hid / Cov% | H RGB | P Size / Arm / FOV / Hid / Cov% | P RGB |
+|---|---:|---|---|---|---:|
+| 6–10 | 164 / 168 | `1.08×` / `9.8%` / `0.19` / `9.4%` | `(0.51, 0.84, 0.59)` | `1.17×` / `7.3%` / `65°` / `0.34` / `12.4%` | `(0.50, 0.65, 0.49)` |
+| 16–20 | 136 / 75 | `0.94×` / `24.0%` / `1.07` / `7.0%` | `(0.57, 0.59, 0.92)` | `2.51×` / `19.7%` / `30°` / `2.41` / `16.9%` | `(0.59, 0.57, 0.55)` |
+| 26–30 | 154 / 67 | `0.79×` / `51.3%` / `1.56` / `7.1%` | `(0.49, 0.19, 0.72)` | `3.09×` / `27.1%` / `15°` / `2.00` / `13.9%` | `(0.53, 0.66, 0.43)` |
+| 36–40 | 228 / 54 | `0.59×` / `36.1%` / `1.13` / `5.0%` | `(0.50, 0.28, 0.62)` | `2.94×` / `42.8%` / `13°` / `1.07` / `21.4%` | `(0.51, 0.73, 0.24)` |
+| 46–50 | 382 / 30 | `0.55×` / `39.2%` / `2.16` / `4.2%` | `(0.61, 0.25, 0.62)` | `2.84×` / `45.5%` / `28°` / `1.14` / `14.9%` | `(0.54, 0.87, 0.26)` |
+| 51–55 | 383 / 32 | `0.57×` / `37.8%` / `3.71` / `4.1%` | `(0.69, 0.29, 0.57)` | `2.98×` / `46.9%` / `23°` / `0.05` / `20.0%` | `(0.53, 0.91, 0.30)` |
+| 56–58 | 266 / 41 | **`0.60×` / `36.8%` / `4.33` / `3.8%`** | `(0.70, 0.42, 0.55)` | **`3.00×` / `47.7%` / `14°` / `0.10` / `21.5%`** | **`(0.48, 0.90, 0.31)`** |
+
+### Emergent Phenomena & Root Causes
+1. **Aggressive Plant Mimicry ("Blind Venus Flytraps"):**
+   - Across **3 of the 4** evolvable-RGB runs (`000335`: `(0.09, 0.96, 0.57)`, `061437`: `(0.38, 0.91, 0.57)`, `123612`: `(0.48, 0.91, 0.25)`), predators independently evolved bright green cuticles mimicking living plants `(0.14, 0.92, 0.22)`.
+   - Direct brain inspection at `tick-001840000.json.gz` confirms the lure: herbivores (`n = 200`) carry `EyeG_Ri → Turn: +5.37` (100%) and `EyeR_Ri → Turn: −3.90` (100%). Against sunlit Summer ground `(0.46, 0.43, 0.35)` at `70%` proximity, a plant produces `+2.93` right-turn attraction, while an average `123612` predator `(0.48, 0.91, 0.25)` still generates **`+1.92` net approach** — pulling fast (`2.02` daytime speed) herbivores directly into the jaws of slow (`1.44` speed) predators.
+   - Once predator `ColorG` swept from `0.76 → 0.97` in Years 47–49, predators **shed both hidden neurons (`1.85 → 0.02`) and eyes (`33° → 4°`, median `0.0°` completely blind at `t = 1.84M`)** to save upkeep, parking inside blooming oases (`52.7%` in oases via `ChemA_R → Move: −2.41`), snapping continuously (`Bite bias = +3.05`), and suppressing cannibalism via `ChemC_R → Bite: −2.46` (which helped lower cannibalism's share of total kills from `51.4%` in Yrs 1–10 to `5.5%` in Yrs 41–58).
+   - Herbivores counter-evolved `EyeR` rejection (`−3.90`), **`~5.0` genuine hidden neurons** (after `e137d4a` closed the `Bite → Turn` interneuron hack), and pinkish-red bodies `(0.65, 0.47, 0.47)` triggering mutual repulsion (`−0.76` avoid), while predators' `ColorR` kept drifting downward (`0.57 → 0.46`) toward plant red (`0.14`).
+2. **Temporal Niche Partitioning (Diurnal Prey vs. Nocturnal-Advantage Predators):**
+   - Over ticks `1.82M–1.86M`, herbivores evolved diurnal activity (`Day = 2.02`, `Night = 1.04`, via `Temp → Move: +2.21`) to conserve energy in the cold dark when no plants grow. Predators evolved the opposite sign (`Temp → Move: −1.10`), cruising relentlessly (`Day = 1.44`, `Night = 1.42`) — flipping the speed advantage to predators after dark.
+3. **The Burrow-Drag "Flypaper" Paradox:**
+   - Safe zones occupy `10.4%` of the map. Pre-drag (`091719`), predators spent `7–9%` of their time in cover (`spd_in = 3.36` vs `spd_out = 3.40`). In `123612`, interior burrow constriction drag slowed `3.0×` predators by `45%` (`0.90` inside vs `1.63` outside) *once inside* — mechanically multiplying their **residence time** inside burrows and trapping predators in cover **`16.2–26.2%`** of the time (`26.2%` in Summer), while driving herbivores *out* of burrows (`10.1% → 3.8%`, `3.0%` at `t = 1.84M`).
+4. **Persistent Scavenger Lock-Out (`14–24` births across 221 years / `614k` births):**
+   - Despite huge untouched rotting carrion reserves (`123612`: `59` rotting corpses = `8,589` energy, `3.4×` total plant energy; `000335`: `109` rotting corpses = `13,611` energy, `9.0×` plant energy), scavengers failed to establish in all four Dec 27 runs due to three compounding barriers:
+     1. *Early Summer famine (Years 1–4):* Before predators exist, Spring/Summer corpses drop to `13–18` map-wide, purging `diet_c` from `0.24 → 0.01`.
+     2. *Spatial & plume asymmetry:* Once predators create steady carrion, corpses are `8.2×` sparser than plants (`22.9u` vs `2.8u` median spacing) and mostly outside oases, while high `ChemB` persistence (`decay = 0.985`, `diffuse = 0.18`) floods **`52.9%` of the map** with overlapping decay fog already co-opted by `H`/`P` brains.
+     3. *Mutant valley + predation tax:* Proto-scavenger `H` mutants lose plant efficiency immediately, face throttled bites (`corpseBiteRampExponent = 1.50`), and `75–82%` of rare `C ≥ 0.55` mutants are predated before wiring `ChemB` chemotaxis; `P` mutants won't drift to `C` because `P` already eats fresh kills at `0.85` efficiency (`freshMeatEff`) and cannot sacrifice bite damage in cannibal duels.
+
+### Principle Learned
+> Decoupling cuticle RGB from diet unlocks genuine visual deception (aggressive plant mimicry + sensory regression into blind ambush hunters), while interior drag without boundary exclusion backfires via residence-time physics ("flypaper effect") — and carrion abundance alone cannot bootstrap scavengers across a sparse-resource, predator-patrolled fitness valley once early seasons purge standing `Carrion` variation.
+
+---
+
 ## Entry Template (for Future Discoveries)
 
 ```markdown

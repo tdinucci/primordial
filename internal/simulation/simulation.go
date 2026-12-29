@@ -57,8 +57,7 @@ const (
 	plantBiteMax             = 4.0  // Max raw plant energy eaten per tick at BodySize=1.0
 	corpseBiteMax            = 12.0 // Max raw carcass energy eaten per tick at BodySize=1.0
 	biteRampFullEff          = 0.40 // Plant efficiency at which full physical mouthful is taken
-	corpseBiteRampFullEff    = 0.36 // Corpse efficiency at which full physical mouthful is taken (1.5-power ramp below keeps low-carrion herbivores from wasting carcasses while rewarding 15-35% proto-scavengers)
-	corpseBiteRampExponent   = 1.50
+	corpseBiteRampFullEff    = 0.25 // Corpse efficiency at which full physical mouthful is taken (linear ramp gives C=0.20-0.25 proto-scavengers a viable stepping stone)
 	biteReachPadding         = 0.65          // Mandible reach beyond physical body contact
 	biteHalfConeRad          = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
 	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
@@ -459,8 +458,7 @@ func (e *Engine) handleForaging(o *organism.Organism) {
 				eff = freshMeatEff
 			}
 			if eff > 0 {
-				u := math.Min(1.0, eff/corpseBiteRampFullEff)
-				biteScale := math.Pow(u, corpseBiteRampExponent)
+				biteScale := math.Min(1.0, eff/corpseBiteRampFullEff)
 				maxRaw := math.Min(corpseBiteMax*size*biteScale, room/eff)
 				if raw := e.world.ConsumeFoodAmount(eatIdx, maxRaw); raw > 0 {
 					o.Feed(raw * eff)

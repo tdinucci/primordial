@@ -135,9 +135,7 @@
 
     const year = rc.seasonCycleTicks;
     const steps = 160;
-    const mild = [];
-    const rain = [];
-    const drought = [];
+    const seasonCurve = [];
     const tempNoon = [];
     const tempNight = [];
 
@@ -146,16 +144,11 @@
       const tick = Math.round(sp * year);
       const wave = Math.sin((sp - 0.125) * 2 * Math.PI);
       const seasonGrowth = wave >= 0 ? 1.0 + 0.45 * wave : 1.0 + 0.70 * wave;
-      const gMild = Math.max(0.22, seasonGrowth * 1.00);
-      const gRain = Math.max(0.22, seasonGrowth * 1.65);
-      const gDrought = Math.max(0.22, seasonGrowth * 0.42);
       const seasonChill = (1.0 - wave) * 0.5;
       const noonTemp = 1.0 - clamp(0.65 * seasonChill, 0, 1);
       const nightTemp = 1.0 - clamp(0.65 * seasonChill + 0.35, 0, 1);
 
-      mild.push([tick, Number(gMild.toFixed(2))]);
-      rain.push([tick, Number(gRain.toFixed(2))]);
-      drought.push([tick, Number(gDrought.toFixed(2))]);
+      seasonCurve.push([tick, Number(seasonGrowth.toFixed(2))]);
       tempNoon.push([tick, Number(noonTemp.toFixed(2))]);
       tempNight.push([tick, Number(nightTemp.toFixed(2))]);
     }
@@ -192,17 +185,18 @@
         formatter: (v) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`),
       }),
       yAxis: [
-        baseAxisStyle({ min: 0, max: 2.6, formatter: (v) => `${v.toFixed(1)}×` }),
+        baseAxisStyle({ min: 0, max: 1.6, formatter: (v) => `${v.toFixed(1)}×` }),
         baseAxisStyle({ min: 0, max: 1.0, color: "#fb923c", splitLine: false, formatter: (v) => v.toFixed(1) }),
       ],
       series: [
         {
-          name: "Mild Regrowth",
+          name: "Seasonal Plant Regrowth",
           type: "line",
           showSymbol: false,
-          data: mild,
-          lineStyle: { color: "#34d399", width: 2.2 },
+          data: seasonCurve,
+          lineStyle: { color: "#34d399", width: 2.3 },
           itemStyle: { color: "#34d399" },
+          areaStyle: { color: "rgba(52, 211, 153, 0.08)" },
           markArea: {
             silent: true,
             label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
@@ -210,28 +204,12 @@
           },
         },
         {
-          name: "Rain Regrowth (1.65×)",
-          type: "line",
-          showSymbol: false,
-          data: rain,
-          lineStyle: { color: "#4ade80", width: 1.4, type: "dashed" },
-          itemStyle: { color: "#4ade80" },
-        },
-        {
-          name: "Drought Regrowth (0.42×, ≥0.22×)",
-          type: "line",
-          showSymbol: false,
-          data: drought,
-          lineStyle: { color: "#f59e0b", width: 1.6, type: "dashed" },
-          itemStyle: { color: "#f59e0b" },
-        },
-        {
           name: "Daytime Temp",
           type: "line",
           yAxisIndex: 1,
           showSymbol: false,
           data: tempNoon,
-          lineStyle: { color: "#fb923c", width: 1.8 },
+          lineStyle: { color: "#fb923c", width: 1.9 },
           itemStyle: { color: "#fb923c" },
         },
         {
@@ -240,7 +218,7 @@
           yAxisIndex: 1,
           showSymbol: false,
           data: tempNight,
-          lineStyle: { color: "#38bdf8", width: 1.5, type: "dotted" },
+          lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" },
           itemStyle: { color: "#38bdf8" },
           markLine: {
             silent: true,
@@ -260,8 +238,7 @@
     const dayLen = rc.dayCycleTicks;
     const steps = 100;
     const daylight = [];
-    const herbVis = [];
-    const predVis = [];
+    const uniformVis = [];
     const summerTemp = [];
     const winterTemp = [];
 
@@ -269,17 +246,13 @@
       const dp = i / steps;
       const tick = Math.round(dp * dayLen);
       const dl = clamp(0.50 + 0.72 * Math.sin(dp * 2 * Math.PI), 0, 1);
-      const hVis = (0.08 + 0.92 * dl) * 100;
-      const pVis = (0.30 + 0.70 * dl) * 100;
+      const vis = (0.25 + 0.75 * dl) * 100;
       const nightChill = 1.0 - dl;
-      // Peak Summer: seasonWave = +1 -> seasonChill = 0
-      // Deep Winter: seasonWave = -1 -> seasonChill = 1
       const tSum = (1.0 - clamp(0.35 * nightChill, 0, 1)) * 100;
       const tWin = (1.0 - clamp(0.65 + 0.35 * nightChill, 0, 1)) * 100;
 
       daylight.push([tick, Number((dl * 100).toFixed(1))]);
-      herbVis.push([tick, Number(hVis.toFixed(1))]);
-      predVis.push([tick, Number(pVis.toFixed(1))]);
+      uniformVis.push([tick, Number(vis.toFixed(1))]);
       summerTemp.push([tick, Number(tSum.toFixed(1))]);
       winterTemp.push([tick, Number(tWin.toFixed(1))]);
     }
@@ -317,20 +290,12 @@
           },
         },
         {
-          name: "Herbivore Vision (%)",
+          name: "Uniform Vision Range (25% floor)",
           type: "line",
           showSymbol: false,
-          data: herbVis,
-          lineStyle: { color: "#34d399", width: 1.7, type: "dashed" },
+          data: uniformVis,
+          lineStyle: { color: "#34d399", width: 2.0, type: "dashed" },
           itemStyle: { color: "#34d399" },
-        },
-        {
-          name: "Predator Vision (%)",
-          type: "line",
-          showSymbol: false,
-          data: predVis,
-          lineStyle: { color: "#ec4899", width: 1.8, type: "dashed" },
-          itemStyle: { color: "#ec4899" },
         },
         {
           name: "Summer Temp (0–1)",
@@ -460,32 +425,25 @@
     });
   }
 
-  // 2B. Lifecycle Curve: Nymph Growth -> Adult Prime -> Elder Senescence
+  // 2B. Continuous Carapace / Armor Trade-Offs (Concave Mitigation vs. Convex Burden)
   function renderLifecycleChart() {
     const ch = initOrGetChart("ref-chart-lifecycle");
     if (!ch) return;
 
-    // Plot across 0..100% of BioAge. A typical organism matures in the first ~10% of life (e.g. ~200 ticks / meals).
-    const sizeSpeed = [];
-    const vitality = [];
-    const vulnerability = [];
-    const metabPenalty = [];
+    const mitigation = [];
+    const biomassMove = [];
+    const basalUpkeep = [];
+    const speedLoss = [];
+    const turnLoss = [];
 
     for (let pct = 0; pct <= 100; pct += 2) {
-      const frac = pct / 100;
-      // Illustrative maturation ramp over first 10% of biological life (0.45 -> 1.00)
-      const maturity = clamp(0.45 + (frac / 0.10) * 0.55, 0.45, 1.0);
-      const growthScale = 0.55 + 0.45 * maturity;
-      const vit = frac <= 0.70 ? 1.0 : 1.0 - 0.60 * clamp((frac - 0.70) / 0.30, 0, 1);
-      const vitScale = 0.40 + 0.60 * vit;
-      const perf = growthScale * vitScale * 100;
-      const vuln = (1.0 + 0.35 * (1.0 - maturity) + 0.35 * (1.0 - vit)) * 100;
-      const metab = (1.0 + 0.35 * (1.0 - vit)) * 100;
-
-      sizeSpeed.push([pct, Number(perf.toFixed(1))]);
-      vitality.push([pct, Number((vit * 100).toFixed(1))]);
-      vulnerability.push([pct, Number(vuln.toFixed(1))]);
-      metabPenalty.push([pct, Number(metab.toFixed(1))]);
+      const a = pct / 100;
+      const convex = Math.pow(a, 1.50);
+      mitigation.push([pct, Number((55.0 * Math.pow(a, 0.70)).toFixed(1))]);
+      biomassMove.push([pct, Number((55.0 * convex).toFixed(1))]);
+      basalUpkeep.push([pct, Number((28.0 * convex).toFixed(1))]);
+      speedLoss.push([pct, Number((30.0 * a).toFixed(1))]);
+      turnLoss.push([pct, Number((20.0 * a).toFixed(1))]);
     }
 
     ch.setOption({
@@ -496,52 +454,51 @@
       tooltip: baseTooltip((params) => {
         if (!params.length) return "";
         const pct = params[0].value[0];
-        const stage = pct < 10 ? "Nymph" : pct < 70 ? "Prime Adult" : "Elder Senescence";
         const rows = params.map((p) => `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${Number(p.value[1]).toFixed(1)}%</strong></div>`);
-        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>${pct}% BioAge</strong> · ${stage}</div>${rows.join("")}`;
+        return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Armor = ${pct}%</strong></div>${rows.join("")}`;
       }),
       xAxis: baseAxisStyle({ min: 0, max: 100, splitLine: false, formatter: (v) => `${v}%` }),
-      yAxis: baseAxisStyle({ min: 30, max: 145, formatter: (v) => `${v}%` }),
+      yAxis: baseAxisStyle({ min: 0, max: 60, formatter: (v) => `${v}%` }),
       series: [
         {
-          name: "Speed & Bite Power",
+          name: "Bite Mitigation (a^0.70)",
           type: "line",
           showSymbol: false,
-          data: sizeSpeed,
-          lineStyle: { color: "#34d399", width: 2.2 },
+          data: mitigation,
+          lineStyle: { color: "#34d399", width: 2.3 },
           itemStyle: { color: "#34d399" },
-          markArea: {
-            silent: true,
-            label: { show: true, position: "insideTop", color: "#94a3b8", fontSize: 10 },
-            data: [
-              [{ xAxis: 0, itemStyle: { color: "rgba(56, 189, 248, 0.08)" }, name: "Nymph" }, { xAxis: 10 }],
-              [{ xAxis: 70, itemStyle: { color: "rgba(167, 139, 250, 0.10)" }, name: "Senescence (70–100%)" }, { xAxis: 100 }],
-            ],
-          },
         },
         {
-          name: "Vitality",
+          name: "Biomass & Move Cost (+a^1.50)",
           type: "line",
           showSymbol: false,
-          data: vitality,
-          lineStyle: { color: "#38bdf8", width: 1.7, type: "dashed" },
-          itemStyle: { color: "#38bdf8" },
-        },
-        {
-          name: "Damage Vulnerability",
-          type: "line",
-          showSymbol: false,
-          data: vulnerability,
-          lineStyle: { color: "#f87171", width: 1.8 },
+          data: biomassMove,
+          lineStyle: { color: "#f87171", width: 2.0 },
           itemStyle: { color: "#f87171" },
         },
         {
-          name: "Metabolic Upkeep",
+          name: "Basal Weight Upkeep (+28% a^1.50)",
           type: "line",
           showSymbol: false,
-          data: metabPenalty,
-          lineStyle: { color: "#f59e0b", width: 1.7 },
+          data: basalUpkeep,
+          lineStyle: { color: "#f59e0b", width: 1.8, type: "dashed" },
           itemStyle: { color: "#f59e0b" },
+        },
+        {
+          name: "Speed Penalty (−30%)",
+          type: "line",
+          showSymbol: false,
+          data: speedLoss,
+          lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" },
+          itemStyle: { color: "#38bdf8" },
+        },
+        {
+          name: "Turn Penalty (−20%)",
+          type: "line",
+          showSymbol: false,
+          data: turnLoss,
+          lineStyle: { color: "#a78bfa", width: 1.5, type: "dotted" },
+          itemStyle: { color: "#a78bfa" },
         },
       ],
     });
@@ -605,7 +562,6 @@
     const corpse = [];
     const meat = [];
     const bite = [];
-    const coldSens = [];
 
     for (let pct = 0; pct <= 100; pct += 2) {
       const w = pct / 100;
@@ -613,8 +569,7 @@
       plant.push([pct, Number((Math.pow(above, 1.15) * 1.00).toFixed(2))]);
       corpse.push([pct, Number((Math.pow(above, 0.75) * 0.95).toFixed(2))]);
       meat.push([pct, Number((Math.pow(above, 0.85) * 1.00).toFixed(2))]);
-      bite.push([pct, Number((116.0 * Math.pow(above, 0.82)).toFixed(1))]);
-      coldSens.push([pct, Number((0.05 + 0.95 * Math.pow(1 - w, 3.0)).toFixed(2))]);
+      bite.push([pct, Number((100.0 * Math.pow(above, 0.82)).toFixed(1))]);
     }
 
     ch.setOption({
@@ -625,26 +580,22 @@
       tooltip: baseTooltip((params) => {
         if (!params.length) return "";
         const pct = params[0].value[0];
-        const w = pct / 100;
-        const carnUpkeep = (0.04 * Math.pow(w, 1.85)).toFixed(4);
         const rows = params.map((p) => {
           let val = `${Number(p.value[1]).toFixed(2)}×`;
           if (p.seriesName === "Peak Bite Damage") val = `${Number(p.value[1]).toFixed(1)} dmg`;
-          if (p.seriesName === "Cold Sensitivity") val = `${Number(p.value[1]).toFixed(2)} (+${carnUpkeep}/t upkeep)`;
           return `<div style="display:flex;justify-content:space-between;gap:14px"><span>${p.marker}${p.seriesName}</span><strong class="mono">${val}</strong></div>`;
         });
         return `<div style="margin-bottom:4px;border-bottom:1px solid #273244;padding-bottom:3px;color:#cbd5e1"><strong>Diet Affinity = ${pct}%</strong> (floor 5%)</div>${rows.join("")}`;
       }),
       xAxis: baseAxisStyle({ min: 0, max: 100, splitLine: false, formatter: (v) => `${v}%` }),
       yAxis: [
-        baseAxisStyle({ min: 0, max: 1.6, formatter: (v) => `${v.toFixed(1)}×` }),
-        baseAxisStyle({ min: 0, max: 125, color: "#ec4899", splitLine: false, formatter: (v) => `${v} dmg` }),
+        baseAxisStyle({ min: 0, max: 1.1, formatter: (v) => `${v.toFixed(1)}×` }),
+        baseAxisStyle({ min: 0, max: 110, color: "#ec4899", splitLine: false, formatter: (v) => `${v} dmg` }),
       ],
       series: [
         { name: "Plant Digestion", type: "line", showSymbol: false, data: plant, lineStyle: { color: "#34d399", width: 2.0 }, itemStyle: { color: "#34d399" } },
         { name: "Corpse Digestion", type: "line", showSymbol: false, data: corpse, lineStyle: { color: "#f59e0b", width: 2.0 }, itemStyle: { color: "#f59e0b" } },
         { name: "Fresh Meat Digestion", type: "line", showSymbol: false, data: meat, lineStyle: { color: "#f472b6", width: 1.8, type: "dashed" }, itemStyle: { color: "#f472b6" } },
-        { name: "Cold Sensitivity", type: "line", showSymbol: false, data: coldSens, lineStyle: { color: "#38bdf8", width: 1.6, type: "dotted" }, itemStyle: { color: "#38bdf8" } },
         { name: "Peak Bite Damage", type: "line", yAxisIndex: 1, showSymbol: false, data: bite, lineStyle: { color: "#ec4899", width: 2.2 }, itemStyle: { color: "#ec4899" } },
       ],
     });
@@ -673,7 +624,7 @@
       const fovScale = rawFov(rad) / normAtRef;
       const dist = rc.visionRange * fovScale;
       const fovFrac = clamp(rad / Math.PI, 0, 1.0);
-      const cost = 0.06 * fovFrac;
+      const cost = 0.009 * fovFrac;
       monoRange.push([deg, Number(dist.toFixed(1))]);
       binoRange.push([deg, Number((dist * 1.30).toFixed(1))]);
       eyeCost.push([deg, Number(cost.toFixed(4))]);
@@ -719,14 +670,14 @@
 
     const traits = [
       ["Metabolism", "0.030", "> 0 (uncapped)", "±8% log-normal", "Pace-of-life engine: higher metabolism boosts speed, bite power, and cold resistance — at higher energy burn and faster BioAge wear."],
-      ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower — paid for by heavier locomotion burn (s^1.20), mild top-speed/turn drag, and tighter burrow constriction inside cover."],
+      ["BodySize", "0.90 – 1.12", "> 0 (uncapped)", "1.5× rate, ±6% log-normal", "Allometric scaling: larger bodies store more energy, live longer, bite harder, and chill slower — paid for by heavier locomotion burn (s^1.20), mild top-speed/turn drag, and exclusion from tight burrow entrances (radius > 0.16 × burrow radius)."],
       ["Armor", "0.02 – 0.14", "0.00 – 1.00", "1.5× rate, σ = 0.06", "Continuous carapace/shell: concave bite mitigation (up to 55%, diminishing returns near 1.0) and minimal cold shielding (5%), paid for by convex birth biomass (+55%), ongoing basal maintenance (+28%), -30% speed, -20% turn rate, and convex move burn (+55%)."],
       ["VisionAngle", "70° – 120° / eye", "0° – 140° / eye", "2.0× rate, σ = 12.6°", "Per-eye diffraction-limited cone width: narrower cones boost range & cut upkeep; 0° evolves blind eyes."],
       ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
       ["ColorR / G / B", "0.15 – 0.85 each", "0.00 – 1.00 each", "2.0× rate, σ = 0.08", "Heritable cuticle RGB reflectance evolving independently of diet — enabling crypsis against sunlit seasonal ground, mimicry, or signaling."],
-      ["Herbivory / Carrion / Carnivory", "0.72 / 0.15 / 0.13", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves and mandible bite power."],
-      ["ReproductionThreshold", "175", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division."],
+      ["Herbivory / Carrion / Carnivory", "0.56 / 0.24 / 0.20", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves (≤1.0) and mandible bite power."],
+      ["ReproductionThreshold", "320 (config)", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division (bounded physically by ≥2× daughter biomass)."],
       ["MutationRate", "config (0.02)", "10⁻⁴ – 1.0", "0.5× rate, ±15% log-normal", "Self-evolving evolvability gene bounded only by physical DNA copy noise and probability ≤ 1."],
       ["LearningRate", "0.01", "≥ 0 (uncapped)", "σ = 0.005", "Hebbian plasticity gain with smooth homeostatic synaptic damping."],
       ["ForgetRate", "0.001", "0.00 – 1.00", "σ = 0.001", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],

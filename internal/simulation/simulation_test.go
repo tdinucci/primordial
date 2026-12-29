@@ -156,7 +156,7 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	eng.world.RebuildFoodIndex()
 	inpCorp := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	if !(inpCorp[organism.InputEyeRedStart+1] > bgR+0.20 && inpCorp[organism.InputEyeRedStart+2] > bgR+0.20 &&
-		inpCorp[organism.InputEyeBlueStart+1] < bgB-0.12) {
+		inpCorp[organism.InputEyeBlueStart+1] < bgB-0.05) {
 		t.Fatalf("expected closer amber carcass to occlude plant vs ground (%.2f,%.2f,%.2f), got L=(%.2f,%.2f,%.2f) R_R=%.2f",
 			bgR, bgG, bgB,
 			inpCorp[organism.InputEyeRedStart+1], inpCorp[organism.InputEyeGreenStart+1], inpCorp[organism.InputEyeBlueStart+1],
@@ -274,6 +274,22 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	eng.organisms = eng.organisms[:1]
 	eng.rebuildOrganismGrid()
 
+	// 7b. Fresh vs. rotting carcass visual contrast: rotting carrion shifts from warm ochre
+	//     to cool bruised violet-slate (higher blue, lower red/green).
+	eng.world.Foods = []world.Food{{ID: 10, X: 56, Y: 50, Energy: 40, Corpse: true, Age: 10}}
+	eng.world.RebuildFoodIndex()
+	inpFresh := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	eng.world.Foods[0].Age = world.CorpseFreshTicks + 50
+	inpRot := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	if !(inpRot[organism.InputEyeBlueStart+1] > inpFresh[organism.InputEyeBlueStart+1]+0.20 &&
+		inpRot[organism.InputEyeRedStart+1] < inpFresh[organism.InputEyeRedStart+1]-0.20) {
+		t.Fatalf("expected rotting carcass RGB (%.2f,%.2f,%.2f) cooler/more blue & less red than fresh (%.2f,%.2f,%.2f)",
+			inpRot[organism.InputEyeRedStart+1], inpRot[organism.InputEyeGreenStart+1], inpRot[organism.InputEyeBlueStart+1],
+			inpFresh[organism.InputEyeRedStart+1], inpFresh[organism.InputEyeGreenStart+1], inpFresh[organism.InputEyeBlueStart+1])
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.RebuildFoodIndex()
+
 	// 8. Passive body odor blend follows genome ScentProfile (C = 1-p, D = p) on left/right antennae.
 	o.X, o.Y, o.Heading = 50, 50, 0
 	for c := 0; c < world.NumChemicals; c++ {
@@ -368,7 +384,7 @@ func TestBiteSizedForagingAndScavengerCarcassPersistence(t *testing.T) {
 	cfg.World.Height = 80
 	cfg.World.FoodDensity = 0
 	cfg.World.FoodRegrowthRate = 0
-	cfg.Population.InitialSize = 2
+	cfg.Population.InitialSize = 3
 
 	eng, err := New(cfg)
 	if err != nil {
@@ -396,17 +412,30 @@ func TestBiteSizedForagingAndScavengerCarcassPersistence(t *testing.T) {
 	})
 	eng.world.RebuildFoodIndex()
 
-	// Herbivore with tiny Carrion affinity takes only a tiny nibble, leaving almost the whole carcass intact.
+	// Herbivore with tiny Carrion affinity (C=0.10) takes a partial nibble (< half a full bite), leaving the bulk intact.
 	eng.handleForaging(herb)
-	if eng.world.Foods[0].Energy < 48.0 {
+	if eng.world.Foods[0].Energy < 44.0 {
 		t.Fatalf("expected low-carrion herbivore to leave carcass mostly intact, remaining=%.2f", eng.world.Foods[0].Energy)
 	}
 
-	// Specialist scavenger takes a proper bite (~12-13 raw) while leaving the remainder on the ground.
+	// Proto-scavenger stepping stone (C=0.25) already reaches a full physical mouthful (~12 raw).
+	proto := eng.organisms[2]
+	proto.Genome.Herbivory, proto.Genome.Carrion, proto.Genome.Carnivory = 0.70, 0.25, 0.05
+	proto.Genome.BodySize = 1.0
+	proto.X, proto.Y = 40, 40
+	proto.Energy = 100
+	remBeforeProto := eng.world.Foods[0].Energy
+	eng.handleForaging(proto)
+	protoTaken := remBeforeProto - eng.world.Foods[0].Energy
+	if protoTaken < 11.0 {
+		t.Fatalf("expected C=0.25 proto-scavenger to take a full stepping-stone bite (>=11 raw), taken=%.2f", protoTaken)
+	}
+
+	// Specialist scavenger takes a proper bite (~12 raw) while leaving the remainder on the ground.
 	remBefore := eng.world.Foods[0].Energy
 	eng.handleForaging(scav)
 	taken := remBefore - eng.world.Foods[0].Energy
-	if !(taken > 8.0 && eng.world.Foods[0].Energy > 30.0) {
+	if !(taken > 8.0 && eng.world.Foods[0].Energy > 15.0) {
 		t.Fatalf("expected scavenger to take one bite leaving remainder, taken=%.2f rem=%.2f", taken, eng.world.Foods[0].Energy)
 	}
 

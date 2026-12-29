@@ -4,7 +4,16 @@
     viewTabs: document.getElementById("report-view-tabs"),
     runView: document.getElementById("report-run-view"),
     refView: document.getElementById("report-reference"),
+    runFilterTabs: document.getElementById("run-filter-tabs"),
+    runSort: document.getElementById("run-sort"),
     runSelect: document.getElementById("run-select"),
+    compareSelect: document.getElementById("compare-select"),
+    comparePanel: document.getElementById("compare-panel"),
+    eraPanel: document.getElementById("era-panel"),
+    eraCount: document.getElementById("era-count"),
+    eraThead: document.getElementById("era-thead"),
+    eraTbody: document.getElementById("era-tbody"),
+    zoomResBadge: document.getElementById("zoom-res-badge"),
     btnRefresh: document.getElementById("btn-refresh"),
     empty: document.getElementById("report-empty"),
     content: document.getElementById("report-content"),
@@ -69,6 +78,9 @@
 
   let runsList = [];
   let currentDetail = null;
+  let compareDetail = null;
+  let runFilter = "all"; // "all", "5y", "20y", "running"
+  let runSortBy = "newest"; // "newest", "longest", "gen", "pop"
   let activeView = "report"; // "report" or "reference"
   let popScale = "lin";
   let worldScale = "lin";
@@ -78,6 +90,15 @@
   let nicheTraitMetric = "metabolism";
   let opticsMode = "all"; // "all" or "niche"
   let charts = [];
+  let zoomedRows = null;
+  let zoomFetchTimer = null;
+  let zoomFetchSeq = 0;
+  let isApplyingZoom = false;
+
+  function activeRows() {
+    if (zoomedRows && zoomedRows.length > 0) return zoomedRows;
+    return (currentDetail && currentDetail.telemetry) || [];
+  }
 
   function fmtInt(n) {
     return Number(n || 0).toLocaleString();
@@ -124,6 +145,57 @@
     cb();
   }
 
+  function getFilteredSortedRuns(keepID) {
+    let list = runsList.filter((r) => {
+      if (keepID && r.id === keepID) return true;
+      if (runFilter === "5y") return r.years >= 5;
+      if (runFilter === "20y") return r.years >= 20;
+      if (runFilter === "running") return r.status === "running";
+      return true;
+    });
+    if (list.length === 0) list = runsList.slice();
+    list.sort((a, b) => {
+      if (runSortBy === "longest") return (b.ticks - a.ticks) || b.id.localeCompare(a.id);
+      if (runSortBy === "gen") return (b.max_gen - a.max_gen) || (b.ticks - a.ticks);
+      if (runSortBy === "pop") return (b.peak_pop - a.peak_pop) || (b.ticks - a.ticks);
+      if (a.started_at !== b.started_at) return b.started_at.localeCompare(a.started_at);
+      return b.id.localeCompare(a.id);
+    });
+    return list;
+  }
+
+  function populateRunPickers(preferredID) {
+    const filtered = getFilteredSortedRuns(preferredID);
+    el.runSelect.innerHTML = "";
+    for (const r of filtered) {
+      const opt = document.createElement("option");
+      opt.value = r.id;
+      const tweakTag = r.auto_tweaked ? " ↻" : "";
+      opt.textContent = `${r.id}${tweakTag}  [${r.status}]  ${fmtInt(r.ticks)}t (${r.years.toFixed(1)}y) · seed ${r.seed}`;
+      el.runSelect.appendChild(opt);
+    }
+
+    if (el.compareSelect) {
+      const prevCmp = el.compareSelect.value;
+      el.compareSelect.innerHTML = `<option value="">Compare…</option>`;
+      for (const r of filtered) {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = `${r.id} (${r.years.toFixed(1)}y · ${r.status})`;
+        el.compareSelect.appendChild(opt);
+      }
+      if (prevCmp && filtered.some((r) => r.id === prevCmp)) {
+        el.compareSelect.value = prevCmp;
+      }
+    }
+
+    const target = preferredID && filtered.some((r) => r.id === preferredID)
+      ? preferredID
+      : filtered[0].id;
+    el.runSelect.value = target;
+    return target;
+  }
+
   async function loadRuns(preferredID) {
     try {
       const res = await fetch("/api/runs", { cache: "no-store" });
@@ -143,18 +215,7 @@
       el.empty.classList.add("hidden");
       el.content.classList.remove("hidden");
 
-      for (const r of runsList) {
-        const opt = document.createElement("option");
-        opt.value = r.id;
-        const tweakTag = r.auto_tweaked ? " ↻" : "";
-        opt.textContent = `${r.id}${tweakTag}  [${r.status}]  ${fmtInt(r.ticks)}t (${r.years.toFixed(2)}y) · seed ${r.seed}`;
-        el.runSelect.appendChild(opt);
-      }
-
-      const target = preferredID && runsList.some((r) => r.id === preferredID)
-        ? preferredID
-        : runsList[0].id;
-      el.runSelect.value = target;
+      const target = populateRunPickers(preferredID);
       await loadRunDetail(target);
     } catch (err) {
       console.error("Failed to list runs:", err);
@@ -166,14 +227,34 @@
       const res = await fetch(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=2400`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       currentDetail = await res.json();
+      zoomedRows = null;
+      zoomFetchSeq++;
+      if (el.zoomResBadge) el.zoomResBadge.classList.add("hidden");
 
       const url = new URL(window.location.href);
       url.searchParams.set("id", runID);
       window.history.replaceState({}, "", url);
 
       renderReport(currentDetail);
+      if (compareDetail) renderComparePanel();
     } catch (err) {
       console.error("Failed to load run detail:", err);
+    }
+  }
+
+  async function loadCompareRun(runID) {
+    if (!runID) {
+      compareDetail = null;
+      renderComparePanel();
+      return;
+    }
+    try {
+      const res = await fetch(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=20`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      compareDetail = await res.json();
+      renderComparePanel();
+    } catch (err) {
+      console.error("Failed to load comparison run:", err);
     }
   }
 
@@ -186,14 +267,175 @@
 
     renderTweakBanner(d.meta && d.meta.auto_tweak);
     renderSummaryCards(s, a);
+    renderComparePanel();
     renderInsights(a);
     renderRerunSection(d);
+    renderEraTable(a);
     renderEventsTable(d.events || []);
     renderCheckpointsTable(d);
     if (activeView === "report") {
       renderECharts(d);
     } else if (window.PrimordialReference) {
       window.PrimordialReference.render(d.meta && d.meta.config);
+    }
+  }
+
+  function swatchHTML(r, g, b) {
+    return `<span class="era-swatch" style="background:${rgbCss(r, g, b)}" title="RGB (${r.toFixed(2)}, ${g.toFixed(2)}, ${b.toFixed(2)})"></span>`;
+  }
+
+  function renderEraTable(a) {
+    if (!el.eraPanel || !el.eraThead || !el.eraTbody) return;
+    const eras = (a && a.eras) || [];
+    if (eras.length === 0) {
+      el.eraPanel.classList.add("hidden");
+      return;
+    }
+    el.eraPanel.classList.remove("hidden");
+    const hasNicheDetails = eras.some((e) => e.niches && (e.niches.herbivore || e.niches.predator));
+    const hasPredBreakdown = eras.some((e) => (e.pred_on_pred || 0) > 0);
+    if (el.eraCount) el.eraCount.textContent = `${eras.length} era${eras.length === 1 ? "" : "s"}`;
+
+    if (hasNicheDetails) {
+      el.eraThead.innerHTML = `<tr>
+        <th>Era</th>
+        <th>Pop (H / S / P / O)</th>
+        <th>Plants / Corpses</th>
+        <th>Cov%</th>
+        <th>Herbivore (Size · Arm · Hid · Cov)</th>
+        <th>Predator (Size · Arm · FOV · Hid · Cov)</th>
+        <th>Pred Kills${hasPredBreakdown ? " (P→P)" : ""}</th>
+      </tr>`;
+    } else {
+      el.eraThead.innerHTML = `<tr>
+        <th>Era</th>
+        <th>Pop (H / S / P / O)</th>
+        <th>Plants / Corpses</th>
+        <th>Cov%</th>
+        <th>Avg Size</th>
+        <th>Avg Armor</th>
+        <th>Avg Hidden</th>
+        <th>Pred Kills</th>
+      </tr>`;
+    }
+
+    el.eraTbody.innerHTML = "";
+    for (const era of eras) {
+      const tr = document.createElement("tr");
+      tr.title = `Click to zoom charts to ${era.label} (ticks ${fmtInt(era.start_tick)}–${fmtInt(era.end_tick)})`;
+      const popCell = `<strong class="mono">${Math.round(era.pop)}</strong> <span class="muted mono">(${Math.round(era.herbivores)}/${era.scavengers.toFixed(0)}/${Math.round(era.predators)}/${Math.round(era.omnivores)})</span>`;
+      const resCell = `<span class="mono">${Math.round(era.food)} / ${Math.round(era.corpses)}</span>`;
+      const covCell = `<span class="mono">${(era.cover_share * 100).toFixed(1)}%</span>`;
+      const predShare = era.pred_deaths > 0 && era.pred_on_pred > 0
+        ? ` <span class="muted">(${Math.round((era.pred_on_pred / era.pred_deaths) * 100)}%)</span>`
+        : "";
+
+      if (hasNicheDetails) {
+        const h = era.niches && era.niches.herbivore;
+        const p = era.niches && era.niches.predator;
+        const hCell = h
+          ? `${h.has_color ? swatchHTML(h.color_r, h.color_g, h.color_b) : ""}<span class="mono">${h.body_size.toFixed(2)}× · ${(h.armor * 100).toFixed(0)}% · ${h.hidden.toFixed(1)}h · ${(h.cover_share * 100).toFixed(0)}%</span>`
+          : `<span class="muted">—</span>`;
+        const pCell = p
+          ? `${p.has_color ? swatchHTML(p.color_r, p.color_g, p.color_b) : ""}<span class="mono">${p.body_size.toFixed(2)}× · ${(p.armor * 100).toFixed(0)}% · ${Math.round(p.vision_deg)}° · ${p.hidden.toFixed(1)}h · ${(p.cover_share * 100).toFixed(0)}%</span>`
+          : `<span class="muted">—</span>`;
+        tr.innerHTML = `
+          <td class="mono"><strong>${escapeHTML(era.label)}</strong></td>
+          <td>${popCell}</td>
+          <td>${resCell}</td>
+          <td>${covCell}</td>
+          <td>${hCell}</td>
+          <td>${pCell}</td>
+          <td class="mono">${fmtInt(era.pred_deaths)}${predShare}</td>
+        `;
+      } else {
+        tr.innerHTML = `
+          <td class="mono"><strong>${escapeHTML(era.label)}</strong></td>
+          <td>${popCell}</td>
+          <td>${resCell}</td>
+          <td>${covCell}</td>
+          <td class="mono">${era.body_size.toFixed(2)}×</td>
+          <td class="mono">${(era.armor * 100).toFixed(1)}%</td>
+          <td class="mono">${era.hidden.toFixed(2)}</td>
+          <td class="mono">${fmtInt(era.pred_deaths)}</td>
+        `;
+      }
+      tr.addEventListener("click", () => {
+        zoomToTickRange(era.start_tick, era.end_tick);
+        const panel = document.querySelector(".charts-panel");
+        if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      el.eraTbody.appendChild(tr);
+    }
+  }
+
+  function renderComparePanel() {
+    if (!el.comparePanel) return;
+    if (!currentDetail || !compareDetail || compareDetail.summary.id === currentDetail.summary.id) {
+      el.comparePanel.classList.add("hidden");
+      el.comparePanel.innerHTML = "";
+      return;
+    }
+    el.comparePanel.classList.remove("hidden");
+    const A = currentDetail;
+    const B = compareDetail;
+    const aNiche = (d, name) => (d.analysis.niches || []).find((n) => n.niche === name) || { peak_count: 0, final_count: 0 };
+    const lastEra = (d) => (d.analysis.eras && d.analysis.eras.length > 0 ? d.analysis.eras[d.analysis.eras.length - 1] : null);
+    const eA = lastEra(A);
+    const eB = lastEra(B);
+
+    const fmtDelta = (va, vb, suffix = "", digits = 1) => {
+      if (va === undefined || vb === undefined || Number.isNaN(va) || Number.isNaN(vb)) return `<span class="compare-delta neutral">—</span>`;
+      const d = va - vb;
+      if (Math.abs(d) < 1e-6) return `<span class="compare-delta neutral">0${suffix}</span>`;
+      const cls = d > 0 ? "pos" : "neg";
+      const s = d > 0 ? "+" : "";
+      return `<span class="compare-delta ${cls} mono">${s}${digits === 0 ? fmtInt(Math.round(d)) : d.toFixed(digits)}${suffix}</span>`;
+    };
+
+    const fmtNicheEra = (era, key) => {
+      const n = era && era.niches && era.niches[key];
+      if (!n) return `<span class="muted">—</span>`;
+      return `${n.has_color ? swatchHTML(n.color_r, n.color_g, n.color_b) : ""}${n.body_size.toFixed(2)}× · ${(n.armor * 100).toFixed(0)}% arm · ${Math.round(n.vision_deg)}° · ${n.hidden.toFixed(1)}h`;
+    };
+
+    const rowsHTML = [
+      ["Duration", `${A.summary.years.toFixed(1)}y (${fmtInt(A.summary.ticks)}t)`, `${B.summary.years.toFixed(1)}y (${fmtInt(B.summary.ticks)}t)`, fmtDelta(A.summary.years, B.summary.years, "y", 1)],
+      ["Status / Seed", `${A.summary.status} · seed ${A.summary.seed}`, `${B.summary.status} · seed ${B.summary.seed}`, `<span class="muted">—</span>`],
+      ["Peak / Final Pop", `${fmtInt(A.analysis.peak_pop)} / ${fmtInt(A.analysis.final_pop)}`, `${fmtInt(B.analysis.peak_pop)} / ${fmtInt(B.analysis.final_pop)}`, fmtDelta(A.analysis.peak_pop, B.analysis.peak_pop, "", 0)],
+      ["Max Gen / Oldest", `${fmtInt(A.analysis.max_gen)} / ${fmtInt(A.analysis.oldest_age)}t`, `${fmtInt(B.analysis.max_gen)} / ${fmtInt(B.analysis.oldest_age)}t`, fmtDelta(A.analysis.max_gen, B.analysis.max_gen, " gen", 0)],
+      ["Peak H / S / P / O", `${aNiche(A, "herbivore").peak_count} / ${aNiche(A, "scavenger").peak_count} / ${aNiche(A, "predator").peak_count} / ${aNiche(A, "omnivore").peak_count}`, `${aNiche(B, "herbivore").peak_count} / ${aNiche(B, "scavenger").peak_count} / ${aNiche(B, "predator").peak_count} / ${aNiche(B, "omnivore").peak_count}`, fmtDelta(aNiche(A, "predator").peak_count, aNiche(B, "predator").peak_count, " P", 0)],
+      ["Deaths (Starve / Pred / Old)", `${fmtInt(A.analysis.deaths.starvation)} / ${fmtInt(A.analysis.deaths.predation)} / ${fmtInt(A.analysis.deaths.old_age)}`, `${fmtInt(B.analysis.deaths.starvation)} / ${fmtInt(B.analysis.deaths.predation)} / ${fmtInt(B.analysis.deaths.old_age)}`, fmtDelta(A.analysis.deaths.predation, B.analysis.deaths.predation, " pred", 0)],
+      ["Final-Era Herbivores", fmtNicheEra(eA, "herbivore"), fmtNicheEra(eB, "herbivore"), `<span class="muted">—</span>`],
+      ["Final-Era Predators", fmtNicheEra(eA, "predator"), fmtNicheEra(eB, "predator"), `<span class="muted">—</span>`],
+    ].map(([label, va, vb, delta]) => `<tr><td><strong>${label}</strong></td><td class="mono">${va}</td><td class="mono">${vb}</td><td>${delta}</td></tr>`).join("");
+
+    el.comparePanel.innerHTML = `
+      <div class="panel-header">
+        <h2>Side-by-Side Comparison</h2>
+        <button class="btn small" id="btn-close-compare">Close ×</button>
+      </div>
+      <div class="table-scroll">
+        <table class="compare-grid">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th class="mono">Current: ${escapeHTML(A.summary.id)}</th>
+              <th class="mono">Baseline: ${escapeHTML(B.summary.id)}</th>
+              <th>Δ (Current − Baseline)</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHTML}</tbody>
+        </table>
+      </div>
+    `;
+    const closeBtn = document.getElementById("btn-close-compare");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        if (el.compareSelect) el.compareSelect.value = "";
+        compareDetail = null;
+        renderComparePanel();
+      });
     }
   }
 
@@ -562,10 +804,104 @@
       return inst;
     });
     window.echarts.connect(CHART_GROUP);
+    charts[0].on("datazoom", handleChartZoomChanged);
     window.addEventListener("resize", () => {
       for (const ch of charts) ch.resize();
     });
     return true;
+  }
+
+  function handleChartZoomChanged() {
+    if (isApplyingZoom || !currentDetail || !currentDetail.analysis) return;
+    const baseRows = currentDetail.telemetry || [];
+    if (baseRows.length < 2) return;
+    const isDownsampled = (currentDetail.analysis.total_rows || 0) > baseRows.length;
+    if (!isDownsampled) return;
+
+    if (zoomFetchTimer) clearTimeout(zoomFetchTimer);
+    zoomFetchTimer = setTimeout(() => {
+      if (!charts[0] || !currentDetail) return;
+      const opt = charts[0].getOption();
+      const dz = opt && opt.dataZoom && opt.dataZoom[0];
+      if (!dz) return;
+
+      const curRows = activeRows();
+      const curMin = curRows[0].tick;
+      const curMax = curRows[curRows.length - 1].tick;
+      const fullMin = baseRows[0].tick;
+      const fullMax = baseRows[baseRows.length - 1].tick;
+      const fullSpan = Math.max(1, fullMax - fullMin);
+
+      let startVal = dz.startValue;
+      let endVal = dz.endValue;
+      if (startVal === undefined || endVal === undefined) {
+        const sPct = (dz.start ?? 0) / 100;
+        const ePct = (dz.end ?? 100) / 100;
+        startVal = curMin + (curMax - curMin) * sPct;
+        endVal = curMin + (curMax - curMin) * ePct;
+      }
+      const visSpan = Math.max(1, endVal - startVal);
+
+      // If zoomed back out to nearly the full run, restore overview telemetry.
+      if (zoomedRows && startVal <= fullMin + fullSpan * 0.02 && endVal >= fullMax - fullSpan * 0.02) {
+        restoreFullOverview();
+        return;
+      }
+
+      // Fetch full-resolution slice when zoomed below 45% of the full run span.
+      if (visSpan < fullSpan * 0.45) {
+        // Avoid redundant refetch if already holding a tight full-res slice covering [startVal, endVal].
+        if (zoomedRows && zoomedRows.length < 2400 && zoomedRows[0].tick <= startVal && zoomedRows[zoomedRows.length - 1].tick >= endVal) {
+          return;
+        }
+        const pad = Math.round(visSpan * 0.12);
+        const fromTick = Math.max(0, Math.floor(startVal - pad));
+        const toTick = Math.ceil(endVal + pad);
+        fetchFullResWindow(fromTick, toTick, Math.floor(startVal), Math.ceil(endVal));
+      }
+    }, 260);
+  }
+
+  async function fetchFullResWindow(fromTick, toTick, viewStart, viewEnd) {
+    if (!currentDetail) return;
+    const seq = ++zoomFetchSeq;
+    const runID = currentDetail.summary.id;
+    try {
+      const url = `/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=2400&from_tick=${fromTick}&to_tick=${toTick}`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok || seq !== zoomFetchSeq || !currentDetail || currentDetail.summary.id !== runID) return;
+      const slice = await res.json();
+      if (!slice.telemetry || slice.telemetry.length < 2) return;
+
+      zoomedRows = slice.telemetry;
+      if (el.zoomResBadge) {
+        const dt = zoomedRows.length >= 2 ? Math.round((zoomedRows[zoomedRows.length - 1].tick - zoomedRows[0].tick) / (zoomedRows.length - 1)) : 200;
+        el.zoomResBadge.textContent = `Full-res (~${fmtInt(dt)}t)`;
+        el.zoomResBadge.classList.remove("hidden");
+      }
+      isApplyingZoom = true;
+      renderECharts(currentDetail, zoomedRows);
+      if (viewStart !== undefined && viewEnd !== undefined && viewEnd > viewStart) {
+        for (const ch of charts) {
+          const opt = ch.getOption();
+          if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
+          ch.dispatchAction({ type: "dataZoom", startValue: viewStart, endValue: viewEnd });
+        }
+      }
+      isApplyingZoom = false;
+    } catch (err) {
+      console.error("Failed to fetch full-res zoom window:", err);
+    }
+  }
+
+  function restoreFullOverview() {
+    if (!currentDetail) return;
+    zoomedRows = null;
+    zoomFetchSeq++;
+    if (el.zoomResBadge) el.zoomResBadge.classList.add("hidden");
+    isApplyingZoom = true;
+    renderECharts(currentDetail);
+    isApplyingZoom = false;
   }
 
   // Clicking a legend key isolates (filters to) that series; clicking the sole
@@ -853,9 +1189,9 @@
     };
   }
 
-  function renderECharts(d) {
+  function renderECharts(d, overrideRows = null) {
     if (!ensureCharts()) return;
-    const rows = d.telemetry || [];
+    const rows = overrideRows || activeRows();
     const events = d.events || [];
     const rowByTick = buildRowLookup(rows);
 
@@ -1391,9 +1727,9 @@
     const wave = Math.sin((phase - 0.125) * 2 * Math.PI);
     const winterFrac = Math.max(0, Math.min(1, (1 - wave) * 0.5));
     return [
-      0.46 + winterFrac * (0.62 - 0.46),
-      0.43 + winterFrac * (0.67 - 0.43),
-      0.35 + winterFrac * (0.74 - 0.35),
+      0.48 + winterFrac * (0.62 - 0.48),
+      0.33 + winterFrac * (0.67 - 0.33),
+      0.20 + winterFrac * (0.74 - 0.20),
     ];
   }
 
@@ -1669,11 +2005,42 @@
   }
 
   function resetAllZoom() {
+    if (zoomedRows) {
+      restoreFullOverview();
+      return;
+    }
+    isApplyingZoom = true;
     for (const ch of charts) {
       const opt = ch.getOption();
       if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
       ch.dispatchAction({ type: "dataZoom", start: 0, end: 100 });
     }
+    isApplyingZoom = false;
+  }
+
+  function zoomToTickRange(startValue, endValue) {
+    if (!currentDetail || !currentDetail.telemetry || currentDetail.telemetry.length < 2) return;
+    const baseRows = currentDetail.telemetry;
+    const minT = baseRows[0].tick;
+    const maxT = baseRows[baseRows.length - 1].tick;
+    const s = Math.max(minT, startValue);
+    const e = Math.min(maxT, Math.max(s + 200, endValue));
+    const isDownsampled = (currentDetail.analysis.total_rows || 0) > baseRows.length;
+    if (isDownsampled && (e - s) < (maxT - minT) * 0.45) {
+      const pad = Math.round((e - s) * 0.08);
+      fetchFullResWindow(Math.max(0, Math.floor(s - pad)), Math.ceil(e + pad), s, e);
+      return;
+    }
+    if (zoomedRows) {
+      restoreFullOverview();
+    }
+    isApplyingZoom = true;
+    for (const ch of charts) {
+      const opt = ch.getOption();
+      if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
+      ch.dispatchAction({ type: "dataZoom", startValue: s, endValue: e });
+    }
+    isApplyingZoom = false;
   }
 
   function zoomToTickWindow(centerTick) {
@@ -1683,13 +2050,7 @@
     const maxT = rows[rows.length - 1].tick;
     const span = Math.max(1, maxT - minT);
     const halfWin = Math.max(2000, span * 0.08);
-    const startValue = Math.max(minT, centerTick - halfWin);
-    const endValue = Math.min(maxT, centerTick + halfWin);
-    for (const ch of charts) {
-      const opt = ch.getOption();
-      if (!opt || !opt.xAxis || opt.xAxis.length === 0) continue;
-      ch.dispatchAction({ type: "dataZoom", startValue, endValue });
-    }
+    zoomToTickRange(Math.max(minT, centerTick - halfWin), Math.min(maxT, centerTick + halfWin));
   }
 
   el.dragModeTabs.addEventListener("click", (evt) => {
@@ -1715,7 +2076,7 @@
       }
       if (currentDetail && charts[chartIdx]) {
         const win = currentZoomWindow();
-        const rows = currentDetail.telemetry || [];
+        const rows = activeRows();
         const events = currentDetail.events || [];
         renderFn(charts[chartIdx], rows, events, buildRowLookup(rows));
         restoreZoomOnChart(charts[chartIdx], win);
@@ -1739,7 +2100,7 @@
       }
       if (currentDetail && charts[6]) {
         const win = currentZoomWindow();
-        const rows = currentDetail.telemetry || [];
+        const rows = activeRows();
         const events = currentDetail.events || [];
         renderNicheTraitsTrack(charts[6], rows, events, buildRowLookup(rows));
         restoreZoomOnChart(charts[6], win);
@@ -1758,13 +2119,38 @@
       }
       if (currentDetail && charts[7]) {
         const win = currentZoomWindow();
-        const rows = currentDetail.telemetry || [];
+        const rows = activeRows();
         const events = currentDetail.events || [];
         renderOpticsTrack(charts[7], rows, events, buildRowLookup(rows));
         restoreZoomOnChart(charts[7], win);
         applyDragMode();
       }
     });
+  }
+
+  if (el.runFilterTabs) {
+    el.runFilterTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-filter]");
+      if (!btn) return;
+      runFilter = btn.dataset.filter;
+      for (const b of el.runFilterTabs.querySelectorAll(".tab-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      const curID = currentDetail ? currentDetail.summary.id : el.runSelect.value;
+      populateRunPickers(curID);
+    });
+  }
+
+  if (el.runSort) {
+    el.runSort.addEventListener("change", () => {
+      runSortBy = el.runSort.value;
+      const curID = currentDetail ? currentDetail.summary.id : el.runSelect.value;
+      populateRunPickers(curID);
+    });
+  }
+
+  if (el.compareSelect) {
+    el.compareSelect.addEventListener("change", () => loadCompareRun(el.compareSelect.value));
   }
 
   el.viewTabs.addEventListener("click", (evt) => {

@@ -27,7 +27,82 @@
   padding: 0.36rem 0.65rem;
   font-size: 0.8rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  min-width: 280px;
+  min-width: 240px;
+  max-width: 340px;
+}
+
+.run-sort,
+.run-compare-select {
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.34rem 0.5rem;
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.run-compare-select {
+  max-width: 200px;
+}
+
+.compare-panel {
+  margin-bottom: 1rem;
+  border-left: 3px solid #38bdf8;
+}
+
+.compare-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.compare-grid th,
+.compare-grid td {
+  padding: 0.34rem 0.55rem;
+  border-bottom: 1px solid rgba(56, 75, 102, 0.35);
+  text-align: left;
+}
+
+.compare-grid th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.compare-delta.pos { color: #34d399; }
+.compare-delta.neg { color: #f87171; }
+.compare-delta.neutral { color: var(--muted); }
+
+.era-panel {
+  margin-bottom: 1rem;
+}
+
+.era-scroll {
+  max-height: 320px;
+}
+
+.era-table tbody tr {
+  cursor: pointer;
+}
+
+.era-table tbody tr:hover {
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.era-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  vertical-align: middle;
+  margin-right: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+#zoom-res-badge {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.42);
 }
 
 .pill.extinct {

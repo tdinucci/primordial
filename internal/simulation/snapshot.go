@@ -374,11 +374,12 @@ type OrganismSnapshot struct {
 
 // FoodSnapshot captures an immutable view of a food unit.
 type FoodSnapshot struct {
-	ID     uint64  `json:"id"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Energy float64 `json:"energy"`
-	Corpse bool    `json:"corpse,omitempty"`
+	ID      uint64  `json:"id"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	Energy  float64 `json:"energy"`
+	Corpse  bool    `json:"corpse,omitempty"`
+	Rotting bool    `json:"rotting,omitempty"`
 }
 
 // WorldSnapshot captures an immutable view of the simulation state at a point in time.
@@ -404,10 +405,11 @@ type WorldSnapshot struct {
 	Height            float64            `json:"height"`
 	Stats             evolution.Stats             `json:"stats"`
 	RecentForks       []evolution.EstablishedFork `json:"recent_forks,omitempty"`
-	FoodZones         []world.Zone                `json:"food_zones"`
-	SafeZones         []world.Zone       `json:"safe_zones"`
-	Obstacles         []world.Zone       `json:"obstacles"`
-	ScentCols     int       `json:"scent_cols"`
+	FoodZones           []world.Zone                `json:"food_zones"`
+	SafeZones           []world.Zone                `json:"safe_zones"`
+	Obstacles           []world.Zone                `json:"obstacles"`
+	BurrowApertureRatio float64                     `json:"burrow_aperture_ratio"`
+	ScentCols           int                         `json:"scent_cols"`
 	ScentRows     int       `json:"scent_rows"`
 	ScentCuticle1 []float32 `json:"scent_cuticle1"`
 	ScentDecay    []float32 `json:"scent_decay"`
@@ -462,11 +464,12 @@ func (e *Engine) Snapshot() WorldSnapshot {
 	corpseCount := 0
 	for i, f := range e.world.Foods {
 		foods[i] = FoodSnapshot{
-			ID:     f.ID,
-			X:      f.X,
-			Y:      f.Y,
-			Energy: f.Energy,
-			Corpse: f.Corpse,
+			ID:      f.ID,
+			X:       f.X,
+			Y:       f.Y,
+			Energy:  f.Energy,
+			Corpse:  f.Corpse,
+			Rotting: f.Corpse && f.Age > world.CorpseFreshTicks,
 		}
 		if f.Corpse {
 			corpseCount++
@@ -515,10 +518,11 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		Height:            e.world.Height,
 		Stats:             evolution.ComputeStats(e.organisms, inSafe, naturalFoodCount, corpseCount, e.nicheCounters, e.founderOrigins()),
 		RecentForks:       cloneSlice(e.recentForks),
-		FoodZones:         cloneSlice(e.world.FoodZones),
-		SafeZones:         cloneSlice(e.world.SafeZones),
-		Obstacles:         cloneSlice(e.world.Obstacles),
-		ScentCols:         world.ScentCols,
+		FoodZones:           cloneSlice(e.world.FoodZones),
+		SafeZones:           cloneSlice(e.world.SafeZones),
+		Obstacles:           cloneSlice(e.world.Obstacles),
+		BurrowApertureRatio: world.BurrowApertureRatio,
+		ScentCols:           world.ScentCols,
 		ScentRows:         world.ScentRows,
 		ScentCuticle1:     cloneSlice(e.world.Chemicals[world.ChemCuticle1]),
 		ScentDecay:        cloneSlice(e.world.Chemicals[world.ChemDecay]),

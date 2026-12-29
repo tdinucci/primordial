@@ -22,11 +22,6 @@ const (
 	bodySizeSpeedExponent    = 0.20 // Mild inertia/drag penalty on top speed for larger bodies
 	bodySizeTurnExponent     = 0.35
 
-	// Tight-burrow size drag inside cover: bodies <= 1.0x move freely; larger bodies are progressively
-	// constricted inside burrows so caves serve as physical refuges for smaller prey.
-	burrowDragSizeStart = 1.0
-	burrowDragRate      = 0.35
-
 	// Pace-of-life metabolic trade-off exponents (relative to DefaultMetabolism):
 	// higher metabolism grants faster movement, bite power, and cold resistance —
 	// paid for by higher energy burn and faster BioAge wear.
@@ -287,13 +282,11 @@ func exposedColdStress(env Environment) float64 {
 func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio float64) {
 	size := o.bodySize()
 	armor := clamp(o.Genome.Armor, 0, 1)
-	cover := clamp(env.CoverFactor, 0, 1)
 	metabSpeed := math.Pow(o.metabolicRatio(), metabSpeedExponent)
 	sizeSpeedScale := math.Pow(size, -bodySizeSpeedExponent)
-	burrowScale := 1.0 / (1.0 + burrowDragRate*math.Max(0, size-burrowDragSizeStart)*cover)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)
 	armorSpeedScale := 1.0 - armorSpeedPenalty*armor
-	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * sizeSpeedScale * burrowScale * chillScale * armorSpeedScale
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * sizeSpeedScale * chillScale * armorSpeedScale
 
 	turnLimit := (MaxTurnRate / math.Pow(size, bodySizeTurnExponent)) * (1.0 - armorTurnPenalty*armor)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)

@@ -6,6 +6,12 @@ import (
 )
 
 const (
+	// BurrowApertureRatio scales a cover zone's radius into the maximum organism body radius
+	// that can physically enter its tunnel entrance. Bodies larger than z.Radius * BurrowApertureRatio
+	// are pushed cleanly outside the rim like a solid rock barrier, making small burrows true prey
+	// refuges without trapping giants inside via interior speed drag.
+	BurrowApertureRatio = 0.16
+
 	zoneRimRampFraction   = 0.25 // Depth ramps smoothly 0 -> 1 across outer 25% of radius
 	geomEpsilon           = 1e-9
 	resolveEpsilon        = 1e-6
@@ -41,6 +47,16 @@ func (z Zone) Depth(dx, dy float64) float64 {
 // Contains reports whether toroidal offset (dx, dy) from zone center lies inside the circle.
 func (z Zone) Contains(dx, dy float64) bool {
 	return z.Radius > geomEpsilon && dx*dx+dy*dy < z.Radius*z.Radius
+}
+
+// BurrowMaxRadius returns the maximum organism body radius that can fit inside this cover zone.
+func (z Zone) BurrowMaxRadius() float64 {
+	return z.Radius * BurrowApertureRatio
+}
+
+// BlocksBody reports whether a circular body of the given radius is too large to enter this cover zone.
+func (z Zone) BlocksBody(radius float64) bool {
+	return z.Radius > geomEpsilon && radius > z.BurrowMaxRadius()
 }
 
 func (w *World) placeZones(count int, radius float64, avoid []Zone, rng *rand.Rand) []Zone {
@@ -118,21 +134,31 @@ func (w *World) InObstacle(x, y float64) bool {
 	return false
 }
 
-// ResolveObstacles pushes a circular body cleanly outside any overlapping terrain barrier.
+// pushOutsideZone pushes a circular body cleanly outside a single circular zone rim.
+func (w *World) pushOutsideZone(x, y, radius float64, z Zone) (float64, float64) {
+	dx, dy := w.Delta(z.X, z.Y, x, y)
+	minDist := z.Radius + radius
+	d2 := dx*dx + dy*dy
+	if d2 >= minDist*minDist {
+		return x, y
+	}
+	d := math.Sqrt(d2)
+	if d < resolveEpsilon {
+		return w.Wrap(z.X+minDist, z.Y)
+	}
+	scale := minDist / d
+	return w.Wrap(z.X+dx*scale, z.Y+dy*scale)
+}
+
+// ResolveObstacles pushes a circular body cleanly outside any overlapping solid terrain barrier
+// and any cover zone whose burrow aperture is too tight for the body's radius.
 func (w *World) ResolveObstacles(x, y, radius float64) (float64, float64) {
 	for _, z := range w.Obstacles {
-		dx, dy := w.Delta(z.X, z.Y, x, y)
-		minDist := z.Radius + radius
-		d2 := dx*dx + dy*dy
-		if d2 >= minDist*minDist {
-			continue
-		}
-		d := math.Sqrt(d2)
-		if d < resolveEpsilon {
-			x, y = w.Wrap(z.X+minDist, z.Y)
-		} else {
-			scale := minDist / d
-			x, y = w.Wrap(z.X+dx*scale, z.Y+dy*scale)
+		x, y = w.pushOutsideZone(x, y, radius, z)
+	}
+	for _, z := range w.SafeZones {
+		if z.BlocksBody(radius) {
+			x, y = w.pushOutsideZone(x, y, radius, z)
 		}
 	}
 	return x, y

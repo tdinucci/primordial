@@ -205,3 +205,47 @@ func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 		t.Fatalf("expected rotting carcass to emit ChemDecay, got %v", rotScent)
 	}
 }
+
+// Verifies size-graded burrow apertures admit bodies within z.Radius*BurrowApertureRatio
+// and cleanly exclude oversized bodies outside the burrow rim.
+func TestBurrowApertureExclusion(t *testing.T) {
+	rng := rand.New(rand.NewPCG(19, 29))
+	w := New(200, 200, 0.0, 10, 0.0, rng)
+	w.Obstacles = nil
+	smallBurrow := Zone{X: 40, Y: 50, Radius: 6.0}  // max body radius = 0.96
+	mediumDen := Zone{X: 100, Y: 50, Radius: 12.0}  // max body radius = 1.92
+	largeCave := Zone{X: 160, Y: 50, Radius: 24.0}  // max body radius = 3.84
+	w.SafeZones = []Zone{smallBurrow, mediumDen, largeCave}
+
+	// Small prey (0.6x) fits freely into the small burrow.
+	x, y := w.ResolveObstacles(42, 50, 0.6)
+	if math.Abs(x-42) > 1e-9 || math.Abs(y-50) > 1e-9 || w.CoverFactor(x, y) <= 0 {
+		t.Fatalf("expected 0.6x body to enter small burrow freely, got (%.2f,%.2f) cover=%.2f", x, y, w.CoverFactor(x, y))
+	}
+
+	// Mid-sized body (1.5x) is excluded from the small burrow, but enters the medium den.
+	x, y = w.ResolveObstacles(42, 50, 1.5)
+	if dist := math.Hypot(x-smallBurrow.X, y-smallBurrow.Y); dist < smallBurrow.Radius+1.5-1e-6 || w.CoverFactor(x, y) > 0 {
+		t.Fatalf("expected 1.5x body pushed outside small burrow (dist>=7.5), got dist=%.3f cover=%.2f", dist, w.CoverFactor(x, y))
+	}
+	x, y = w.ResolveObstacles(102, 50, 1.5)
+	if math.Abs(x-102) > 1e-9 || w.CoverFactor(x, y) <= 0 {
+		t.Fatalf("expected 1.5x body to enter medium den freely, got (%.2f,%.2f) cover=%.2f", x, y, w.CoverFactor(x, y))
+	}
+
+	// Giant predator (3.0x) is excluded from medium den, but fits inside large cave.
+	x, y = w.ResolveObstacles(102, 50, 3.0)
+	if dist := math.Hypot(x-mediumDen.X, y-mediumDen.Y); dist < mediumDen.Radius+3.0-1e-6 || w.CoverFactor(x, y) > 0 {
+		t.Fatalf("expected 3.0x body pushed outside medium den (dist>=15.0), got dist=%.3f cover=%.2f", dist, w.CoverFactor(x, y))
+	}
+	x, y = w.ResolveObstacles(162, 50, 3.0)
+	if math.Abs(x-162) > 1e-9 || w.CoverFactor(x, y) <= 0 {
+		t.Fatalf("expected 3.0x body to enter large cave freely, got (%.2f,%.2f) cover=%.2f", x, y, w.CoverFactor(x, y))
+	}
+
+	// Mega-giant (4.5x) is excluded even from the large cave.
+	x, y = w.ResolveObstacles(162, 50, 4.5)
+	if dist := math.Hypot(x-largeCave.X, y-largeCave.Y); dist < largeCave.Radius+4.5-1e-6 || w.CoverFactor(x, y) > 0 {
+		t.Fatalf("expected 4.5x body pushed outside large cave (dist>=28.5), got dist=%.3f cover=%.2f", dist, w.CoverFactor(x, y))
+	}
+}

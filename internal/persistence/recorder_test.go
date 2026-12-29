@@ -360,3 +360,117 @@ func TestColorEvolutionInsight(t *testing.T) {
 		t.Fatalf("expected Intraguild predator combat insight, got %+v", a.Insights)
 	}
 }
+
+// Verifies Era summaries, late-coexistence per-niche insights (size arms race, blind hunters,
+// diurnal/nocturnal split, foliage mimicry), and ListRuns cache invalidation.
+func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
+	cfg := smallTestConfig()
+	cfg.World.SeasonCycleTicks = 1000
+
+	var rows []TelemetryRow
+	for i := 0; i < 12; i++ {
+		tick := uint64((i + 1) * 200)
+		isNight := i%2 == 1
+		hSpd := 2.0
+		if isNight {
+			hSpd = 1.0
+		}
+		rows = append(rows, TelemetryRow{
+			TelemetrySample: simulation.TelemetrySample{
+				Tick:       tick,
+				IsNight:    isNight,
+				Season:     "Summer",
+				Pop:        120,
+				Herbivores: 100,
+				Predators:  20,
+				Food:       200,
+				Corpses:    40,
+				InCover:    10,
+				NicheTraits: map[string]simulation.NicheTraitStats{
+					"herbivore": {
+						AvgBodySize: 0.60, AvgArmor: 0.38, AvgVisionDeg: 84, AvgEyeAngleDeg: 48,
+						AvgHidden: 4.2, AvgSpeed: hSpd, CoverShare: 0.04,
+						AvgColorR: 0.65, AvgColorG: 0.45, AvgColorB: 0.54,
+					},
+					"predator": {
+						AvgBodySize: 3.00, AvgArmor: 0.48, AvgVisionDeg: 10, AvgEyeAngleDeg: 12,
+						AvgHidden: 0.1, AvgSpeed: 1.42, CoverShare: 0.20,
+						AvgColorR: 0.46, AvgColorG: 0.90, AvgColorB: 0.26,
+					},
+				},
+			},
+			DeathsPredDelta:     20,
+			DeathsPredHerbDelta: 16,
+			DeathsPredPredDelta: 4,
+		})
+	}
+
+	a := analyzeRun(RunMeta{Config: cfg}, rows, nil)
+	if len(a.Eras) < 2 {
+		t.Fatalf("expected >= 2 eras, got %d", len(a.Eras))
+	}
+	if _, ok := a.Eras[0].Niches["predator"]; !ok {
+		t.Fatalf("expected predator niche stats in era summary, got %+v", a.Eras[0])
+	}
+
+	wantTitles := []string{
+		"Predator–prey size arms race",
+		"Blind / scent-guided ambush hunters",
+		"Temporal niche split",
+		"Intraguild predator combat",
+	}
+	for _, want := range wantTitles {
+		found := false
+		for _, bi := range a.Insights {
+			if strings.Contains(bi.Title, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing expected insight %q in %+v", want, a.Insights)
+		}
+	}
+
+	foundMimic := false
+	for _, bi := range a.Insights {
+		if strings.Contains(bi.Detail, "foliage-green mimicry") {
+			foundMimic = true
+			break
+		}
+	}
+	if !foundMimic {
+		t.Fatalf("expected foliage-green mimicry detail in insights, got %+v", a.Insights)
+	}
+
+	// Verify ListRuns caches unchanged runs and refreshes when telemetry grows.
+	tmp := t.TempDir()
+	eng, err := simulation.New(cfg)
+	if err != nil {
+		t.Fatalf("simulation.New: %v", err)
+	}
+	rec, err := NewRecorder(tmp, cfg, RecorderOptions{TelemetryInterval: 5, CheckpointInterval: 100})
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
+	defer rec.Close()
+	_ = rec.Observe(eng)
+
+	list1, err := ListRuns(tmp, rec.Dir())
+	if err != nil || len(list1) != 1 || list1[0].Status != "running" {
+		t.Fatalf("ListRuns #1 unexpected: err=%v list=%+v", err, list1)
+	}
+	// Cached hit with activeRunDir="" should flip Status from running -> stopped without stale status.
+	list2, err := ListRuns(tmp, "")
+	if err != nil || len(list2) != 1 || list2[0].Status != "stopped" {
+		t.Fatalf("ListRuns #2 cached status unexpected: err=%v list=%+v", err, list2)
+	}
+	for i := 0; i < 6; i++ {
+		eng.Step()
+		_ = rec.Observe(eng)
+	}
+	list3, err := ListRuns(tmp, rec.Dir())
+	if err != nil || len(list3) != 1 || list3[0].Ticks <= list1[0].Ticks {
+		t.Fatalf("ListRuns #3 did not invalidate cache after new telemetry: before=%d after=%+v", list1[0].Ticks, list3)
+	}
+}

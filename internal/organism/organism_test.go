@@ -538,8 +538,8 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 }
 
 // Verifies BodySize locomotion allometry (mass-scaled move cost and mild inertia speed drag)
-// and tight-burrow constriction inside cover for bodies larger than 1.0x.
-func TestBodySizeLocomotionAndBurrowDrag(t *testing.T) {
+// without interior burrow speed drag (giant exclusion is handled at burrow entrances by aperture).
+func TestBodySizeLocomotionAllometry(t *testing.T) {
 	makeSized := func(size float64) *Organism {
 		g := testGenome()
 		g.Armor = 0.0
@@ -568,7 +568,7 @@ func TestBodySizeLocomotionAndBurrowDrag(t *testing.T) {
 		t.Fatalf("expected mass-scaled move cost for 3.0x body (%.5f) >> 0.8x body (%.5f)", giantMoveDelta, smallMoveDelta)
 	}
 
-	// Inside cover burrows, small bodies (<= 1.0x) move at full open speed while giants suffer constriction drag.
+	// Any body that fits inside a burrow/cave moves at full open speed (no interior flypaper drag).
 	smallCover := makeSized(0.8)
 	giantCover := makeSized(3.0)
 	for i := 0; i < 40; i++ {
@@ -579,7 +579,7 @@ func TestBodySizeLocomotionAndBurrowDrag(t *testing.T) {
 	if math.Abs(smallCover.Speed-smallOpen.Speed) > 1e-6 {
 		t.Fatalf("expected small body speed inside cover (%.4f) == open speed (%.4f)", smallCover.Speed, smallOpen.Speed)
 	}
-	if giantCover.Speed >= giantOpen.Speed*0.70 {
-		t.Fatalf("expected giant speed inside burrow (%.4f) significantly slower than open (%.4f)", giantCover.Speed, giantOpen.Speed)
+	if math.Abs(giantCover.Speed-giantOpen.Speed) > 1e-6 {
+		t.Fatalf("expected giant speed inside cave (%.4f) == open speed (%.4f)", giantCover.Speed, giantOpen.Speed)
 	}
 }

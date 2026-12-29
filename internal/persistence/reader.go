@@ -10,8 +10,24 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/tdinucci/primordial/internal/simulation"
+)
+
+type cachedRunSummary struct {
+	metaMod   int64
+	telSize   int64
+	telMod    int64
+	evSize    int64
+	evMod     int64
+	ckptCount int
+	summary   RunSummary
+}
+
+var (
+	runSummaryCacheMu sync.RWMutex
+	runSummaryCache   = make(map[string]cachedRunSummary)
 )
 
 const (
@@ -95,6 +111,43 @@ type BehaviorInsight struct {
 	Detail   string `json:"detail"`
 }
 
+// EraNicheStats captures mean morphology, optics, cover, speed, and coloration for one niche in an era.
+type EraNicheStats struct {
+	AvgSize     float64 `json:"body_size"`
+	AvgArmor    float64 `json:"armor"`
+	AvgMetab    float64 `json:"metabolism"`
+	AvgVision   float64 `json:"vision_deg"`
+	AvgEyeAngle float64 `json:"eye_angle_deg"`
+	AvgHidden   float64 `json:"hidden"`
+	AvgSpeed    float64 `json:"speed"`
+	CoverShare  float64 `json:"cover_share"`
+	ColorR      float64 `json:"color_r"`
+	ColorG      float64 `json:"color_g"`
+	ColorB      float64 `json:"color_b"`
+	HasColor    bool    `json:"has_color,omitempty"`
+}
+
+// EraSummary aggregates key ecological and per-niche evolutionary metrics over a multi-year bucket.
+type EraSummary struct {
+	Label         string                   `json:"label"`
+	StartTick     uint64                   `json:"start_tick"`
+	EndTick       uint64                   `json:"end_tick"`
+	AvgPop        float64                  `json:"pop"`
+	AvgHerbivores float64                  `json:"herbivores"`
+	AvgScavengers float64                  `json:"scavengers"`
+	AvgPredators  float64                  `json:"predators"`
+	AvgOmnivores  float64                  `json:"omnivores"`
+	AvgFood       float64                  `json:"food"`
+	AvgCorpses    float64                  `json:"corpses"`
+	CoverShare    float64                  `json:"cover_share"`
+	AvgSize       float64                  `json:"body_size"`
+	AvgArmor      float64                  `json:"armor"`
+	AvgHidden     float64                  `json:"hidden"`
+	PredDeaths    uint64                   `json:"pred_deaths"`
+	PredOnPred    uint64                   `json:"pred_on_pred,omitempty"`
+	Niches        map[string]EraNicheStats `json:"niches,omitempty"`
+}
+
 // RunAnalysis holds exact full-resolution aggregates and emergent behavior insights for one run.
 type RunAnalysis struct {
 	TotalRows        int               `json:"total_rows"`
@@ -129,6 +182,7 @@ type RunAnalysis struct {
 	CollapseSeason   string            `json:"collapse_season,omitempty"`
 	CollapseDeaths   DeathTotals       `json:"collapse_deaths,omitempty"`
 	Niches           []NicheSummary    `json:"niches"`
+	Eras             []EraSummary      `json:"eras,omitempty"`
 	Insights         []BehaviorInsight `json:"insights"`
 }
 
@@ -163,20 +217,14 @@ func ListRuns(baseDir, activeRunDir string) ([]RunSummary, error) {
 			continue
 		}
 		runDir := filepath.Join(baseDir, entry.Name())
-		meta, err := readRunMeta(runDir)
-		if err != nil {
-			continue
-		}
-		rows, err := readTelemetryRows(filepath.Join(runDir, telemetryFileName))
-		if err != nil {
-			continue
-		}
-		events, _ := readRunEvents(filepath.Join(runDir, eventsFileName))
-		ckpts := listCheckpoints(runDir)
-
 		absRun, _ := filepath.Abs(runDir)
 		isActive := absActive != "" && absRun == absActive
-		runs = append(runs, buildRunSummary(entry.Name(), runDir, meta, rows, events, len(ckpts), isActive))
+
+		summary, ok := loadCachedRunSummary(entry.Name(), runDir, absRun, isActive)
+		if !ok {
+			continue
+		}
+		runs = append(runs, summary)
 	}
 
 	sort.Slice(runs, func(i, j int) bool {
@@ -186,6 +234,74 @@ func ListRuns(baseDir, activeRunDir string) ([]RunSummary, error) {
 		return runs[i].ID > runs[j].ID
 	})
 	return runs, nil
+}
+
+func statSizeMod(path string) (int64, int64, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	return info.Size(), info.ModTime().UnixNano(), true
+}
+
+// loadCachedRunSummary avoids re-parsing unchanged telemetry files across repeated /api/runs calls.
+func loadCachedRunSummary(id, runDir, absRun string, isActive bool) (RunSummary, bool) {
+	_, metaMod, ok := statSizeMod(filepath.Join(runDir, metaFileName))
+	if !ok {
+		return RunSummary{}, false
+	}
+	telSize, telMod, _ := statSizeMod(filepath.Join(runDir, telemetryFileName))
+	evSize, evMod, _ := statSizeMod(filepath.Join(runDir, eventsFileName))
+	ckptCount := len(listCheckpoints(runDir))
+
+	runSummaryCacheMu.RLock()
+	cached, found := runSummaryCache[absRun]
+	runSummaryCacheMu.RUnlock()
+
+	if found &&
+		cached.metaMod == metaMod &&
+		cached.telSize == telSize &&
+		cached.telMod == telMod &&
+		cached.evSize == evSize &&
+		cached.evMod == evMod &&
+		cached.ckptCount == ckptCount {
+		s := cached.summary
+		switch {
+		case s.Extinct:
+			s.Status = "extinct"
+		case s.Stagnant:
+			s.Status = "stagnant"
+		case isActive:
+			s.Status = "running"
+		default:
+			s.Status = "stopped"
+		}
+		return s, true
+	}
+
+	meta, err := readRunMeta(runDir)
+	if err != nil {
+		return RunSummary{}, false
+	}
+	rows, err := readTelemetryRows(filepath.Join(runDir, telemetryFileName))
+	if err != nil {
+		return RunSummary{}, false
+	}
+	events, _ := readRunEvents(filepath.Join(runDir, eventsFileName))
+	s := buildRunSummary(id, runDir, meta, rows, events, ckptCount, isActive)
+
+	runSummaryCacheMu.Lock()
+	runSummaryCache[absRun] = cachedRunSummary{
+		metaMod:   metaMod,
+		telSize:   telSize,
+		telMod:    telMod,
+		evSize:    evSize,
+		evMod:     evMod,
+		ckptCount: ckptCount,
+		summary:   s,
+	}
+	runSummaryCacheMu.Unlock()
+	return s, true
 }
 
 // LoadRunDetail reads full run metadata, events, analysis, checkpoints, and chart-ready telemetry.
@@ -514,8 +630,167 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		summerSpeedAvg = summerSpeedSum / float64(summerCount)
 	}
 
+	a.Eras = buildEraSummaries(rows, seasonCycle)
 	a.Insights = buildBehaviorInsights(rows, events, a, avgCluster, avgHuddle, winterSpeedAvg, summerSpeedAvg, peakPlastic, winterCount, summerCount, noonCount, nightCount)
 	return a
+}
+
+func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
+	if len(rows) == 0 || seasonCycle == 0 {
+		return nil
+	}
+	maxTick := rows[len(rows)-1].Tick
+	totalYears := int(math.Ceil(float64(maxTick) / float64(seasonCycle)))
+	if totalYears < 1 {
+		totalYears = 1
+	}
+
+	stepYears := 1
+	switch {
+	case totalYears > 45:
+		stepYears = 10
+	case totalYears > 8:
+		stepYears = 5
+	}
+
+	type nicheAcc struct {
+		count                                                                    int
+		size, armor, metab, vision, eye, hidden, speed, cov, colR, colG, colB   float64
+		hasColor                                                                 bool
+	}
+
+	eras := make([]EraSummary, 0, (totalYears+stepYears-1)/stepYears)
+	nicheNames := []string{"herbivore", "scavenger", "predator", "omnivore"}
+	idx := 0
+	for y0 := 0; y0 < totalYears; y0 += stepYears {
+		y1 := y0 + stepYears
+		if y1 > totalYears {
+			y1 = totalYears
+		}
+		startTick := uint64(y0) * seasonCycle
+		endTick := uint64(y1) * seasonCycle
+
+		for idx < len(rows) && rows[idx].Tick < startTick {
+			idx++
+		}
+		subStart := idx
+		for idx < len(rows) && (rows[idx].Tick < endTick || (y1 == totalYears && rows[idx].Tick == endTick)) {
+			idx++
+		}
+		sub := rows[subStart:idx]
+		if len(sub) == 0 {
+			continue
+		}
+
+		label := fmt.Sprintf("Yr %d", y0+1)
+		if y1 > y0+1 {
+			label = fmt.Sprintf("Y%d–%d", y0+1, y1)
+		}
+
+		var popSum, hSum, sSum, pSum, oSum, foodSum, corpseSum, covSum, sizeSum, armorSum, hidSum float64
+		var living int
+		var predDeaths, predOnPred uint64
+		nAccs := make(map[string]*nicheAcc, len(nicheNames))
+		for _, n := range nicheNames {
+			nAccs[n] = &nicheAcc{}
+		}
+
+		for _, r := range sub {
+			popSum += float64(r.Pop)
+			hSum += float64(r.Herbivores)
+			sSum += float64(r.Scavengers)
+			pSum += float64(r.Predators)
+			oSum += float64(r.Omnivores)
+			foodSum += float64(r.Food)
+			corpseSum += float64(r.Corpses)
+			predDeaths += r.DeathsPredDelta
+			predOnPred += r.DeathsPredPredDelta
+
+			if r.Pop > 0 {
+				living++
+				covSum += float64(r.InCover) / float64(r.Pop)
+				sizeSum += r.AvgBodySize
+				armorSum += r.AvgArmor
+				hidSum += r.AvgHidden
+			}
+			for _, n := range nicheNames {
+				st, ok := r.NicheTraits[n]
+				if !ok {
+					continue
+				}
+				acc := nAccs[n]
+				acc.count++
+				acc.size += st.AvgBodySize
+				acc.armor += st.AvgArmor
+				acc.metab += st.AvgMetabolism
+				acc.vision += st.AvgVisionDeg
+				acc.eye += st.AvgEyeAngleDeg
+				acc.hidden += st.AvgHidden
+				acc.speed += st.AvgSpeed
+				acc.cov += st.CoverShare
+				if st.AvgColorR > 0 || st.AvgColorG > 0 || st.AvgColorB > 0 {
+					acc.colR += st.AvgColorR
+					acc.colG += st.AvgColorG
+					acc.colB += st.AvgColorB
+					acc.hasColor = true
+				}
+			}
+		}
+
+		m := float64(len(sub))
+		es := EraSummary{
+			Label:         label,
+			StartTick:     sub[0].Tick,
+			EndTick:       sub[len(sub)-1].Tick,
+			AvgPop:        roundFloat(popSum/m, 1),
+			AvgHerbivores: roundFloat(hSum/m, 1),
+			AvgScavengers: roundFloat(sSum/m, 1),
+			AvgPredators:  roundFloat(pSum/m, 1),
+			AvgOmnivores:  roundFloat(oSum/m, 1),
+			AvgFood:       roundFloat(foodSum/m, 0),
+			AvgCorpses:    roundFloat(corpseSum/m, 0),
+			PredDeaths:    predDeaths,
+			PredOnPred:    predOnPred,
+		}
+		if living > 0 {
+			lv := float64(living)
+			es.CoverShare = roundFloat(covSum/lv, 4)
+			es.AvgSize = roundFloat(sizeSum/lv, 2)
+			es.AvgArmor = roundFloat(armorSum/lv, 4)
+			es.AvgHidden = roundFloat(hidSum/lv, 2)
+		}
+
+		nicheMap := make(map[string]EraNicheStats)
+		for _, n := range nicheNames {
+			acc := nAccs[n]
+			if acc.count == 0 {
+				continue
+			}
+			inv := 1.0 / float64(acc.count)
+			ns := EraNicheStats{
+				AvgSize:     roundFloat(acc.size*inv, 2),
+				AvgArmor:    roundFloat(acc.armor*inv, 4),
+				AvgMetab:    roundFloat(acc.metab*inv, 4),
+				AvgVision:   roundFloat(acc.vision*inv, 1),
+				AvgEyeAngle: roundFloat(acc.eye*inv, 1),
+				AvgHidden:   roundFloat(acc.hidden*inv, 2),
+				AvgSpeed:    roundFloat(acc.speed*inv, 2),
+				CoverShare:  roundFloat(acc.cov*inv, 4),
+				HasColor:    acc.hasColor,
+			}
+			if acc.hasColor {
+				ns.ColorR = roundFloat(acc.colR*inv, 3)
+				ns.ColorG = roundFloat(acc.colG*inv, 3)
+				ns.ColorB = roundFloat(acc.colB*inv, 3)
+			}
+			nicheMap[n] = ns
+		}
+		if len(nicheMap) > 0 {
+			es.Niches = nicheMap
+		}
+		eras = append(eras, es)
+	}
+	return eras
 }
 
 func buildBehaviorInsights(
@@ -720,12 +995,15 @@ func buildBehaviorInsights(
 		}
 	}
 
-	// 7. Evolvable body coloration over time (camouflage, seasonal drift, and niche divergence/mimicry).
+	// 7. Per-niche arms race, sensory divergence & temporal (day/night) niche partitioning in late coexistence.
+	insights = append(insights, buildPerNicheInsights(rows)...)
+
+	// 8. Evolvable body coloration over time (camouflage, aggressive foliage mimicry, and niche divergence).
 	if colorInsight, ok := buildColorEvolutionInsight(rows); ok {
 		insights = append(insights, colorInsight)
 	}
 
-	// 8. Intraguild predator cannibalism (when per-niche predation death breakdown is recorded).
+	// 9. Intraguild predator cannibalism (when per-niche predation death breakdown is recorded).
 	var predOnHerb, predOnPred, predOnAll uint64
 	for _, r := range rows {
 		predOnHerb += r.DeathsPredHerbDelta
@@ -734,7 +1012,7 @@ func buildBehaviorInsights(
 	}
 	if predOnAll >= 50 && predOnPred > 0 {
 		cannibalShare := float64(predOnPred) / float64(predOnAll)
-		if cannibalShare >= 0.25 {
+		if cannibalShare >= 0.15 {
 			insights = append(insights, BehaviorInsight{
 				Category: "niches",
 				Title:    fmt.Sprintf("Intraguild predator combat (%.0f%% of kills)", cannibalShare*100),
@@ -744,6 +1022,139 @@ func buildBehaviorInsights(
 	}
 
 	return insights
+}
+
+// buildPerNicheInsights inspects the evolved late-coexistence window (final 30% of rows where
+// herbivores and predators coexisted, or final 30% of living rows) to surface morphological
+// arms races, sensory divergence (e.g. blind ambush hunters), and day/night temporal splits.
+func buildPerNicheInsights(rows []TelemetryRow) []BehaviorInsight {
+	var coex []TelemetryRow
+	for _, r := range rows {
+		if r.Herbivores > 0 && r.Predators > 0 && len(r.NicheTraits) > 0 {
+			if _, okH := r.NicheTraits["herbivore"]; okH {
+				if _, okP := r.NicheTraits["predator"]; okP {
+					coex = append(coex, r)
+				}
+			}
+		}
+	}
+	if len(coex) < minInsightSamples {
+		return nil
+	}
+
+	// Focus on the final 30% of coexistence rows so late-evolved strategies aren't diluted by Year 1.
+	start := len(coex) * 7 / 10
+	if len(coex)-start < minInsightSamples {
+		start = len(coex) - minInsightSamples
+	}
+	late := coex[start:]
+	inv := 1.0 / float64(len(late))
+
+	var hSize, pSize, hArm, pArm, hFov, pFov, hEye, pEye, hHid, pHid float64
+	var hDaySpd, hNightSpd, pDaySpd, pNightSpd float64
+	var hDayN, hNightN, pDayN, pNightN int
+
+	for _, r := range late {
+		hs := r.NicheTraits["herbivore"]
+		ps := r.NicheTraits["predator"]
+		hSize += hs.AvgBodySize
+		pSize += ps.AvgBodySize
+		hArm += hs.AvgArmor
+		pArm += ps.AvgArmor
+		hFov += hs.AvgVisionDeg
+		pFov += ps.AvgVisionDeg
+		hEye += hs.AvgEyeAngleDeg
+		pEye += ps.AvgEyeAngleDeg
+		hHid += hs.AvgHidden
+		pHid += ps.AvgHidden
+
+		if hs.AvgSpeed > 0 {
+			if r.IsNight {
+				hNightSpd += hs.AvgSpeed
+				hNightN++
+			} else {
+				hDaySpd += hs.AvgSpeed
+				hDayN++
+			}
+		}
+		if ps.AvgSpeed > 0 {
+			if r.IsNight {
+				pNightSpd += ps.AvgSpeed
+				pNightN++
+			} else {
+				pDaySpd += ps.AvgSpeed
+				pDayN++
+			}
+		}
+	}
+
+	hSize *= inv
+	pSize *= inv
+	hArm *= inv
+	pArm *= inv
+	hFov *= inv
+	pFov *= inv
+	hEye *= inv
+	pEye *= inv
+	hHid *= inv
+	pHid *= inv
+
+	var out []BehaviorInsight
+
+	// 1. Body-size / armor coevolutionary arms race.
+	if hSize > 0 && pSize > 0 {
+		ratio := pSize / hSize
+		if ratio >= 1.8 {
+			out = append(out, BehaviorInsight{
+				Category: "evolution",
+				Title:    fmt.Sprintf("Predator–prey size arms race (%.1f× size split)", ratio),
+				Detail: fmt.Sprintf("Late coexistence diverged into %.2f× predators (%.0f%% armor, %.1f hidden) hunting %.2f× prey (%.0f%% armor, %.1f hidden).",
+					pSize, pArm*100, pHid, hSize, hArm*100, hHid),
+			})
+		} else if hSize/pSize >= 1.8 {
+			out = append(out, BehaviorInsight{
+				Category: "evolution",
+				Title:    fmt.Sprintf("Megaherbivore divergence (%.1f× prey-to-predator ratio)", hSize/pSize),
+				Detail: fmt.Sprintf("Herbivores evolved to %.2f× (%.0f%% armor) vs. %.2f× predators (%.0f%% armor).",
+					hSize, hArm*100, pSize, pArm*100),
+			})
+		}
+	}
+
+	// 2. Sensory & optical divergence (blind ambush hunters vs. wide-eyed prey, or binocular vs. lateral eyes).
+	if pFov <= 22.0 && hFov >= 55.0 {
+		out = append(out, BehaviorInsight{
+			Category: "evolution",
+			Title:    fmt.Sprintf("Blind / scent-guided ambush hunters (%.0f° FOV)", pFov),
+			Detail: fmt.Sprintf("Predators shed vision down to %.0f°/eye (%.1f hidden) while herbivores maintained %.0f° wide eyes at ±%.0f°.",
+				pFov, pHid, hFov, hEye),
+		})
+	} else if pEye <= 18.0 && hEye >= 38.0 {
+		out = append(out, BehaviorInsight{
+			Category: "evolution",
+			Title:    "Binocular hunter vs. lateral prey optics",
+			Detail: fmt.Sprintf("Predators converged forward (±%.0f°, %.0f° cone) for stereo range while herbivores spread eyes outward (±%.0f°, %.0f° cone) to watch flanks.",
+				pEye, pFov, hEye, hFov),
+		})
+	}
+
+	// 3. Per-niche diurnal vs. nocturnal temporal partitioning.
+	if hDayN >= 3 && hNightN >= 3 && pDayN >= 3 && pNightN >= 3 {
+		hDay := hDaySpd / float64(hDayN)
+		hNight := hNightSpd / float64(hNightN)
+		pDay := pDaySpd / float64(pDayN)
+		pNight := pNightSpd / float64(pNightN)
+		if hDay > 0 && pDay > 0 && hNight/hDay <= 0.78 && pNight/pDay >= 0.90 {
+			out = append(out, BehaviorInsight{
+				Category: "diurnal",
+				Title:    "Temporal niche split (diurnal prey vs. active-night hunters)",
+				Detail: fmt.Sprintf("Herbivores slowed %.0f%% at night (%.2f day → %.2f night) while predators stayed active (%.2f day → %.2f night).",
+					(1.0-hNight/hDay)*100, hDay, hNight, pDay, pNight),
+			})
+		}
+	}
+
+	return out
 }
 
 func hasRowColor(nt map[string]simulation.NicheTraitStats) bool {
@@ -827,11 +1238,12 @@ func closestEnvMatch(r, g, b float64) (string, float64) {
 	}
 	refs := []envRef{
 		{"foliage", 0.14, 0.92, 0.22},
-		{"summer earth", 0.46, 0.43, 0.35},
+		{"summer earth", 0.48, 0.33, 0.20},
 		{"winter frost", 0.62, 0.67, 0.74},
 		{"cave shadow", 0.04, 0.05, 0.08},
 		{"rock/stone", 0.58, 0.60, 0.63},
-		{"carcass ochre", 0.78, 0.64, 0.12},
+		{"fresh carcass", 0.78, 0.64, 0.12},
+		{"rotting carrion", 0.34, 0.26, 0.58},
 	}
 	bestName := refs[0].name
 	bestDist := math.MaxFloat64
@@ -932,10 +1344,14 @@ func buildColorEvolutionInsight(rows []TelemetryRow) (BehaviorInsight, bool) {
 		}
 	}
 
-	// Compare herbivore vs predator coloration when both are active.
+	// Compare herbivore vs predator coloration (using latest coexistence or latest seen colors,
+	// so late predator extinction doesn't hide decades of colour divergence or foliage mimicry).
 	hSp, pSp := spans["herbivore"], spans["predator"]
-	lastRow := rows[lastIdx]
-	if hSp.seen && pSp.seen && lastRow.Herbivores > 0 && lastRow.Predators > 0 {
+	if hSp.seen && pSp.seen {
+		foliageDist := rgbDist(pSp.endR, pSp.endG, pSp.endB, 0.14, 0.92, 0.22)
+		if pSp.endG >= 0.78 && pSp.endG >= pSp.endR+0.18 && foliageDist <= 0.42 {
+			parts = append(parts, fmt.Sprintf("predators evolved bright foliage-green mimicry (RGB %.2f, %.2f, %.2f)", pSp.endR, pSp.endG, pSp.endB))
+		}
 		hpDist := rgbDist(hSp.endR, hSp.endG, hSp.endB, pSp.endR, pSp.endG, pSp.endB)
 		if hpDist >= nicheColorDivergeMinDist {
 			parts = append(parts, fmt.Sprintf("predators and herbivores diverged strongly in coloration (RGB distance %.2f)", hpDist))

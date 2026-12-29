@@ -12,12 +12,13 @@ import (
 // The compound eye receives raw lit RGB intensities against sunlit seasonal ground —
 // never pre-labeled object types.
 const (
-	summerGroundR, summerGroundG, summerGroundB = 0.46, 0.43, 0.35 // Warm sunlit earth/steppe in Summer
+	summerGroundR, summerGroundG, summerGroundB = 0.48, 0.33, 0.20 // Warm sunlit earth brown in Summer
 	winterGroundR, winterGroundG, winterGroundB = 0.62, 0.67, 0.74 // Pale frosty blue-gray terrain in Winter
 
-	plantColorR, plantColorG, plantColorB    = 0.14, 0.92, 0.22 // Bright green foliage
-	corpseColorR, corpseColorG, corpseColorB = 0.78, 0.64, 0.12 // Warm ochre-amber carcass
-	coverColorR, coverColorG, coverColorB    = 0.04, 0.05, 0.08 // Dark shadowed cave/burrow mouth (negative contrast in daylight)
+	plantColorR, plantColorG, plantColorB                = 0.14, 0.92, 0.22 // Bright green foliage
+	freshCorpseColorR, freshCorpseColorG, freshCorpseColorB = 0.78, 0.64, 0.12 // Warm ochre-amber fresh carcass
+	rottingCorpseColorR, rottingCorpseColorG, rottingCorpseColorB = 0.34, 0.26, 0.58 // Cool bruised violet-slate rotting carrion (distinct from plants and red-avoided threats)
+	coverColorR, coverColorG, coverColorB                = 0.04, 0.05, 0.08 // Dark shadowed cave/burrow mouth (negative contrast in daylight)
 	rockColorR, rockColorG, rockColorB       = 0.58, 0.60, 0.63 // Neutral pale stone barrier
 
 	zoneInnerSkipFrac = 0.50 // Skip projecting a zone's rim when already deep inside it
@@ -175,7 +176,11 @@ func (e *Engine) senseCompoundEye(
 		}
 		r, g, b := plantColorR, plantColorG, plantColorB
 		if f.Corpse {
-			r, g, b = corpseColorR, corpseColorG, corpseColorB
+			if f.Age > world.CorpseFreshTicks {
+				r, g, b = rottingCorpseColorR, rottingCorpseColorG, rottingCorpseColorB
+			} else {
+				r, g, b = freshCorpseColorR, freshCorpseColorG, freshCorpseColorB
+			}
 		}
 		if secL >= 0 {
 			recordHit(secL, dist, effRange, r, g, b)

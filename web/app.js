@@ -1446,13 +1446,17 @@
     const phase = snap.day_phase !== undefined ? snap.day_phase : 0.25;
     const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0);
     const ambientLight = 0.25 + 0.75 * light;
-    const gR = snap.ground_r !== undefined ? snap.ground_r : 0.46;
-    const gG = snap.ground_g !== undefined ? snap.ground_g : 0.43;
-    const gB = snap.ground_b !== undefined ? snap.ground_b : 0.35;
+    const gR = snap.ground_r !== undefined ? snap.ground_r : 0.48;
+    const gG = snap.ground_g !== undefined ? snap.ground_g : 0.33;
+    const gB = snap.ground_b !== undefined ? snap.ground_b : 0.20;
 
-    const bgR = Math.round(Math.min(255, gR * ambientLight * 255 + twilight * 20));
-    const bgG = Math.round(Math.min(255, gG * ambientLight * 255 + twilight * 9));
-    const bgB = Math.round(Math.max(0, Math.min(255, gB * ambientLight * 255 - twilight * 6)));
+    // Dim the UI canvas backdrop so organisms, plants, corpses, and trails pop cleanly
+    // while keeping the seasonal hue shift (rich dark earth brown -> cool slate winter frost).
+    // (Physics ground reflectance in the engine is unchanged.)
+    const uiGroundDim = 0.45;
+    const bgR = Math.round(Math.min(255, gR * ambientLight * uiGroundDim * 255 + twilight * 12));
+    const bgG = Math.round(Math.min(255, gG * ambientLight * uiGroundDim * 255 + twilight * 5));
+    const bgB = Math.round(Math.max(0, Math.min(255, gB * ambientLight * uiGroundDim * 255 - twilight * 3)));
     wctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
     wctx.fillRect(0, 0, cw, ch);
 
@@ -1460,9 +1464,7 @@
     wctx.translate(cam.x, cam.y);
     wctx.scale(cam.zoom, cam.zoom);
 
-    wctx.strokeStyle = light > 0.45
-      ? `rgba(15, 23, 42, ${(0.07 + light * 0.05).toFixed(3)})`
-      : `rgba(148, 163, 184, ${(0.10 + light * 0.08).toFixed(3)})`;
+    wctx.strokeStyle = `rgba(148, 163, 184, ${(0.07 + light * 0.04).toFixed(3)})`;
     wctx.lineWidth = 1 / cam.zoom;
     const step = snap.width >= 300 ? 40 : 20;
     const pxPerUnit = Math.min(sx, sy);
@@ -1545,8 +1547,17 @@
     });
     wctx.setLineDash([]);
 
-    // Cover zones (dark burrows / caves blocking LOS with very low interior visibility and warm shelter).
+    // Cover zones (360° low-clearance dark burrows & larger cover shelters with size-graded entry).
+    const selectedOrg = selectedOrgID != null ? snap.organisms.find((o) => o.id === selectedOrgID) : null;
+    const apertureRatio = snap.burrow_aperture_ratio > 0 ? snap.burrow_aperture_ratio : 0.16;
+
     forEachWrappedZone(snap.safe_zones, (z, cx, cy, rx, ry) => {
+      const maxSize = z.radius * apertureRatio;
+      const blocked = selectedOrg != null && (selectedOrg.body_size || 1.0) > maxSize;
+      const passable = selectedOrg != null && !blocked;
+      const screenR = Math.min(rx, ry) * cam.zoom;
+
+      // 1. Dark underground chamber interior.
       traceZonePath(z, cx, cy, 1.0);
       wctx.fillStyle = "rgba(3, 5, 8, 0.90)";
       wctx.fill();
@@ -1554,12 +1565,78 @@
         wctx.fillStyle = worldPatterns.cover;
         wctx.fill();
       }
-      wctx.strokeStyle = "rgba(100, 116, 139, 0.65)";
-      wctx.lineWidth = 1.6 / cam.zoom;
-      wctx.setLineDash([4, 3]);
-      wctx.stroke();
-      wctx.setLineDash([]);
-      drawZoneLabel("COVER", cx, cy, Math.min(rx, ry) * cam.zoom, "rgba(148, 163, 184, 0.42)");
+      if (blocked) {
+        wctx.fillStyle = "rgba(248, 113, 113, 0.10)";
+        wctx.fill();
+      }
+
+      // 2. Uniform 360° overhang rim (solid red when blocked for selected body, sky-blue when passable).
+      traceZonePath(z, cx, cy, 1.0);
+      if (blocked) {
+        wctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+        wctx.lineWidth = 2.2 / cam.zoom;
+        wctx.stroke();
+      } else {
+        wctx.strokeStyle = passable ? "rgba(56, 189, 248, 0.88)" : "rgba(148, 163, 184, 0.65)";
+        wctx.lineWidth = (passable ? 2.0 : 1.5) / cam.zoom;
+        wctx.setLineDash([4.5 / cam.zoom, 3 / cam.zoom]);
+        wctx.stroke();
+        wctx.setLineDash([]);
+      }
+
+      // 3. Label ("BURROW" / "COVER") + true-scale fit caliper (|───| = exact max body diameter) + ≤X.X×.
+      if (screenR >= 12) {
+        const tierTxt = maxSize < 1.5 ? "BURROW" : "COVER";
+        const sizeTxt = `≤${maxSize.toFixed(1)}×`;
+        const labelColor = blocked
+          ? "rgba(252, 165, 165, 0.92)"
+          : passable
+            ? "rgba(125, 211, 252, 0.94)"
+            : "rgba(186, 230, 253, 0.68)";
+        const barColor = blocked
+          ? "rgba(248, 113, 113, 0.80)"
+          : passable
+            ? "rgba(56, 189, 248, 0.90)"
+            : "rgba(125, 211, 252, 0.58)";
+
+        // True physical max body diameter in canvas units (2 * maxSize * pxPerUnit).
+        const calHalf = Math.min(rx * 0.78, maxSize * pxPerUnit);
+        const tickHalf = Math.max(2.0, Math.min(4.0, screenR * 0.11)) / cam.zoom;
+
+        const drawCaliper = (barY) => {
+          wctx.strokeStyle = barColor;
+          wctx.lineWidth = (passable || blocked ? 1.5 : 1.2) / cam.zoom;
+          wctx.beginPath();
+          // Two end ticks + connecting clearance line showing exact max creature width that fits.
+          wctx.moveTo(cx - calHalf, barY - tickHalf);
+          wctx.lineTo(cx - calHalf, barY + tickHalf);
+          wctx.moveTo(cx + calHalf, barY - tickHalf);
+          wctx.lineTo(cx + calHalf, barY + tickHalf);
+          wctx.moveTo(cx - calHalf, barY);
+          wctx.lineTo(cx + calHalf, barY);
+          wctx.stroke();
+        };
+
+        wctx.save();
+        wctx.textAlign = "center";
+        wctx.textBaseline = "middle";
+        wctx.fillStyle = labelColor;
+        if (screenR >= 30) {
+          const topPx = Math.max(8.5, Math.min(12.5, screenR * 0.22)) / cam.zoom;
+          const subPx = Math.max(7.5, Math.min(10.5, screenR * 0.17)) / cam.zoom;
+          wctx.font = `700 ${topPx.toFixed(2)}px ui-monospace, monospace`;
+          wctx.fillText(tierTxt, cx, cy - topPx * 0.92);
+          drawCaliper(cy);
+          wctx.font = `600 ${subPx.toFixed(2)}px ui-monospace, monospace`;
+          wctx.fillText(blocked ? `BLOCKED ${sizeTxt}` : sizeTxt, cx, cy + subPx * 1.05);
+        } else {
+          const fPx = Math.max(7.5, Math.min(9.5, screenR * 0.44)) / cam.zoom;
+          wctx.font = `700 ${fPx.toFixed(2)}px ui-monospace, monospace`;
+          wctx.fillText(sizeTxt, cx, cy - fPx * 0.45);
+          drawCaliper(cy + fPx * 0.55);
+        }
+        wctx.restore();
+      }
     });
 
     // Passive body odor & decay trails (teal=Phero 1 Chem C, amber=decay Chem B, pink=Phero 2 Chem D).
@@ -1607,13 +1684,17 @@
     });
     wctx.setLineDash([]);
 
-    // Small crisp food pellets and corpses so organisms stand out cleanly.
-    const foodCoreR = Math.max(1.4, pxPerUnit * 0.50);
-    const corpseCoreR = Math.max(2.0, pxPerUnit * 0.72);
+    // Small crisp food pellets and carcasses (amber = fresh kill, bruised violet = rotting carrion).
+    const foodCoreR = Math.max(1.2, pxPerUnit * 0.38);
+    const corpseCoreR = Math.max(1.7, pxPerUnit * 0.58);
     for (const f of snap.foods) {
       const fx = f.x * sx;
       const fy = f.y * sy;
-      wctx.fillStyle = f.corpse ? "rgba(250, 204, 21, 0.90)" : "rgba(74, 222, 128, 0.76)";
+      if (f.corpse) {
+        wctx.fillStyle = f.rotting ? "rgba(167, 139, 250, 0.90)" : "rgba(250, 204, 21, 0.92)";
+      } else {
+        wctx.fillStyle = "rgba(74, 222, 128, 0.76)";
+      }
       wctx.beginPath();
       wctx.arc(fx, fy, f.corpse ? corpseCoreR : foodCoreR, 0, Math.PI * 2);
       wctx.fill();
@@ -1690,8 +1771,10 @@
       const isHighlighted = isOrgHighlighted(o);
       const isDimmed = hasHighlight() && !isHighlighted && !isSelected;
       const bodyScale = o.body_size || 1.0;
-      const boostR = isSelected ? 0.55 : isHighlighted ? 0.35 : 0;
-      const r = (1.72 * bodyScale + boostR + eNorm * 0.32) * pxPerUnit;
+      const boostR = isSelected ? 0.22 : isHighlighted ? 0.14 : 0;
+      // Match drawn body scale closely to physical collision radius (1.0 * BodySize)
+      // so organisms visibly sit cleanly outside blocked burrows and rock barriers.
+      const r = (0.92 * bodyScale + boostR + eNorm * 0.08) * pxPerUnit;
       const cos = Math.cos(o.heading);
       const sin = Math.sin(o.heading);
 
