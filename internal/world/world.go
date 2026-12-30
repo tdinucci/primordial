@@ -101,14 +101,24 @@ type Food struct {
 	Age    uint16  `json:"age,omitempty"`
 }
 
+// WorldOptions configures optional terrain counts and spatial climate gradients.
+// Zero values fall back to the original baseline defaults for bit-for-bit compatibility.
+type WorldOptions struct {
+	FoodZoneCount   int
+	SafeZoneCount   int
+	ObstacleCount   int
+	ThermalGradient float64
+}
+
 // World holds the continuous 2D toroidal environment, circular zones, food resources, and spatial index.
 type World struct {
-	Width        float64
-	Height       float64
-	FoodDensity  float64
-	FoodEnergy   float64
-	RegrowthRate float64
-	MaxFood      int
+	Width           float64
+	Height          float64
+	FoodDensity     float64
+	FoodEnergy      float64
+	RegrowthRate    float64
+	MaxFood         int
+	ThermalGradient float64
 
 	FoodZones []Zone
 	SafeZones []Zone
@@ -123,30 +133,36 @@ type World struct {
 	foodGrid *SpatialGrid
 }
 
-// New creates a World with cover zones, terrain barriers, fertile oases, and staggered-age initial plants.
+// New creates a World with baseline cover zones, terrain barriers, fertile oases, and staggered-age initial plants.
 func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand.Rand) *World {
+	return NewWithOptions(width, height, foodDensity, foodEnergy, regrowthRate, WorldOptions{}, rng)
+}
+
+// NewWithOptions creates a World with configurable terrain zone counts and spatial thermal gradient.
+func NewWithOptions(width, height, foodDensity, foodEnergy, regrowthRate float64, opts WorldOptions, rng *rand.Rand) *World {
 	maxFood := int((width / FoodTileSize) * (height / FoodTileSize) * foodDensity)
 	if foodDensity > 0 && maxFood < 1 {
 		maxFood = 1
 	}
 
 	w := &World{
-		Width:        width,
-		Height:       height,
-		FoodDensity:  foodDensity,
-		FoodEnergy:   foodEnergy,
-		RegrowthRate: regrowthRate,
-		MaxFood:      maxFood,
-		Foods:        make([]Food, 0, maxFood),
-		NextFoodID:   1,
-		foodGrid:     NewSpatialGrid(width, height, defaultGridCellSize),
+		Width:           width,
+		Height:          height,
+		FoodDensity:     foodDensity,
+		FoodEnergy:      foodEnergy,
+		RegrowthRate:    regrowthRate,
+		MaxFood:         maxFood,
+		ThermalGradient: clamp(opts.ThermalGradient, 0, 1),
+		Foods:           make([]Food, 0, maxFood),
+		NextFoodID:      1,
+		foodGrid:        NewSpatialGrid(width, height, defaultGridCellSize),
 	}
 	for c := 0; c < NumChemicals; c++ {
 		w.Chemicals[c] = make([]float32, ScentCols*ScentRows)
 	}
 	w.scentScratch = make([]float32, ScentCols*ScentRows)
 
-	w.initTerrainAndZones(rng)
+	w.initTerrainAndZones(rng, opts)
 
 	for i := 0; i < maxFood; i++ {
 		w.spawnFood(rng, false)
@@ -158,18 +174,61 @@ func New(width, height, foodDensity, foodEnergy, regrowthRate float64, rng *rand
 	return w
 }
 
-func (w *World) initTerrainAndZones(rng *rand.Rand) {
+// LatitudePoleFactor returns a smooth C∞ toroidal latitude factor in [0, 1]:
+// 0.0 at the warm equator (y = Height/2) and 1.0 at the wrapped top/bottom poles (y = 0, Height).
+func (w *World) LatitudePoleFactor(y float64) float64 {
+	if w.Height <= 0 {
+		return 0.5
+	}
+	normY := math.Mod(y, w.Height)
+	if normY < 0 {
+		normY += w.Height
+	}
+	return (1.0 - math.Cos(2.0*math.Pi*(normY/w.Height-0.5))) * 0.5
+}
+
+// LocalAmbientCold returns the physical ambient cold [0, 1] at world coordinate y.
+// When ThermalGradient == 0, returns globalCold unchanged (exact baseline behavior).
+func (w *World) LocalAmbientCold(globalCold, y float64) float64 {
+	if w.ThermalGradient <= 0 {
+		return clamp(globalCold, 0, 1)
+	}
+	pole := w.LatitudePoleFactor(y)
+	return clamp(globalCold+w.ThermalGradient*(pole-0.5), 0, 1)
+}
+
+func (w *World) initTerrainAndZones(rng *rand.Rand, opts WorldOptions) {
 	worldScale := math.Sqrt(w.Width * w.Height)
 	foodRadius := worldScale * foodZoneRadiusFrac
 
+	safeCount := opts.SafeZoneCount
+	if safeCount <= 0 {
+		safeCount = DefaultSafeZoneCount
+	}
+	obstacleCount := opts.ObstacleCount
+	if obstacleCount <= 0 {
+		obstacleCount = DefaultObstacleCount
+	}
+	foodCount := opts.FoodZoneCount
+	if foodCount <= 0 {
+		foodCount = DefaultFoodZoneCount
+	}
+
+	largeCount := largeSafeZoneCount
+	medEnd := mediumSafeZoneEnd
+	if safeCount != DefaultSafeZoneCount {
+		largeCount = max(1, int(math.Round(float64(safeCount)*float64(largeSafeZoneCount)/float64(DefaultSafeZoneCount))))
+		medEnd = min(safeCount, max(largeCount, int(math.Round(float64(safeCount)*float64(mediumSafeZoneEnd)/float64(DefaultSafeZoneCount)))))
+	}
+
 	// Varied-size circular cover zones.
-	w.SafeZones = make([]Zone, 0, DefaultSafeZoneCount)
-	for i := 0; i < DefaultSafeZoneCount; i++ {
+	w.SafeZones = make([]Zone, 0, safeCount)
+	for i := 0; i < safeCount; i++ {
 		var r float64
 		switch {
-		case i < largeSafeZoneCount:
+		case i < largeCount:
 			r = worldScale * (largeSafeRadiusMinFrac + rng.Float64()*largeSafeRadiusSpanFrac)
-		case i < mediumSafeZoneEnd:
+		case i < medEnd:
 			r = worldScale * (mediumSafeRadiusMinFrac + rng.Float64()*mediumSafeRadiusSpanFrac)
 		default:
 			r = worldScale * (smallSafeRadiusMinFrac + rng.Float64()*smallSafeRadiusSpanFrac)
@@ -178,14 +237,14 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 	}
 
 	// Solid rock barriers blocking movement and line of sight.
-	w.Obstacles = make([]Zone, 0, DefaultObstacleCount)
-	for i := 0; i < DefaultObstacleCount; i++ {
+	w.Obstacles = make([]Zone, 0, obstacleCount)
+	for i := 0; i < obstacleCount; i++ {
 		r := worldScale * (obstacleRadiusMinFrac + rng.Float64()*obstacleRadiusSpanFrac)
 		w.Obstacles = append(w.Obstacles, w.placeOneZone(r, w.Obstacles, w.SafeZones, rng))
 	}
 
-	// Large cover zones and rock barriers act as keep-out anchors for oases and hazards.
-	keepOut := make([]Zone, 0, len(w.Obstacles)+largeSafeZoneCount)
+	// Large cover zones and rock barriers act as keep-out anchors for oases.
+	keepOut := make([]Zone, 0, len(w.Obstacles)+largeCount)
 	for _, z := range w.SafeZones {
 		if z.Radius >= worldScale*largeSafeZoneRadiusFrac {
 			keepOut = append(keepOut, z)
@@ -194,7 +253,7 @@ func (w *World) initTerrainAndZones(rng *rand.Rand) {
 	keepOut = append(keepOut, w.Obstacles...)
 
 	// Uniform pulsing oases: each breathes between oasisFertFloor and 1.0 fertility.
-	w.FoodZones = w.placeZones(DefaultFoodZoneCount, foodRadius, keepOut, rng)
+	w.FoodZones = w.placeZones(foodCount, foodRadius, keepOut, rng)
 	for i := range w.FoodZones {
 		z := &w.FoodZones[i]
 		z.BaseRadius = foodRadius
@@ -376,9 +435,9 @@ func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool,
 }
 
 func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float64) (naturalCount int, sprouts []sproutPoint) {
-	corpseAgeStep := uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*clamp(ambientCold, 0, 1))), 1, int(corpseDecayStepWarm)))
+	globalCorpseAgeStep := uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*clamp(ambientCold, 0, 1))), 1, int(corpseDecayStepWarm)))
 	plantEmit := plantScentBase + plantScentDayAdd*clamp(daylight, 0, 1)
-	warmth := 1.0 - clamp(ambientCold, 0, 1)
+	globalWarmth := 1.0 - clamp(ambientCold, 0, 1)
 
 	kept := w.Foods[:0]
 	for _, f := range w.Foods {
@@ -386,6 +445,13 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 			continue
 		}
 		if f.Corpse {
+			corpseAgeStep := globalCorpseAgeStep
+			warmth := globalWarmth
+			if w.ThermalGradient > 0 {
+				localCold := w.LocalAmbientCold(ambientCold, f.Y)
+				corpseAgeStep = uint16(clampInt(int(math.Round(corpseDecayStepWarm-corpseDecayStepColdSub*localCold)), 1, int(corpseDecayStepWarm)))
+				warmth = 1.0 - localCold
+			}
 			f.Age += corpseAgeStep
 			if f.Age > CorpseFreshTicks {
 				// Only rotting carcasses emit ChemDecay volatiles so fresh kill sites don't train
@@ -441,7 +507,11 @@ func (w *World) updateFoodZones(daylight float64, isNight bool, seasonGrowth, se
 		bloomRecovery := oasisBloomMinFactor + oasisBloomSpanFactor*bloom
 
 		if !isNight && daylight > 0 {
-			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*bloomRecovery*daylight*seasonGrowth)
+			latScale := 1.0
+			if w.ThermalGradient > 0 {
+				latScale = clamp(1.0-0.65*w.ThermalGradient*w.LatitudePoleFactor(z.Y), 0.20, 1.0)
+			}
+			z.Fertility = math.Min(1.0, z.Fertility+oasisFertRecoveryRate*bloomRecovery*daylight*seasonGrowth*latScale)
 		}
 		if dormant := 1.0 - bloom; dormant > 0 && z.Fertility > oasisFertFloor {
 			z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisDormantDrain*dormant)
@@ -524,14 +594,23 @@ func (w *World) spawnFood(rng *rand.Rand, depleteZone bool) {
 	if w.InSafeZone(x, y) && rng.Float64() >= CoverPlantSpawnChance {
 		return
 	}
+	if w.ThermalGradient > 0 && depleteZone {
+		// Frozen polar latitudes germinate fewer plants, keeping equatorial oases lush while
+		// leaving cold tundra bands sparse (and rich in long-frozen carcasses).
+		germProb := clamp(1.0-0.70*w.ThermalGradient*w.LatitudePoleFactor(y), 0.20, 1.0)
+		if rng.Float64() > germProb {
+			return
+		}
+	}
 
 	if depleteZone && chosenZone >= 0 {
 		z := &w.FoodZones[chosenZone]
 		z.Fertility = math.Max(oasisFertFloor, z.Fertility-oasisSpawnDepletion)
 	}
 
+	maxE := math.Max(plantEnergyMax, w.FoodEnergy*1.5)
 	energy := w.FoodEnergy * (plantEnergyBaseFrac + plantEnergyFertFrac*localFert + (rng.Float64()-0.5)*plantEnergyNoiseAmp)
-	w.AddFood(x, y, clamp(energy, plantEnergyMin, plantEnergyMax), false)
+	w.AddFood(x, y, clamp(energy, plantEnergyMin, maxE), false)
 }
 
 func clamp(v, lo, hi float64) float64 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tdinucci/primordial/internal/experiment"
+	"github.com/tdinucci/primordial/internal/genetics"
 	"github.com/tdinucci/primordial/internal/organism"
 	"github.com/tdinucci/primordial/internal/world"
 )
@@ -761,5 +762,204 @@ func TestTelemetryPerNicheTraits(t *testing.T) {
 	}
 	if math.Abs(pt.AvgBodySize-3.20) > 1e-6 || math.Abs(pt.AvgArmor-0.05) > 1e-6 || math.Abs(pt.AvgMetabolism-0.16) > 1e-6 || math.Abs(pt.AvgEyeAngleDeg-15.0) > 1e-6 {
 		t.Fatalf("unexpected predator niche traits: %+v", pt)
+	}
+}
+
+// Verifies all preset biome configs validate and run cleanly, thermal_gradient modulates
+// local felt temperature and ground RGB, ambient_light_scale dims vision, and Save/Load preserves both.
+func TestBiomeConfigsAndLocalEnvironmentPhysics(t *testing.T) {
+	presetFiles := []string{
+		"../../configs/baseline.json",
+		"../../configs/tundra_gradient.json",
+		"../../configs/canyon.json",
+		"../../configs/twilight.json",
+		"../../configs/desert.json",
+	}
+	for _, p := range presetFiles {
+		cfg, err := experiment.LoadConfig(p)
+		if err != nil {
+			t.Fatalf("LoadConfig(%s) failed: %v", p, err)
+		}
+		cfg.Population.InitialSize = 12
+		eng, err := New(cfg)
+		if err != nil {
+			t.Fatalf("New(%s) failed: %v", p, err)
+		}
+		for i := 0; i < 5; i++ {
+			eng.Step()
+		}
+		snap := eng.Snapshot()
+		if len(snap.Obstacles) != cfg.World.ObstacleCount {
+			t.Fatalf("%s: obstacles=%d want %d", p, len(snap.Obstacles), cfg.World.ObstacleCount)
+		}
+		if len(snap.FoodZones) != cfg.World.FoodZoneCount {
+			t.Fatalf("%s: food_zones=%d want %d", p, len(snap.FoodZones), cfg.World.FoodZoneCount)
+		}
+	}
+
+	// Thermal gradient gives equatorial organisms warmer Temperature and warmer brown ground RGB than polar organisms.
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 200
+	cfg.World.Height = 120
+	cfg.World.FoodDensity = 0
+	cfg.World.ThermalGradient = 0.80
+	cfg.Population.InitialSize = 2
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New thermal world failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+	eng.world.RebuildFoodIndex()
+
+	eqOrg := eng.organisms[0]
+	poleOrg := eng.organisms[1]
+	eqOrg.X, eqOrg.Y, eqOrg.Heading = 100, 60, 0
+	poleOrg.X, poleOrg.Y, poleOrg.Heading = 100, 2, 0
+	eqOrg.Genome.VisionAngle, poleOrg.Genome.VisionAngle = 90*math.Pi/180, 90*math.Pi/180
+	eqOrg.Genome.EyeAngle, poleOrg.Genome.EyeAngle = 20*math.Pi/180, 20*math.Pi/180
+	eng.rebuildOrganismGrid()
+
+	summerPhase := 0.375
+	eqCold := eng.world.LocalAmbientCold(0.40, eqOrg.Y)
+	poleCold := eng.world.LocalAmbientCold(0.40, poleOrg.Y)
+	inpEq := eng.buildInputs(0, eqOrg, 28, 1.0, summerPhase, eqCold, 0, 0)
+	inpPole := eng.buildInputs(1, poleOrg, 28, 1.0, summerPhase, poleCold, 0, 0)
+	if !(inpEq[organism.InputTemperature] > inpPole[organism.InputTemperature]+0.8) {
+		t.Fatalf("expected equator Temperature (%.2f) >> pole Temperature (%.2f)",
+			inpEq[organism.InputTemperature], inpPole[organism.InputTemperature])
+	}
+	if !(inpPole[organism.InputEyeBlueStart+1] > inpEq[organism.InputEyeBlueStart+1]+0.15) {
+		t.Fatalf("expected polar frosty ground blue (%.2f) > equatorial brown ground blue (%.2f)",
+			inpPole[organism.InputEyeBlueStart+1], inpEq[organism.InputEyeBlueStart+1])
+	}
+
+	// AmbientLightScale < 1.0 dims visual daylight range while Save/Load preserves world config.
+	cfg.World.AmbientLightScale = 0.30
+	twiEng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New twilight world failed: %v", err)
+	}
+	if twiEng.visionDaylight(1.0) != 0.30 {
+		t.Fatalf("expected visionDaylight(1.0)=0.30, got %.3f", twiEng.visionDaylight(1.0))
+	}
+	savePath := filepath.Join(t.TempDir(), "twilight.json.gz")
+	if err := twiEng.Save(savePath); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	resumed, err := New(experiment.DefaultConfig())
+	if err != nil {
+		t.Fatalf("New resumed failed: %v", err)
+	}
+	if err := resumed.Load(savePath); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if resumed.world.ThermalGradient != 0.80 || resumed.cfg.World.AmbientLightScale != 0.30 {
+		t.Fatalf("expected Save/Load to preserve thermal_gradient=0.80 and ambient_light_scale=0.30, got %.2f / %.2f",
+			resumed.world.ThermalGradient, resumed.cfg.World.AmbientLightScale)
+	}
+}
+
+// Verifies dopamine-style baseline-centered RPE plasticity:
+//   1. Steady cruising converges AvgEnergyDelta to routine burn so RPE -> ~0 instead of chronically eroding weights.
+//   2. A meal produces a positive RPE burst that strengthens the active synapse.
+//   3. A predator bite taken between turns IS observed in delta and delivers a negative RPE dip.
+//   4. Spending energy to reproduce does NOT trigger a false negative RPE penalty on the following tick.
+func TestRPEPlasticityAndBitePunishment(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.World.FoodRegrowthRate = 0
+	cfg.Population.InitialSize = 1
+	cfg.Brain.PlasticityEnabled = true
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+	eng.world.RebuildFoodIndex()
+
+	// Replace organism 0 with a clean 1-synapse Energy -> Move brain so pre*post > 0 every tick.
+	g := eng.organisms[0].Genome.Clone(1)
+	g.NeuronCount = organism.NumInputs + organism.NumOutputs
+	g.Biases = make([]float64, g.NeuronCount)
+	g.LearningRate = 0.05
+	g.ForgetRate = 0.0
+	g.Connections = []genetics.GeneConnection{{
+		From:   organism.InputEnergy,
+		To:     organism.NumInputs + organism.OutputMove,
+		Weight: 1.0,
+	}}
+	o := organism.New(1, 0, 1, 0, 50, 50, 0, 300, cfg.Population.MaxEnergy, g)
+	o.Brain.PlasticityEnabled = true
+	eng.organisms[0] = o
+
+	// 1. Steady cruising for 150 ticks: AvgEnergyDelta converges to routine burn (~negative),
+	//    so weight drift flattens out instead of linearly eroding forever.
+	o.Energy = 300
+	o.PrevEnergy = 300
+	var inp [organism.NumInputs]float64
+	inp[organism.InputEnergy] = 0.8
+	for tick := 0; tick < 150; tick++ {
+		o.Brain.Step(inp[:])
+		o.Energy -= 0.05
+		eng.applyLifetimePlasticity(o)
+		o.PrevEnergy = o.Energy
+	}
+	if o.AvgEnergyDelta >= -0.04 {
+		t.Fatalf("expected AvgEnergyDelta to track routine burn (-0.05), got %.5f", o.AvgEnergyDelta)
+	}
+	wAfterCruise := o.Brain.Connections[0].Weight
+	// Additional 20 ticks of identical steady cruising should barely move the weight (~0 RPE).
+	for tick := 0; tick < 20; tick++ {
+		o.Brain.Step(inp[:])
+		o.Energy -= 0.05
+		eng.applyLifetimePlasticity(o)
+		o.PrevEnergy = o.Energy
+	}
+	if math.Abs(o.Brain.Connections[0].Weight-wAfterCruise) > 0.002 {
+		t.Fatalf("expected ~0 weight drift once baseline adapted to steady burn: delta=%.6f",
+			o.Brain.Connections[0].Weight-wAfterCruise)
+	}
+
+	// 2. Feeding produces a strong positive RPE burst that strengthens the active synapse.
+	wBeforeMeal := o.Brain.Connections[0].Weight
+	o.Brain.Step(inp[:])
+	o.Energy += 8.0
+	eng.applyLifetimePlasticity(o)
+	o.PrevEnergy = o.Energy
+	if o.Brain.Connections[0].Weight <= wBeforeMeal+0.01 {
+		t.Fatalf("expected meal to strengthen active synapse via +RPE: before=%.5f after=%.5f",
+			wBeforeMeal, o.Brain.Connections[0].Weight)
+	}
+
+	// 3. Bite taken between turns lowers o.Energy before next turn; next turn's Step captures it as -RPE.
+	wBeforeBite := o.Brain.Connections[0].Weight
+	o.TakeBiteDamage(30.0)
+	o.Brain.Step(inp[:])
+	eng.applyLifetimePlasticity(o)
+	o.PrevEnergy = o.Energy
+	if o.Brain.Connections[0].Weight >= wBeforeBite-0.01 {
+		t.Fatalf("expected incoming bite between turns to weaken active synapse via -RPE: before=%.5f after=%.5f",
+			wBeforeBite, o.Brain.Connections[0].Weight)
+	}
+
+	// 4. Reproducing inside Engine.Step snapshots PrevEnergy after division so giving birth
+	//    does not cause a massive negative delta on the next tick.
+	o.Energy = o.MaxEnergy
+	o.PrevEnergy = o.Energy
+	o.AvgEnergyDelta = -0.05
+	o.Age = organism.MinReproAge
+	eng.Step()
+	if len(eng.organisms) < 2 {
+		t.Fatalf("expected organism to reproduce during Step, pop=%d", len(eng.organisms))
+	}
+	if math.Abs(o.PrevEnergy-o.Energy) > 1e-9 {
+		t.Fatalf("expected PrevEnergy (%.2f) to equal post-reproduction Energy (%.2f)", o.PrevEnergy, o.Energy)
 	}
 }

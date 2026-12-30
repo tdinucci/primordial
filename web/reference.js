@@ -325,7 +325,7 @@
   // Exact Go engine tick cost & aging helper for reference organism (size=1.0, metab=0.030, 90 deg/eye FOV, 2 hidden, 12 conns).
   function tickCostAndAging({ speedRatio, cover, ambientCold, clusterWarmth = 0, size = 1.0, metabBase = 0.030, fovFrac = 0.5, hidden = 2, conns = 12 }) {
     const brainBase = (hidden > 0 ? 0.0002 * Math.pow(hidden, 1.20) : 0) + (conns > 0 ? 0.00008 * Math.pow(conns, 1.15) : 0) + 0.00007 * (3 + hidden) * 0.4;
-    const brainCost = brainBase * Math.pow(size, -0.75);
+    const brainCost = brainBase * Math.pow(size, -0.35);
     const eyeCost = 0.009 * fovFrac;
     let metab = metabBase * Math.pow(size, 1.35);
 
@@ -676,12 +676,13 @@
       ["EyeAngle", "±20° – ±80°", "0° – ±125° outward", "2.0× rate, σ = 12.6°", "Outward aim of each eye: small angles converge for forward binocular stereo (+30% range); wide angles watch flanks/rear with a frontal blind spot."],
       ["ScentProfile", "0.15 – 0.85", "0.00 – 1.00", "2.0× rate, σ = 0.08", "Passive body odor blend across Phero 1 (1−p, teal) and Phero 2 (p, pink): total encodes proximity, ratio encodes lineage identity."],
       ["ColorR / G / B", "0.15 – 0.85 each", "0.00 – 1.00 each", "2.0× rate, σ = 0.08", "Heritable cuticle RGB reflectance evolving independently of diet — enabling crypsis against sunlit seasonal ground, mimicry, or signaling."],
-      ["Herbivory / Carrion / Carnivory", "0.56 / 0.24 / 0.20", "Simplex (H+C+P = 1)", "8× rate (15% big jumps)", "Continuous diet weights driving digestion curves (≤1.0) and mandible bite power."],
+      ["Herbivory / Carrion / Carnivory", "0.56 / 0.24 / 0.20", "Simplex (H+C+P = 1)", "3.5× rate, σ = 0.08 (8% big jumps)", "Continuous diet weights driving digestion curves (≤1.0) and mandible bite power."],
       ["ReproductionThreshold", "320 (config)", "> 0 (scales w/ BodySize^1.3)", "±4% log-normal", "Base energy threshold for asexual division (bounded physically by ≥2× daughter biomass)."],
       ["MutationRate", "config (0.02)", "10⁻⁴ – 1.0", "0.5× rate, ±15% log-normal", "Self-evolving evolvability gene bounded only by physical DNA copy noise and probability ≤ 1."],
-      ["LearningRate", "0.01", "≥ 0 (uncapped)", "σ = 0.005", "Hebbian plasticity gain with smooth homeostatic synaptic damping."],
-      ["ForgetRate", "0.001", "0.00 – 1.00", "σ = 0.001", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],
-      ["Neuron Biases", "±0.35", "Unbounded (tanh saturates)", "3× rate, σ = 0.20", "Per-neuron threshold offsets on hidden & output neurons."],
+      ["LearningRate", "0.01", "10⁻⁴ – 0.25", "±15% log-normal", "Dopamine-style RPE Hebbian plasticity gain with smooth homeostatic synaptic damping."],
+      ["ForgetRate", "0.001", "10⁻⁵ – 0.50", "±15% log-normal", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],
+      ["Synapse Weights", "±1.0 (init)", "Unbounded (tanh saturates)", "~48× rate / edges, σ = 0.30 (3% reset)", "Size-normalized brain mutation budget (~0.96 edges/birth at r=0.02) so larger networks avoid mutational meltdown."],
+      ["Neuron Biases", "±0.35", "Unbounded (tanh saturates)", "~12× rate / neurons, σ = 0.20 (3% reset)", "Per-neuron threshold offsets on hidden & output neurons (size-normalized above 4 neurons)."],
       ["Brain Topology", "26n (23 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
     ];
 

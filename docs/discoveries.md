@@ -374,6 +374,84 @@ First, the `e137d4a` physical trade-offs cleanly fixed both runaways observed in
 
 ---
 
+## Case Study 14: Dual Seasonal Crypsis, Olfactory Kin Separation & Outgrowing Every Cave
+
+- **Date:** 2026-12-29
+- **Run:** `exp-001-20261229-174037` (`0 → 1,788,300+` ticks, 55.9+ years, Seed `42`, `max_gen = 586`, `345` lineage forks)
+- **Context:** First long run after replacing interior burrow drag with size-graded physical burrow apertures (`radius > 0.16 × z.Radius`), smoothing the proto-scavenger bite ramp (`corpseBiteRampFullEff = 0.25`, linear), giving rotting carcasses a distinct bruised-violet color `(0.34, 0.26, 0.58)`, and shifting Summer earth to warm brown `(0.48, 0.33, 0.20)`.
+
+### Symptom & Telemetry
+Unlike `123612`'s blind plant-mimic predators vs. miniaturized `0.55×` prey, `174037` sustained 51+ years of continuous predator–prey coexistence through two distinct regimes — first a deep-brain burrow-refuge regime (Years 16–37), then an armored heavyweight arms race where predators eventually outgrew every cave on the map (Years 38–56):
+
+| Era | Avg H / P | H Size / Arm / Met / Eye / Hid / Cov | H RGB | P Size / Arm / Met / Eye / Hid / Cov | P RGB |
+|---|---:|---|---|---|---|
+| Y26–30 | 85 / 85 | `0.99×` / `48%` / `0.030` / `±27°` / `4.5` / `5.7%` | `(0.48, 0.61, 0.76)` | `3.07×` / `23%` / `0.027` / `±1°` / `2.5` / `10.1%` | `(0.43, 0.62, 0.07)` |
+| Y36 | 108 / 71 | `1.00×` / `57%` / `0.031` / `±31°` / **`6.1`** / **`9.6%`** | `(0.37, 0.52, 0.93)` | `3.22×` / `28%` / `0.025` / **`±1°`** / `2.8` / `8.7%` | `(0.33, 0.66, 0.04)` |
+| Y44 | 87 / 58 | `1.08×` / `64%` / `0.035` / `±37°` / `2.2` / `10.6%` | `(0.70, 0.50, 0.92)` | `4.03×` / `22%` / `0.026` / `±18°` / `1.3` / `2.6%` | **`(0.40, 0.30, 0.10)`** |
+| Y54–56 | 96 / 38 | **`1.36×` / `76%` / `0.048` / `±55°` / `0.7` / `4.5%`** | **`(0.72, 0.63, 0.80)`** | **`4.44×` / `21%` / `0.025` / `±3°` / `3.5` / `0.0%`** | **`(0.43, 0.21, 0.29)`** |
+
+### Emergent Mechanisms
+1. **Clean Burrow-Aperture Segregation (`tick-001155000.json.gz`):** With interior flypaper drag removed, **`0` predators** entered the 31 small burrows or medium dens, while `1.00×` herbivores were `2×` over-represented in the tiny small burrows (`3.1%` of `H` in `1.6%` of map area) and `3.22×` predators legitimately sheltered in the 5 large caves (`11.1%` of `P` in `5.7%` area). When predators later scaled past `4.4×` (Years 54–56), they physically outgrew even the largest cave (`P_cov = 0.0%` for 3 straight years).
+2. **Deep Recurrent Brains & Low-Metabolism Binocular Stalkers:** At Year 36, herbivores reached **`6.24` hidden neurons** and **`3.34` recurrent hidden-to-hidden synapses/brain** (`63.4%` recurrent share), while predators converged to **cyclopean binocular stereo vision (`±0.2°`, `65–85°` cone)** and **dropped metabolism below baseline (`0.0250`)** — becoming slow, energy-thrifty ambush stalkers capable of sustaining `4.44×` size without the `0.160`-metabolism crash seen in Case Study #12.
+3. **Olfactory Kin Separation:** Predators pushed `ScentProfile` from `0.89` (Yr 36) all the way to **`0.99`** (`99% ChemD`, vs. `0.63` in herbivores) while wiring `ChemC_R → Bite (+2.51)` and `ChemC_R → Move (+1.87)` to target herbivore scent, bringing intraguild cannibalism down from `38%` early on to `18–20%`.
+4. **Dual Seasonal Crypsis:** On the new warm brown Summer earth `(0.48, 0.33, 0.20)`, predators evolved **Summer-earth brown** `(0.40, 0.30, 0.10) → (0.43, 0.21, 0.29)`, while herbivores shifted from cobalt blue to **Winter-frost pale blue-grey** `(0.72, 0.63, 0.80)` (matching Winter ground `(0.62, 0.67, 0.74)`).
+5. **Scavengers Still Absent (`9` births in 56 years):** Even with linear `corpseBiteRamp` and bruised-violet rotting corpses, slow `0.69`-speed predators lingered on fresh kills through `CorpseFreshTicks = 150`, and Year 1–4 Summer still purged standing `Carrion` genes to `0.01` — motivating spatial climate-gradient worlds (`thermal_gradient`) where cold polar zones preserve frozen carcasses alongside scarce plants.
+
+### Principle Learned
+> Size-graded physical burrow apertures eliminate the flypaper trap cleanly and create genuine multi-tier habitat partitioning — even visibly excluding `4.4×` apex giants from every cave — while richer ground color contrast unlocks simultaneous dual-season crypsis and olfactory kin separation (`ScentProfile → 0.99`).
+
+---
+
+## Case Study 15: Canyon-Maze Balance & Why Brain Function Peaks Then Degrades
+
+- **Date:** 2026-12-30
+- **Runs:** `canyon-maze-20261229-221822` (`0 → 886,700+` ticks, 27.7+ years, Seed `42`, `max_gen = 322`, `85` established forks) plus cross-run telemetry survey across `25` multi-year runs (`174037`, `123612`, `091719`, `061437`, `000335`, `113248`, `025826`, `160042`, etc.)
+- **Context:** First long run on the `canyon-maze` terrain preset (`40` rock obstacles covering `19.2%` of the map, `28` size-graded burrows covering `8.1%`, `6` oases), investigated alongside a systematic pattern noticed across runs where neural complexity and lifetime plasticity peak mid-run and then steadily erode.
+
+### Symptom & Telemetry
+
+First, `canyon-maze` itself sustained a remarkably well-balanced **24+ year predator–prey arms race** without the Goliath size runaway seen in open maps (`174037` reached `4.44×` predators):
+- **Herbivores (`L#32711`, `n = 141` at `t = 885k`):** Compact (`0.87×` size, `28.6%` armor, `0.0295` metabolism, `66°` cones @ `±40°`, fitting into `21/28` burrows). Between ticks `780k → 885k`, herbivores evolved **anti-red plant crypsis** (`RGB (0.41, 0.81, 0.22) → (0.14, 0.78, 0.25)`, matching plants `(0.14, 0.92, 0.22)`) directly countering predator red-triggered biting (`EyeR_Lo → Bite: +2.17`, `EyeR_Lo → H3 → Bite`).
+- **Predators (`L#30426`, `n = 88`):** Mid-sized pursuit hunters (`1.81×` size, `18.0%` armor, `0.057` metabolism → `2.19` daytime speed vs. herbivore `1.69`), cyclopean binocular wide-cone vision (`133°` @ `±1°`), still fitting into `9/28` large caves, with **cannibalism dropping from `59.0%` (Yr 8) → `26.6%` (Yr 28)** via blue-teal coloration `(0.27, 0.58, 0.60)` paired with `EyeB_Li → Turn (−1.52)`.
+
+However, inspecting brain metrics across `canyon-maze` and 25 historical long runs revealed a consistent **peak-and-degrade** trajectory across both structural complexity and lifetime learning:
+
+| Run | Duration | Hidden (peak@Yr → end) | Conns (peak → end) | Recurrent (peak → end) | Plastic Δ (peak@Yr → end) | LearningRate (peak → end) |
+|---|---:|---:|---:|---:|---:|---:|
+| `canyon-maze-221822` | 27.7y | `4.19@26.8y → 2.78` (`H: 1.39 → 0.18`) | `26.6 → 22.1` | `1.72 → 1.04` | `0.059@20.0y → 0.010` | `0.0145 → 0.0044` |
+| `exp-001-174037` | 59.5y | `5.47@36.1y → 1.90` | `28.2 → 17.2` | `2.20 → 0.00` | `0.043@29.3y → 0.027` | `0.0212 → 0.0180` |
+| `exp-001-091719` | 41.4y | `2.11@19.0y → 1.47` | `24.7 → 19.9` | `0.77 → 0.13` | `0.127@10.4y → 0.001` | `0.0147 → 0.0019` |
+| `exp-001-061437` | 40.0y | `3.34@35.2y → 2.88` | `27.7 → 23.8` | `0.72 → 0.02` | `0.131@32.8y → 0.000` | `0.0166 → 0.0004` |
+| `exp-001-000335` | 82.0y | `4.74@57.2y → 1.99` | `28.3 → 23.0` | `1.94 → 0.00` | `0.097@43.4y → 0.020` | `0.0311 → 0.0194` |
+| `exp-001-113248` | 104.0y | `2.99@26.7y → 2.24` | `38.8 → 36.9` | `2.40 → 1.02` | `0.122@20.5y → 0.001` | `0.0238 → 0.0030` |
+
+### Root Causes
+Direct checkpoint circuit inspection (`tick-000885000.json.gz`) and code audit exposed five compounding causes:
+
+1. **Chronic negative-reward bias & invisible bite damage in `applyLifetimePlasticity`:**
+   - Feeding raw `delta = o.Energy - o.PrevEnergy` into three-factor Hebbian learning meant **~95%+ of ticks** (normal cruising, chasing prey, or foraging while full) broadcast a negative reward (metabolic burn) that eroded active synapses. In `canyon-maze` predators, **55.9% of synapses were actively weakened** below inherited `BaseWeights` (mean signed alignment `−0.0022`).
+   - Worse, because `o.PrevEnergy = o.Energy` was snapshotted at the *start* of each organism's turn right before `o.Step`, **bite damage inflicted by other organisms between turns was completely erased** before `applyLifetimePlasticity` computed `delta` — so victims never received a negative dopamine spike from getting bitten!
+   - Once evolution hardwired good `BaseWeights` (Baldwin assimilation), high `LearningRate` became net harmful, driving `LR` down toward the additive-mutation hard clamp at `0` (`canyon-maze` herbivore `LR = 0.0021`, down to `0.0000`).
+2. **Fragile 1-in / 1-out hidden bypasses & asymmetric structural drift:**
+   - `addHiddenNeuron` split an edge while leaving the direct skip edge intact, creating single-input / single-output bypasses (**93% (`594/637`)** of `canyon-maze` predator hidden neurons had `out_deg = 1`, **66%** had `in_deg = 1`, and **24%** had near-zero output drive).
+   - Deleting that one outgoing edge immediately triggered `PruneDeadHidden`, while `addRandomConnection` spent **50%** of mutations wiring unwired *sensory inputs* rather than internal or recurrent synapses — making deleted hidden integrators and recurrent loops hard to re-form.
+3. **Steep Haller's-rule squeeze on small prey (`BodySize^-0.75`):**
+   - Combined with `BodySize^1.35` basal metabolism, relative brain upkeep scaled as **`BodySize^-2.10`**. At `tick-000885000`, a 7-hidden / 36-synapse brain cost only **`3.6%`** of a `1.81×` predator's basal burn (`0.0047/t`), but **`32.0%`** of a `0.87×` herbivore's basal burn (`0.0082/t`) — forcing shrinking prey to shed hidden layers (`1.39 → 0.18`) and revert to direct reflexes (`84%` of herbivore `Turn` drive).
+4. **Mostly Markovian sensory cues:** Continuous, always-on resting body odor (`scentDepositBase = 0.018`) let organisms hill-climb instantaneously instead of needing recurrent working memory behind obstacles.
+
+### Resolution & Verification
+Implemented targeted, physically grounded fixes without adding artificial complexity floors:
+- **Dopamine-style RPE plasticity (`internal/simulation/simulation.go`, `internal/organism/organism.go`, `internal/simulation/state.go`):** Snapshot `o.PrevEnergy = o.Energy` *after* reproduction (so incoming predator bites between turns are captured in `delta`, while self-reproduction is excluded), track a slow running baseline `o.AvgEnergyDelta` ($\alpha = 0.02$), and feed the baseline-centered **reward prediction error** (`delta - o.AvgEnergyDelta`) into `ApplyPlasticity` so routine cruising settles to `~0` surprise while meals/kills reinforce and bites/shocks suppress.
+- **Log-normal plasticity evolution (`internal/genetics/genome.go`):** Switched `LearningRate` and `ForgetRate` from additive Gaussian steps with a `0` absorbing wall to multiplicative log-normal mutation above tiny biological floors (`1e-4` / `1e-5`).
+- **Integrator-friendly structural mutation (`internal/genetics/genome.go`):** Attached a gentle secondary incoming synapse (or recurrent self-loop) when `addHiddenNeuron` creates a hidden unit so it can combine signals immediately; rebalanced `addRandomConnection` (`25%` unwired sensors, `25%` internal/recurrent wiring, `50%` uniform); lowered `removeHiddenBaseScale` (`0.50 → 0.35`, keeping size-proportional `0.05·H` scaling).
+- **Softened Haller's-rule exponent (`internal/organism/biology.go`):** Reduced `brainBodySizeExponent` from `0.75 → 0.35` (relative brain burden scales as `BodySize^-1.70`, still honoring Haller's rule without forcing small prey to lobotomize).
+- **Motion-coupled freeze-stealth (`internal/simulation/simulation.go`):** Lowered resting odor emission (`scentDepositBase 0.018 → 0.005`) while keeping speed-scaled trails (`0.055`), letting motionless prey behind rocks vanish from both sight and scent and rewarding recurrent tracking/state-holding.
+
+### Principle Learned
+> Three-factor Hebbian plasticity requires a **baseline-centered prediction error** (not raw energy balance) and must observe external damage between turns — otherwise routine metabolic burn acts as chronic anti-Hebbian punishment, teaching evolution to switch lifetime learning off.
+
+---
+
 ## Entry Template (for Future Discoveries)
 
 ```markdown

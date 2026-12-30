@@ -43,6 +43,7 @@ type SpeciesStats struct {
 	AvgFoodEaten   float64        `json:"avg_food_eaten"`
 	AvgNeurons     float64        `json:"avg_neurons"`
 	AvgConnections float64        `json:"avg_connections"`
+	AvgRecurrent   float64        `json:"avg_recurrent,omitempty"`
 	AvgVisionDeg   float64        `json:"avg_vision_deg"`
 	AvgEyeAngleDeg float64        `json:"avg_eye_angle_deg,omitempty"`
 	AvgBodySize    float64        `json:"avg_body_size"`
@@ -96,6 +97,7 @@ type LineageStats struct {
 	AvgFoodEaten   float64 `json:"avg_food_eaten"`
 	AvgNeurons     float64 `json:"avg_neurons"`
 	AvgConnections float64 `json:"avg_connections"`
+	AvgRecurrent   float64 `json:"avg_recurrent,omitempty"`
 	AvgMetabolism  float64 `json:"avg_metabolism"`
 	AvgVisionDeg   float64 `json:"avg_vision_deg"`
 	AvgEyeAngleDeg float64 `json:"avg_eye_angle_deg,omitempty"`
@@ -125,6 +127,7 @@ type Stats struct {
 	AvgNeurons       float64        `json:"avg_neurons"`
 	AvgHiddenNeurons float64        `json:"avg_hidden_neurons"`
 	AvgConnections   float64        `json:"avg_connections"`
+	AvgRecurrent     float64        `json:"avg_recurrent,omitempty"`
 	AvgHerbivory     float64        `json:"avg_herbivory"`
 	AvgCarrion       float64        `json:"avg_carrion"`
 	AvgCarnivory     float64        `json:"avg_carnivory"`
@@ -149,10 +152,11 @@ type groupAccum struct {
 	sumAge     float64
 	sumEnergy  float64
 	sumFood    float64
-	sumNeurons float64
-	sumHidden  float64
-	sumConns   float64
-	sumMetab    float64
+	sumNeurons   float64
+	sumHidden    float64
+	sumConns     float64
+	sumRecurrent float64
+	sumMetab     float64
 	sumVision   float64
 	sumEyeAngle float64
 	sumSize     float64
@@ -186,6 +190,7 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngle
 	a.sumNeurons += float64(o.Brain.NumNeurons())
 	a.sumHidden += float64(o.Brain.NumHidden())
 	a.sumConns += float64(len(o.Brain.Connections))
+	a.sumRecurrent += float64(o.Brain.NumRecurrent())
 	a.sumMetab += o.Genome.Metabolism
 	a.sumVision += visionDeg
 	a.sumEyeAngle += eyeAngleDeg
@@ -229,6 +234,7 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool, ori
 		AvgFoodEaten:   a.sumFood / c,
 		AvgNeurons:     a.sumNeurons / c,
 		AvgConnections: a.sumConns / c,
+		AvgRecurrent:   a.sumRecurrent / c,
 		AvgMetabolism:  a.sumMetab / c,
 		AvgVisionDeg:   a.sumVision / c,
 		AvgEyeAngleDeg: a.sumEyeAngle / c,
@@ -337,6 +343,7 @@ func ComputeStats(
 		s.AvgNeurons = global.sumNeurons / popF
 		s.AvgHiddenNeurons = global.sumHidden / popF
 		s.AvgConnections = global.sumConns / popF
+		s.AvgRecurrent = global.sumRecurrent / popF
 		s.AvgHerbivory = global.sumHerb / popF
 		s.AvgCarrion = global.sumCarr / popF
 		s.AvgCarnivory = global.sumCarn / popF
@@ -365,6 +372,7 @@ func ComputeStats(
 			ss.AvgFoodEaten = sa.sumFood / c
 			ss.AvgNeurons = sa.sumNeurons / c
 			ss.AvgConnections = sa.sumConns / c
+			ss.AvgRecurrent = sa.sumRecurrent / c
 			ss.AvgVisionDeg = sa.sumVision / c
 			ss.AvgEyeAngleDeg = sa.sumEyeAngle / c
 			ss.AvgBodySize = sa.sumSize / c

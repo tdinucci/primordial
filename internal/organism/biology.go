@@ -80,7 +80,10 @@ const (
 	connectionCost           = 0.00008
 	brainConnCostExponent    = 1.15    // Super-linear axonal/wiring volume cost
 	firingCostPerNeuron      = 0.00007 // Activity-dependent ATP cost proportional to |activation|
-	brainBodySizeExponent    = 0.75    // Haller's rule: smaller bodies pay higher relative neural cost
+	// Mild Haller's-rule body-size scaling: combined with basal metabolism (BodySize^1.35),
+	// relative neural burden still scales steeply as BodySize^-1.70 (smaller bodies pay more
+	// proportionally), without making moderate hidden layers prohibitive for 0.7-0.9x prey.
+	brainBodySizeExponent    = 0.35
 	eyeCostFactor            = 0.009
 	coldSizeHeatLossExponent = 0.80 // Smaller bodies chill faster when exposed (surface-area-to-volume)
 

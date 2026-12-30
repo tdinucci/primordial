@@ -267,10 +267,12 @@ func TestNaturalBrainScalingCosts(t *testing.T) {
 			doubleBrain.BrainEnergyCost(), smallBrain.BrainEnergyCost()*2.0)
 	}
 
+	// Softened Haller's rule (BodySize^-0.35): 0.75x body pays ~1.24x absolute neural ATP
+	// (~4.7x relative to basal metabolism) compared to a 1.40x body.
 	tinyBody := makeWithBrain(10, 60, 0.75)
 	largeBody := makeWithBrain(10, 60, 1.40)
-	if tinyBody.BrainEnergyCost() <= largeBody.BrainEnergyCost()*1.4 {
-		t.Fatalf("expected tiny-body brain cost (%v) >> large-body (%v)",
+	if tinyBody.BrainEnergyCost() <= largeBody.BrainEnergyCost()*1.2 {
+		t.Fatalf("expected tiny-body brain cost (%v) > 1.2x large-body (%v)",
 			tinyBody.BrainEnergyCost(), largeBody.BrainEnergyCost())
 	}
 

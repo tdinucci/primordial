@@ -42,15 +42,19 @@ const (
 	armorDistanceWeight     = 0.4
 
 	// Synapse weight and neuron bias mutation parameters (unbounded; tanh naturally saturates).
-	weightMutateRateScale = 4.0
-	weightResetChance     = 0.10
-	weightResetRange      = 2.0
-	weightMutateStdDev    = 0.30
+	// Per-synapse and per-neuron rates scale inversely with brain size (1/L budget) above a small
+	// reference size so deeper recurrent networks are not penalized by mutational meltdown.
+	weightMutateRateScale   = 3.0  // Max per-synapse multiplier for tiny brains (<= 16 synapses)
+	weightMutateBudgetScale = 48.0 // Expected weight mutations per birth = rate * 48 (~0.96 at rate=0.02)
+	weightResetChance       = 0.03
+	weightResetRange        = 2.0
+	weightMutateStdDev      = 0.30
 
-	biasMutateRateScale = 3.0
-	biasResetChance     = 0.10
-	biasResetRange      = 1.5
-	biasMutateStdDev    = 0.20
+	biasMutateRateScale   = 2.5  // Max per-neuron multiplier for tiny brains (<= 4 non-input neurons)
+	biasMutateBudgetScale = 12.0 // Expected bias mutations per birth = rate * 12 (~0.24 at rate=0.02)
+	biasResetChance       = 0.03
+	biasResetRange        = 1.5
+	biasMutateStdDev      = 0.20
 
 	// Life, morphology, and plasticity trait mutation step sizes.
 	// Positive physical quantities evolve multiplicatively (log-normal) with no artificial ceilings.
@@ -64,8 +68,15 @@ const (
 	dnaCopyNoiseFloor   = 1e-4
 	maxMutationRateProb = 1.0
 
-	learningRateStdDev = 0.005
-	forgetRateStdDev   = 0.001
+	// Plasticity rates mutate log-normally above tiny biological floors (like MutationRate)
+	// so evolution can scale learning smoothly across orders of magnitude without getting
+	// permanently trapped at a hard 0 absorbing boundary.
+	learningRateLogStd = 0.15
+	minLearningRate    = 1e-4
+	maxLearningRate    = 0.25
+	forgetRateLogStd   = 0.15
+	minForgetRate      = 1e-5
+	maxForgetRate      = 0.50
 
 	visionAngleRateScale = 2.0
 	visionAngleStdDev    = 0.22
@@ -96,23 +107,29 @@ const (
 	initColorMax   = 0.85
 
 	// Diet simplex mutation parameters.
-	dietMutateRateScale = 8.0
-	dietLargeJumpChance = 0.15
-	dietSmallStepStdDev = 0.10
-	dietLargeStepStdDev = 0.24
+	dietMutateRateScale = 3.5
+	dietLargeJumpChance = 0.08
+	dietSmallStepStdDev = 0.08
+	dietLargeStepStdDev = 0.20
 
 	// Structural brain mutation parameters: balanced add vs. size-proportional loss.
+	// removeHiddenBaseScale (0.35) is gentler than addHiddenRateScale (0.80) because deleting
+	// a hidden unit's single outgoing edge also removes it via PruneDeadHidden; the linear
+	// per-neuron term (+0.05*H) plus super-linear brain upkeep still prevents runaway bloat.
 	addConnectionRateScale     = 1.0
 	removeConnBaseScale        = 0.70
 	removeConnPerEdgeScale     = 0.015
 	minConnectionsToPrune      = 2
 	addHiddenRateScale         = 0.80
-	removeHiddenBaseScale      = 0.50
+	removeHiddenBaseScale      = 0.35
 	removeHiddenPerNeuronScale = 0.05
 	addConnectionMaxAttempts   = 16
 	newConnectionWeightRange   = 1.5
 	newHiddenBiasRange         = 0.25
 	newHiddenWeightRange       = 0.65
+	newHiddenExtraInWeight     = 0.20 // Gentle 2nd input / self-loop weight so new hidden units start as harmless integrators
+	unwiredInputExploreProb    = 0.25 // Share of new-edge mutations probing currently unwired sensory inputs
+	internalEdgeExploreProb    = 0.25 // Share of new-edge mutations wiring hidden/recurrent interneurons so loops can re-form
 )
 
 // GeneConnection defines a directed weighted synapse between two neuron indices.
@@ -420,21 +437,27 @@ func (g *Genome) ensureBiasLength() {
 }
 
 func (g *Genome) mutateWeightsAndBiases(rng *rand.Rand, numInputs int, rate float64) {
-	for i := range g.Connections {
-		if rng.Float64() < rate*weightMutateRateScale {
-			if rng.Float64() < weightResetChance {
-				g.Connections[i].Weight = randRange(rng, -weightResetRange, weightResetRange)
-			} else {
-				g.Connections[i].Weight += rng.NormFloat64() * weightMutateStdDev
+	if nConns := len(g.Connections); nConns > 0 {
+		weightProb := min(rate*weightMutateRateScale, rate*weightMutateBudgetScale/float64(nConns))
+		for i := range g.Connections {
+			if rng.Float64() < weightProb {
+				if rng.Float64() < weightResetChance {
+					g.Connections[i].Weight = randRange(rng, -weightResetRange, weightResetRange)
+				} else {
+					g.Connections[i].Weight += rng.NormFloat64() * weightMutateStdDev
+				}
 			}
 		}
 	}
-	for i := numInputs; i < g.NeuronCount; i++ {
-		if rng.Float64() < rate*biasMutateRateScale {
-			if rng.Float64() < biasResetChance {
-				g.Biases[i] = randRange(rng, -biasResetRange, biasResetRange)
-			} else {
-				g.Biases[i] += rng.NormFloat64() * biasMutateStdDev
+	if nNonInput := g.NeuronCount - numInputs; nNonInput > 0 {
+		biasProb := min(rate*biasMutateRateScale, rate*biasMutateBudgetScale/float64(nNonInput))
+		for i := numInputs; i < g.NeuronCount; i++ {
+			if rng.Float64() < biasProb {
+				if rng.Float64() < biasResetChance {
+					g.Biases[i] = randRange(rng, -biasResetRange, biasResetRange)
+				} else {
+					g.Biases[i] += rng.NormFloat64() * biasMutateStdDev
+				}
 			}
 		}
 	}
@@ -451,10 +474,18 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 		g.MutationRate = clamp(g.MutationRate*math.Exp(rng.NormFloat64()*mutationRateLogStd), dnaCopyNoiseFloor, maxMutationRateProb)
 	}
 	if rng.Float64() < rate {
-		g.LearningRate = math.Max(0, g.LearningRate+rng.NormFloat64()*learningRateStdDev)
+		lr := g.LearningRate
+		if lr < minLearningRate {
+			lr = minLearningRate
+		}
+		g.LearningRate = clamp(lr*math.Exp(rng.NormFloat64()*learningRateLogStd), minLearningRate, maxLearningRate)
 	}
 	if rng.Float64() < rate {
-		g.ForgetRate = clamp(g.ForgetRate+rng.NormFloat64()*forgetRateStdDev, 0, 1.0)
+		fr := g.ForgetRate
+		if fr < minForgetRate {
+			fr = minForgetRate
+		}
+		g.ForgetRate = clamp(fr*math.Exp(rng.NormFloat64()*forgetRateLogStd), minForgetRate, maxForgetRate)
 	}
 	if rng.Float64() < rate*visionAngleRateScale {
 		g.VisionAngle = clamp(g.VisionAngle+rng.NormFloat64()*visionAngleStdDev, 0, MaxVisionAngle)
@@ -532,9 +563,11 @@ func (g *Genome) mutateStructure(rng *rand.Rand, numInputs, numOutputs, minNeuro
 }
 
 func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, allowRecurrent bool) {
-	// Half of new-synapse mutations explore currently unwired sensory inputs so pruned
-	// channels (e.g. decay scent, pain, or red vision) can re-emerge in a single mutation.
-	if numInputs > 0 && rng.Float64() < 0.50 {
+	roll := rng.Float64()
+
+	// 1. Explore currently unwired sensory inputs (25%) so pruned channels (e.g. decay scent,
+	//    pain, or blue vision) can re-emerge in a single mutation.
+	if numInputs > 0 && roll < unwiredInputExploreProb {
 		wired := make([]bool, numInputs)
 		for _, c := range g.Connections {
 			if c.From >= 0 && c.From < numInputs {
@@ -551,37 +584,60 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 			for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 				from := unwired[rng.IntN(len(unwired))]
 				to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-				if !isAllowedSynapse(from, to, numInputs, numOutputs, allowRecurrent) {
-					continue
+				if g.tryAppendConnection(from, to, randRange(rng, -newConnectionWeightRange, newConnectionWeightRange), numInputs, numOutputs, allowRecurrent) {
+					return
 				}
-				if g.hasConnection(from, to) {
-					continue
+			}
+		}
+	}
+
+	// 2. Wire internal/recurrent pathways (25%): without this bias, the large direct input->output
+	//    space (23*3 = 69 pairs) drowns out hidden-to-hidden and recurrent self-loops once pruned.
+	hiddenStart := numInputs + numOutputs
+	hasHidden := g.NeuronCount > hiddenStart
+	if roll >= unwiredInputExploreProb && roll < unwiredInputExploreProb+internalEdgeExploreProb && (hasHidden || allowRecurrent) {
+		for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
+			var from, to int
+			if hasHidden {
+				// Pick either a hidden source (hidden->hidden/output/self) or a hidden target (any->hidden).
+				if rng.Float64() < 0.5 {
+					from = hiddenStart + rng.IntN(g.NeuronCount-hiddenStart)
+					to = numInputs + rng.IntN(g.NeuronCount-numInputs)
+				} else {
+					from = rng.IntN(g.NeuronCount)
+					to = hiddenStart + rng.IntN(g.NeuronCount-hiddenStart)
 				}
-				g.Connections = append(g.Connections, GeneConnection{
-					From:   from,
-					To:     to,
-					Weight: randRange(rng, -newConnectionWeightRange, newConnectionWeightRange),
-				})
+			} else {
+				// No hidden neurons yet, but recurrence is enabled: allow a motor output self-loop.
+				out := numInputs + rng.IntN(numOutputs)
+				from, to = out, out
+			}
+			if g.tryAppendConnection(from, to, randRange(rng, -newConnectionWeightRange, newConnectionWeightRange), numInputs, numOutputs, allowRecurrent) {
 				return
 			}
 		}
 	}
+
+	// 3. Fallback (50%): uniform random valid synapse anywhere in the network.
 	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 		from := rng.IntN(g.NeuronCount)
 		to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-		if !isAllowedSynapse(from, to, numInputs, numOutputs, allowRecurrent) {
-			continue
+		if g.tryAppendConnection(from, to, randRange(rng, -newConnectionWeightRange, newConnectionWeightRange), numInputs, numOutputs, allowRecurrent) {
+			return
 		}
-		if g.hasConnection(from, to) {
-			continue
-		}
-		g.Connections = append(g.Connections, GeneConnection{
-			From:   from,
-			To:     to,
-			Weight: randRange(rng, -newConnectionWeightRange, newConnectionWeightRange),
-		})
-		return
 	}
+}
+
+func (g *Genome) tryAppendConnection(from, to int, weight float64, numInputs, numOutputs int, allowRecurrent bool) bool {
+	if !isAllowedSynapse(from, to, numInputs, numOutputs, allowRecurrent) || g.hasConnection(from, to) {
+		return false
+	}
+	g.Connections = append(g.Connections, GeneConnection{
+		From:   from,
+		To:     to,
+		Weight: weight,
+	})
+	return true
 }
 
 func (g *Genome) addHiddenNeuron(rng *rand.Rand, numInputs, numOutputs int, allowRecurrent bool) {
@@ -602,6 +658,23 @@ func (g *Genome) addHiddenNeuron(rng *rand.Rand, numInputs, numOutputs int, allo
 		GeneConnection{From: old.From, To: newNeuron, Weight: randRange(rng, -newHiddenWeightRange, newHiddenWeightRange)},
 		GeneConnection{From: newNeuron, To: old.To, Weight: randRange(rng, -newHiddenWeightRange, newHiddenWeightRange)},
 	)
+
+	// Attach one gentle secondary incoming synapse (either another signal to combine or a
+	// weak recurrent self-loop) so the new hidden neuron can act as a real integrator/memory
+	// unit immediately rather than a redundant 1-in/1-out pass-through wire.
+	if allowRecurrent && rng.Float64() < 0.35 {
+		g.tryAppendConnection(newNeuron, newNeuron, randRange(rng, -newHiddenExtraInWeight, newHiddenExtraInWeight), numInputs, numOutputs, allowRecurrent)
+		return
+	}
+	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
+		extraFrom := rng.IntN(g.NeuronCount)
+		if extraFrom == old.From {
+			continue
+		}
+		if g.tryAppendConnection(extraFrom, newNeuron, randRange(rng, -newHiddenExtraInWeight, newHiddenExtraInWeight), numInputs, numOutputs, allowRecurrent) {
+			return
+		}
+	}
 }
 
 func (g *Genome) removeHiddenNeuron(rng *rand.Rand, numInputs, numOutputs int) {

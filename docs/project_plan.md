@@ -21,19 +21,19 @@ It starts on a laptop for quick iteration and is designed to run unattended on R
 ## 4. Core Physical & Biological Laws
 
 ### World & Climate (`internal/world`, `internal/simulation`)
-- **Toroidal 2D world** (`520×320` default) with circular terrain zones.
+- **Toroidal 2D world** (`520×320` default) with configurable circular terrain zone counts (`food_zone_count`, `safe_zone_count`, `obstacle_count`).
 - **Pulsing oases** (`FoodZones`): fertility rotates on a seasonal bloom wave and overgrazed patches recover gradually, rewarding migration across open ground.
-- **Cover zones** (`SafeZones`): block line of sight across boundaries (organisms inside the same zone can see each other), muffle emitted scent, shield from ambient cold, and calm basal metabolism.
+- **Size-graded burrows & caves** (`SafeZones`): 360° low-clearance shelters that block line of sight across boundaries (organisms inside the same zone can see each other), muffle emitted scent (`85%`), dim interior visibility (`65%`), shield from ambient cold (`85%`), calm basal metabolism (`0.55×` moving → `0.20×` resting torpor), and physically exclude bodies whose radius exceeds `0.16 × zone radius`.
 - **Rock barriers** (`Obstacles`): block movement and line of sight.
-- **4-channel chemical plumes** (`scent.go`): toroidal diffusion grids for **Chem A** (living plants), **Chem B** (carcasses), and **Chem C & D** (passive body odors blended by an evolvable `ScentProfile` gene so sum encodes proximity and ratio encodes lineage identity), sampled by Left and Right antennae.
-- **Day/night & seasons:** smooth daylight cycle and seasonal growth/temperature wave (`Spring`, `Summer`, `Autumn`, `Winter`). Warm weather decomposes carcasses faster; freezing Winter preserves them longer.
+- **4-channel chemical plumes** (`scent.go`): toroidal diffusion grids for **Chem A** (living plants), **Chem B** (rotting carcasses), and **Chem C & D** (passive body odors blended by an evolvable `ScentProfile` gene so sum encodes proximity and ratio encodes lineage identity), sampled by Left and Right antennae.
+- **Day/night, seasons & configurable biomes:** smooth daylight cycle (`25%` moonlight floor, optionally scaled by `ambient_light_scale` for twilight worlds) and seasonal growth/temperature wave (`Spring`, `Summer`, `Autumn`, `Winter`), plus optional `thermal_gradient` (`[0..1]`) creating a toroidal equator-to-pole gradient in temperature, plant growth, carcass freezing, and ground RGB reflectance.
 
 ### Minimal Organisms (`internal/organism`)
-- **Decoupled continuous traits:** Diet weights (`Herbivory`, `Carrion`, `Carnivory` summing to `1`) control digestion efficiencies and mandible bite damage. Morphology (`BodySize`, `Armor`, `Metabolism`, `VisionAngle`, `EyeAngle`, `ScentProfile`) and life/learning traits evolve independently.
-- **Two-eye binocular optics:** Each organism has two independent eyes (`VisionAngle` cone width, `EyeAngle` outward spread). Converged eyes create a forward binocular stereo zone with extended range; wide-set eyes sacrifice frontal vision for flank awareness. Ambient darkness dims retinal light intensity directly.
-- **Bite-sized foraging:** Organisms eat a mouthful per tick scaled by body size and digestive affinity, and never waste food past `MaxEnergy`. Carcasses persist across ticks (decaying slowly in energy as they rot) so scavengers can converge on decay plumes and share or contest them.
-- **Convex movement cost & shelter:** Speed maps smoothly from `0%..100%` with a steep convex energy cost. Moving slower naturally saves energy; entering cover shields from cold, muffles scent, and hides from predators.
-- **Honest combat & conserved biomass:** Mandible bites strike the nearest target inside the forward jaw cone, spend jaw-scaled energy and cooldown, and are mitigated by target `Armor` — with no hardcoded palatability, kin-protection, or free passive retaliation. Predators can finish fresh kills; aged carcasses feed scavengers.
+- **Decoupled continuous traits:** Diet weights (`Herbivory`, `Carrion`, `Carnivory` summing to `1`) control digestion efficiencies (all `<= 1.0`) and mandible bite damage. Morphology (`BodySize`, `Armor`, `Metabolism`, `VisionAngle`, `EyeAngle`) and appearance (`ColorR/G/B`, `ScentProfile`) evolve independently.
+- **Two-eye binocular optics:** Each organism has two independent eyes (`VisionAngle` cone width, `EyeAngle` outward spread). Converged eyes create a forward binocular stereo zone with extended range (`+30%`); wide-set eyes sacrifice frontal vision for flank awareness. Eyes sense raw lit RGB against warm brown Summer earth → frosty Winter terrain (and latitude snow/soil bands when `thermal_gradient > 0`).
+- **Bite-sized foraging & scavenging:** Organisms eat a mouthful per tick scaled by body size and digestive affinity (with a smooth linear proto-scavenger ramp for carrion), never wasting food past `MaxEnergy`. Fresh kills remain warm amber briefly before turning bruised violet, emitting `Chem B` decay plumes, and slowly losing energy as they rot (slower in freezing cold, faster in warmth).
+- **Convex movement cost & shelter:** Speed maps smoothly from `0%..100%` with mass-scaled convex energy burn (`BodySize^1.20 * speed^2.5`) and mild size speed drag (`BodySize^-0.20`). Moving slower naturally saves energy; entering a burrow shields from cold, muffles scent, and excludes larger predators.
+- **Honest combat & conserved biomass:** Mandible bites strike the nearest target inside the forward jaw cone, spend jaw-scaled energy and cooldown (`30t` contact / `10t` whiff), and are mitigated by concave target `Armor` (up to `55%`) — with no hardcoded palatability, kin-protection, or free passive retaliation. Predators take a conserved share on kill and can finish fresh kills; aged rotting carcasses feed scavengers.
 - **Maturity, rate-of-living lifespan, and 3 natural causes of death:** Organisms mature briefly before asexual division, age by pure metabolic wear (`BioAge += energyCost` against a `BodySize^0.55`-scaled budget with no hard chronological age cap — so energy-wise behavior earns >1-year lifespans), and die only of **Starvation**, **Predation**, or **Old Age**.
 
 ### Neural Brains (`internal/brain`, `internal/genetics`)
@@ -43,6 +43,6 @@ It starts on a laptop for quick iteration and is designed to run unattended on R
 - **Evolvable topology & unbiased Hebbian plasticity:** Mutation adds/removes connections and hidden neurons, prunes unreachable hidden neurons (`PruneDeadHidden`), and updates live weights around inherited `BaseWeights` driven purely by energy change (no hardcoded behavioral bonuses).
 
 ### Persistence & Observer (`internal/simulation/state.go`, `internal/persistence`, `cmd/observer`, `web/`)
-- Exact deterministic `Save`/`Load` (`FormatVersion: 20`, `.json` and `.json.gz`).
+- Exact deterministic `Save`/`Load` (`FormatVersion: 21`, `.json` and `.json.gz`).
 - Per-run recording in `data/runs/<exp>-<timestamp>/` (`config.json`, `meta.json`, `telemetry.jsonl`, `events.jsonl`, rolling gzipped checkpoints).
-- Live Canvas observer & Report dashboard with zoom/pan, ternary diet plot, 3-cause death breakdown, and interactive Live Brain Inspector.
+- Live Canvas observer & Report dashboard with cached run listing, run filtering/sorting, side-by-side 2-run comparison, interactive Era Breakdown Table, full-resolution zoom (`from_tick`/`to_tick`), per-niche behavioral insights, ternary diet plot, 3-cause death breakdown, and interactive Live Brain Inspector.

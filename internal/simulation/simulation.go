@@ -50,7 +50,10 @@ const (
 	nightChillWeight         = 0.35  // Diurnal share of ambientCold (Summer midnight ~0.35)
 
 	// Scent deposit, foraging, predation, plasticity, and reproduction parameters.
-	scentDepositBase         = 0.018
+	// Low resting odor (scentDepositBase) vs. strong motion trail (scentDepositSpeedScale)
+	// lets motionless prey behind obstacles fade from smell as well as sight ("freeze-stealth"),
+	// rewarding recurrent tracking in predators and state-holding in prey.
+	scentDepositBase         = 0.005
 	scentDepositSpeedScale   = 0.055
 	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
 	clusterWarmthRadius      = 8.0  // Close-proximity radius for social clustering warmth
@@ -61,7 +64,8 @@ const (
 	biteReachPadding         = 0.65          // Mandible reach beyond physical body contact
 	biteHalfConeRad          = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
 	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
-	plasticityRewardDivisor  = 10.0
+	plasticityRewardDivisor  = 10.0          // Scales RPE energy units into [-1, +1] neuromodulator range
+	plasticityBaselineAlpha  = 0.02          // ~50-tick EMA smoothing window for expected per-tick energy change
 	offspringSpawnRadiusMult = 2.05
 	offspringSpawnRearJitter = 0.60 // ±~34° behind parent's tail so newborn never spawns in front of jaws
 
@@ -141,12 +145,18 @@ func New(cfg experiment.Config) (*Engine, error) {
 	pcg := rand.NewPCG(cfg.Seed, cfg.Seed^prngStreamSalt)
 	rng := rand.New(pcg)
 
-	w := world.New(
+	w := world.NewWithOptions(
 		cfg.World.Width,
 		cfg.World.Height,
 		cfg.World.FoodDensity,
 		cfg.World.FoodEnergy,
 		cfg.World.FoodRegrowthRate,
+		world.WorldOptions{
+			FoodZoneCount:   cfg.World.FoodZoneCount,
+			SafeZoneCount:   cfg.World.SafeZoneCount,
+			ObstacleCount:   cfg.World.ObstacleCount,
+			ThermalGradient: cfg.World.ThermalGradient,
+		},
 		rng,
 	)
 
@@ -291,11 +301,22 @@ func ClimateAtTick(tick, dayCycle, seasonCycle uint64) (dayNum uint64, dayPhase,
 	return
 }
 
+// visionDaylight returns effective optical daylight after applying any world ambient_light_scale
+// (1.0 on sunlit worlds; < 1.0 on twilight/subterranean worlds).
+func (e *Engine) visionDaylight(daylight float64) float64 {
+	scale := e.cfg.World.AmbientLightScale
+	if scale <= 0 || scale >= 1.0 {
+		return clamp01(daylight)
+	}
+	return clamp01(daylight * scale)
+}
+
 // Step advances the simulation by exactly one deterministic tick.
 func (e *Engine) Step() {
 	visionRange := e.cfg.Population.VisionRange
 	maxSpeed := e.cfg.Population.MaxSpeed
 	_, _, daylight, isNight, _, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
+	visDaylight := e.visionDaylight(daylight)
 
 	// 1. Rebuild organism spatial index.
 	e.rebuildOrganismGrid()
@@ -325,13 +346,13 @@ func (e *Engine) Step() {
 
 		coverFactor := e.world.CoverFactor(o.X, o.Y)
 		clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
-		inputs := e.buildInputs(i, o, visionRange, daylight, seasonPhase, ambientCold, coverFactor, clusterWarmth)
+		localCold := e.world.LocalAmbientCold(ambientCold, o.Y)
+		inputs := e.buildInputs(i, o, visionRange, visDaylight, seasonPhase, localCold, coverFactor, clusterWarmth)
 
-		o.PrevEnergy = o.Energy
 		dx, dy := o.Step(inputs, organism.Environment{
 			MaxSpeed:      maxSpeed,
-			Daylight:      daylight,
-			AmbientCold:   ambientCold,
+			Daylight:      visDaylight,
+			AmbientCold:   localCold,
 			CoverFactor:   coverFactor,
 			ClusterWarmth: clusterWarmth,
 		})
@@ -347,6 +368,10 @@ func (e *Engine) Step() {
 		e.handlePredation(i, o)
 		e.applyLifetimePlasticity(o)
 		e.handleReproduction(o)
+		// Snapshot PrevEnergy AFTER reproduction (not before Step) so:
+		//   1. Spending energy to divide does not look like a negative surprise next tick.
+		//   2. Any predator bite taken between this turn and next turn IS captured in delta!
+		o.PrevEnergy = o.Energy
 	}
 
 	// 3. Remove dead organisms (dropping corpses), record death causes, add newborns,
@@ -497,12 +522,25 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 	o.Feed(gain)
 }
 
+// applyLifetimePlasticity drives three-factor Hebbian learning with a dopamine-like
+// reward prediction error (RPE): current net energy change minus the organism's slow
+// running baseline.
+//
+// Why baseline-centered RPE instead of raw (Energy - PrevEnergy)?
+//   - Raw delta is negative on ~95% of ticks due to routine metabolic burn, which acts as
+//     chronic anti-Hebbian punishment during normal foraging/pursuit and teaches evolution
+//     to drive LearningRate -> 0.
+//   - Subtracting AvgEnergyDelta keeps routine cruising near 0 surprise (leaving evolved
+//     instincts intact), while meals/kills produce positive bursts (+RPE) that reinforce
+//     preceding eligibility traces and predator bites/cold shocks produce negative dips (-RPE).
 func (e *Engine) applyLifetimePlasticity(o *organism.Organism) {
 	if !o.Brain.PlasticityEnabled {
 		return
 	}
 	delta := o.Energy - o.PrevEnergy
-	o.Brain.ApplyPlasticity(delta / plasticityRewardDivisor)
+	rpe := delta - o.AvgEnergyDelta
+	o.AvgEnergyDelta += plasticityBaselineAlpha * rpe
+	o.Brain.ApplyPlasticity(rpe / plasticityRewardDivisor)
 }
 
 func (e *Engine) handleReproduction(o *organism.Organism) {

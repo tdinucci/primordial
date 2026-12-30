@@ -25,11 +25,21 @@ const (
 	coverShadeFrac    = 0.65 // Shaded burrow/cave interior dims visibility by up to 65%
 )
 
-// GroundColor returns the physical ambient ground RGB reflectance for the current seasonal phase,
+// GroundColor returns the global ambient ground RGB reflectance for the current seasonal phase,
 // shifting smoothly from warm sunlit earth in mid-Summer to pale frosty terrain in mid-Winter.
 func GroundColor(seasonPhase float64) (r, g, b float64) {
+	return GroundColorAt(seasonPhase, 0, 0.5)
+}
+
+// GroundColorAt returns local physical ground RGB reflectance combining seasonal phase and any
+// spatial thermal gradient (poleFrac = 0 at warm equator, 1 at freezing poles).
+func GroundColorAt(seasonPhase, thermalGradient, poleFrac float64) (r, g, b float64) {
 	seasonWave := math.Sin((seasonPhase - seasonWavePhaseShift) * 2 * math.Pi)
-	winterFrac := clamp01((1.0 - seasonWave) * 0.5)
+	winterFrac := (1.0 - seasonWave) * 0.5
+	if thermalGradient > 0 {
+		winterFrac += thermalGradient * (poleFrac - 0.5)
+	}
+	winterFrac = clamp01(winterFrac)
 	r = summerGroundR + winterFrac*(winterGroundR-summerGroundR)
 	g = summerGroundG + winterFrac*(winterGroundG-summerGroundG)
 	b = summerGroundB + winterFrac*(winterGroundB-summerGroundB)
@@ -51,7 +61,7 @@ func (e *Engine) buildInputs(
 	// and shaded cave interiors dim incoming light further by coverShadeFrac.
 	ambientLight := organism.NightLightFloor + (1.0-organism.NightLightFloor)*clamp01(daylight)
 	localLight := clamp01(ambientLight * (1.0 - coverShadeFrac*coverFactor))
-	bgR, bgG, bgB := GroundColor(seasonPhase)
+	bgR, bgG, bgB := GroundColorAt(seasonPhase, e.world.ThermalGradient, e.world.LatitudePoleFactor(o.Y))
 	orgVision := o.VisionRange(visionRange, daylight)
 	binoVision := o.BinocularVisionRange(visionRange, daylight)
 	halfEyeCone := clamp01(o.Genome.VisionAngle/genetics.MaxVisionAngle) * genetics.MaxVisionAngle * 0.5

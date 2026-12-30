@@ -249,3 +249,44 @@ func TestBurrowApertureExclusion(t *testing.T) {
 		t.Fatalf("expected 4.5x body pushed outside large cave (dist>=28.5), got dist=%.3f cover=%.2f", dist, w.CoverFactor(x, y))
 	}
 }
+
+// Verifies custom terrain counts, toroidal thermal latitude gradients, and polar carcass preservation.
+func TestWorldOptionsAndThermalGradient(t *testing.T) {
+	rng := rand.New(rand.NewPCG(31, 41))
+	opts := WorldOptions{
+		FoodZoneCount:   4,
+		SafeZoneCount:   18,
+		ObstacleCount:   24,
+		ThermalGradient: 0.75,
+	}
+	w := NewWithOptions(200, 120, 0.0, 12, 0.0, opts, rng)
+	if len(w.FoodZones) != 4 || len(w.SafeZones) != 18 || len(w.Obstacles) != 24 {
+		t.Fatalf("unexpected zone counts: food=%d safe=%d obs=%d", len(w.FoodZones), len(w.SafeZones), len(w.Obstacles))
+	}
+
+	// Equator (y=H/2) is warmer than poles (y=0 and y=H), and y=0 wraps smoothly to y=H.
+	eqCold := w.LocalAmbientCold(0.40, 60)
+	poleTop := w.LocalAmbientCold(0.40, 0)
+	poleBot := w.LocalAmbientCold(0.40, 120)
+	if !(eqCold < 0.10 && poleTop > 0.70 && math.Abs(poleTop-poleBot) < 1e-9) {
+		t.Fatalf("unexpected latitude cold profile: eq=%.3f top=%.3f bot=%.3f", eqCold, poleTop, poleBot)
+	}
+
+	// Baseline (ThermalGradient == 0) keeps uniform cold across all latitudes.
+	wBase := New(200, 120, 0.0, 12, 0.0, rand.New(rand.NewPCG(31, 41)))
+	if wBase.LocalAmbientCold(0.40, 0) != 0.40 || wBase.LocalAmbientCold(0.40, 60) != 0.40 {
+		t.Fatalf("expected uniform cold on baseline world")
+	}
+
+	// On a thermal-gradient world, a polar carcass ages slower than an equatorial carcass.
+	w.Foods = []Food{
+		{ID: 1, X: 100, Y: 60, Energy: 50, Corpse: true}, // Equator
+		{ID: 2, X: 100, Y: 2, Energy: 50, Corpse: true},  // Pole
+	}
+	for i := 0; i < 100; i++ {
+		w.CompactAndRegrow(rng, 1.0, false, 1.0, 0.40, 0.375)
+	}
+	if len(w.Foods) != 2 || w.Foods[0].Age <= w.Foods[1].Age*2 {
+		t.Fatalf("expected equatorial carcass age (%d) >> polar carcass age (%d)", w.Foods[0].Age, w.Foods[1].Age)
+	}
+}

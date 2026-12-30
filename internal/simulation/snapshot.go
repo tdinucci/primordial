@@ -364,6 +364,7 @@ type OrganismSnapshot struct {
 	Neurons        int     `json:"neurons"`
 	Hidden         int     `json:"hidden"`
 	Connections    int     `json:"connections"`
+	Recurrent      int     `json:"recurrent,omitempty"`
 	VisionAngle    float64 `json:"vision_angle"`
 	EyeAngle       float64 `json:"eye_angle"`
 	VisionRange    float64 `json:"vision_range"`
@@ -396,9 +397,11 @@ type WorldSnapshot struct {
 	SeasonPhase       float64            `json:"season_phase"`
 	SeasonGrowth      float64            `json:"season_growth"`
 	AmbientCold       float64            `json:"ambient_cold"`
-	GroundR           float64            `json:"ground_r"`
-	GroundG           float64            `json:"ground_g"`
-	GroundB           float64            `json:"ground_b"`
+	GroundR             float64            `json:"ground_r"`
+	GroundG             float64            `json:"ground_g"`
+	GroundB             float64            `json:"ground_b"`
+	ThermalGradient     float64            `json:"thermal_gradient,omitempty"`
+	AmbientLightScale   float64            `json:"ambient_light_scale,omitempty"`
 	AvgOasisFertility float64            `json:"avg_oasis_fertility"`
 	AvgHuddleWarmth   float64            `json:"avg_huddle_warmth"`
 	Width             float64            `json:"width"`
@@ -452,11 +455,12 @@ type OrganismDetail struct {
 // Snapshot builds an immutable view of the current world state.
 func (e *Engine) Snapshot() WorldSnapshot {
 	dayNum, dayPhase, daylight, isNight, seasonName, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
+	visDaylight := e.visionDaylight(daylight)
 	groundR, groundG, groundB := GroundColor(seasonPhase)
 	orgs := make([]OrganismSnapshot, len(e.organisms))
 	inSafe := make([]bool, len(e.organisms))
 	for i, o := range e.organisms {
-		orgs[i] = e.organismToSnapshot(o, daylight)
+		orgs[i] = e.organismToSnapshot(o, visDaylight)
 		inSafe[i] = e.world.InSafeZone(o.X, o.Y)
 	}
 	foods := make([]FoodSnapshot, len(e.world.Foods))
@@ -509,9 +513,11 @@ func (e *Engine) Snapshot() WorldSnapshot {
 		SeasonPhase:       seasonPhase,
 		SeasonGrowth:      seasonGrowth,
 		AmbientCold:       ambientCold,
-		GroundR:           groundR,
-		GroundG:           groundG,
-		GroundB:           groundB,
+		GroundR:             groundR,
+		GroundG:             groundG,
+		GroundB:             groundB,
+		ThermalGradient:     e.world.ThermalGradient,
+		AmbientLightScale:   e.cfg.World.AmbientLightScale,
 		AvgOasisFertility: avgFert,
 		AvgHuddleWarmth:   avgHuddle,
 		Width:             e.world.Width,
@@ -535,6 +541,7 @@ func (e *Engine) Snapshot() WorldSnapshot {
 // InspectOrganism returns detailed genome and live neural state for a single organism ID.
 func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 	_, _, daylight, _, _, _, _, _ := e.dayAndSeason()
+	visDaylight := e.visionDaylight(daylight)
 	for idx, o := range e.organisms {
 		if o.ID == id {
 			weightsCopy := make([]float64, len(o.Brain.Connections))
@@ -563,7 +570,7 @@ func (e *Engine) InspectOrganism(id uint64) (OrganismDetail, bool) {
 				}
 			}
 			return OrganismDetail{
-				OrganismSnapshot: e.organismToSnapshot(o, daylight),
+				OrganismSnapshot: e.organismToSnapshot(o, visDaylight),
 				LineageOrigin:    origin,
 				LineageDrift:     drift,
 				NumInputs:        organism.NumInputs,
@@ -633,6 +640,7 @@ func (e *Engine) organismToSnapshot(o *organism.Organism, daylight float64) Orga
 		Neurons:        o.Brain.NumNeurons(),
 		Hidden:         o.Brain.NumHidden(),
 		Connections:    len(o.Brain.Connections),
+		Recurrent:      o.Brain.NumRecurrent(),
 		VisionAngle:    o.Genome.VisionAngle,
 		EyeAngle:       o.Genome.EyeAngle,
 		VisionRange:    o.VisionRange(e.cfg.Population.VisionRange, daylight),

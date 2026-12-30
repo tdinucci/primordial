@@ -156,10 +156,99 @@ func TestUnboundedTraitMutation(t *testing.T) {
 		if g.MutationRate < dnaCopyNoiseFloor || g.MutationRate > 1.0 {
 			t.Fatalf("step %d MutationRate out of [noiseFloor, 1]: %v", step, g.MutationRate)
 		}
-		if g.ForgetRate < 0 || g.ForgetRate > 1.0 || g.LearningRate < 0 || g.ScentProfile < 0 || g.ScentProfile > 1.0 || g.Armor < 0 || g.Armor > 1.0 ||
+		if g.ForgetRate < minForgetRate || g.ForgetRate > maxForgetRate || g.LearningRate < minLearningRate || g.LearningRate > maxLearningRate || g.ScentProfile < 0 || g.ScentProfile > 1.0 || g.Armor < 0 || g.Armor > 1.0 ||
 			g.ColorR < 0 || g.ColorR > 1.0 || g.ColorG < 0 || g.ColorG > 1.0 || g.ColorB < 0 || g.ColorB > 1.0 {
 			t.Fatalf("step %d invalid plasticity/scent/armor/color rates: lr=%v fr=%v scent=%v armor=%v rgb=(%v,%v,%v)",
 				step, g.LearningRate, g.ForgetRate, g.ScentProfile, g.Armor, g.ColorR, g.ColorG, g.ColorB)
 		}
+	}
+}
+
+// Verifies addHiddenNeuron attaches a gentle secondary input or self-loop so new hidden units
+// start as genuine signal integrators rather than redundant 1-in/1-out pass-through bypasses.
+func TestAddHiddenNeuronCreatesIntegrator(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 11))
+	g := NewInitial(1, 23, 3, 26, true, 0.05, 0.03, 320, rng)
+	beforeNeurons := g.NeuronCount
+	g.addHiddenNeuron(rng, 23, 3, true)
+	if g.NeuronCount != beforeNeurons+1 {
+		t.Fatalf("expected 1 new hidden neuron, got %d -> %d", beforeNeurons, g.NeuronCount)
+	}
+	h := beforeNeurons
+	inDeg, outDeg := 0, 0
+	for _, c := range g.Connections {
+		if c.To == h {
+			inDeg++
+		}
+		if c.From == h {
+			outDeg++
+		}
+	}
+	if inDeg < 2 || outDeg < 1 {
+		t.Fatalf("expected new hidden neuron to have inDeg >= 2 and outDeg >= 1, got in=%d out=%d", inDeg, outDeg)
+	}
+	if err := g.Validate(23, 3, true); err != nil {
+		t.Fatalf("genome invalid after addHiddenNeuron: %v", err)
+	}
+}
+
+// Verifies per-birth weight and bias mutation load stays bounded as brain size grows
+// rather than scaling linearly with connection/neuron count.
+func TestBrainMutationBudgetScalesWithSize(t *testing.T) {
+	const (
+		numInputs = 23
+		rate      = 0.02
+		trials    = 2000
+	)
+	makeGenome := func(hidden, conns int) Genome {
+		neurons := numInputs + 3 + hidden
+		biases := make([]float64, neurons)
+		edges := make([]GeneConnection, conns)
+		for i := range edges {
+			edges[i] = GeneConnection{From: i % numInputs, To: numInputs + (i % (3 + hidden)), Weight: 0.5}
+		}
+		return Genome{
+			ID:           1,
+			NeuronCount:  neurons,
+			Biases:       biases,
+			Connections:  edges,
+			MutationRate: rate,
+			Herbivory:    1.0,
+		}
+	}
+
+	measure := func(base Genome) (avgWeightMuts, avgBiasMuts float64) {
+		rng := rand.New(rand.NewPCG(42, 99))
+		wChanged, bChanged := 0, 0
+		for i := 0; i < trials; i++ {
+			c := base.Clone(uint64(i + 2))
+			c.mutateWeightsAndBiases(rng, numInputs, rate)
+			for j := range c.Connections {
+				if c.Connections[j].Weight != base.Connections[j].Weight {
+					wChanged++
+				}
+			}
+			for j := numInputs; j < c.NeuronCount; j++ {
+				if c.Biases[j] != base.Biases[j] {
+					bChanged++
+				}
+			}
+		}
+		return float64(wChanged) / trials, float64(bChanged) / trials
+	}
+
+	smallW, smallB := measure(makeGenome(0, 20))
+	largeW, largeB := measure(makeGenome(10, 60))
+
+	wantW := rate * weightMutateBudgetScale
+	if largeW < wantW*0.80 || largeW > wantW*1.20 {
+		t.Fatalf("large brain expected ~%.2f weight muts/birth, got %.2f (small=%.2f)", wantW, largeW, smallW)
+	}
+	if largeW > smallW*1.25 {
+		t.Fatalf("weight mutation load grew with brain size: small=%.2f large=%.2f", smallW, largeW)
+	}
+	wantB := rate * biasMutateBudgetScale
+	if largeB < wantB*0.75 || largeB > wantB*1.25 {
+		t.Fatalf("large brain expected ~%.2f bias muts/birth, got %.2f (small=%.2f)", wantB, largeB, smallB)
 	}
 }

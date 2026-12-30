@@ -55,6 +55,7 @@ type savedOrganism struct {
 	Energy         float64         `json:"energy"`
 	MaxEnergy      float64         `json:"max_energy"`
 	PrevEnergy     float64         `json:"prev_energy"`
+	AvgEnergyDelta float64         `json:"avg_energy_delta,omitempty"`
 	Pain           float64         `json:"pain,omitempty"`
 	Age            uint64          `json:"age"`
 	BioAge         float64         `json:"bio_age,omitempty"`
@@ -97,6 +98,7 @@ func (e *Engine) Save(path string) error {
 			Energy:         o.Energy,
 			MaxEnergy:      o.MaxEnergy,
 			PrevEnergy:     o.PrevEnergy,
+			AvgEnergyDelta: o.AvgEnergyDelta,
 			Pain:           o.Pain,
 			Age:            o.Age,
 			BioAge:         o.BioAge,
@@ -209,6 +211,7 @@ func (e *Engine) Load(path string) error {
 		maxFood = 1
 	}
 	w.MaxFood = maxFood
+	w.ThermalGradient = st.Config.World.ThermalGradient
 	w.FoodZones = st.FoodZones
 	w.SafeZones = st.SafeZones
 	w.Obstacles = st.Obstacles
@@ -251,6 +254,7 @@ func (e *Engine) Load(path string) error {
 			o.MaxBioAge = so.MaxBioAge
 		}
 		o.PrevEnergy = so.PrevEnergy
+		o.AvgEnergyDelta = so.AvgEnergyDelta
 		o.Brain.PlasticityEnabled = st.Config.Brain.PlasticityEnabled
 		o.Speed = so.Speed
 		o.Pain = so.Pain

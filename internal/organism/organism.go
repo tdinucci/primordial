@@ -171,7 +171,8 @@ type Organism struct {
 
 	Energy         float64
 	MaxEnergy      float64
-	PrevEnergy     float64 // Previous tick's energy (for reward-modulated lifetime learning)
+	PrevEnergy     float64 // Energy at end of previous turn (after reproduction), so delta captures meals, burn, AND incoming bites
+	AvgEnergyDelta float64 // Slow EMA baseline of per-tick energy delta; subtracted from delta to form dopamine-like reward prediction error (RPE)
 	Pain           float64 // [0..1] recent tissue damage signal (decays over a few ticks)
 	BiteEffort     float64 // Continuous mandible bite intensity in [0, 1] from motor output 2
 	Age            uint64

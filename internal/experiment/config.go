@@ -18,6 +18,10 @@ const (
 	defaultFoodRegrowthRate          = 0.0030
 	defaultDayCycleTicks             = 400
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
+	defaultFoodZoneCount             = 8
+	defaultSafeZoneCount             = 36
+	defaultObstacleCount             = 10
+	defaultAmbientLightScale         = 1.0
 	defaultInitialPopSize            = 800
 	defaultInitialEnergy             = 220.0
 	defaultMaxEnergy                 = 500.0
@@ -42,13 +46,18 @@ type Config struct {
 
 // WorldConfig defines 2D environment dimensions and resource dynamics.
 type WorldConfig struct {
-	Width            float64 `json:"width"`
-	Height           float64 `json:"height"`
-	FoodDensity      float64 `json:"food_density"`
-	FoodEnergy       float64 `json:"food_energy,omitempty"`
-	FoodRegrowthRate float64 `json:"food_regrowth_rate,omitempty"`
-	DayCycleTicks    uint64  `json:"day_cycle_ticks,omitempty"`
-	SeasonCycleTicks uint64  `json:"season_cycle_ticks,omitempty"`
+	Width             float64 `json:"width"`
+	Height            float64 `json:"height"`
+	FoodDensity       float64 `json:"food_density"`
+	FoodEnergy        float64 `json:"food_energy,omitempty"`
+	FoodRegrowthRate  float64 `json:"food_regrowth_rate,omitempty"`
+	DayCycleTicks     uint64  `json:"day_cycle_ticks,omitempty"`
+	SeasonCycleTicks  uint64  `json:"season_cycle_ticks,omitempty"`
+	FoodZoneCount     int     `json:"food_zone_count,omitempty"`
+	SafeZoneCount     int     `json:"safe_zone_count,omitempty"`
+	ObstacleCount     int     `json:"obstacle_count,omitempty"`
+	ThermalGradient   float64 `json:"thermal_gradient,omitempty"`
+	AmbientLightScale float64 `json:"ambient_light_scale,omitempty"`
 }
 
 // PopulationConfig defines organism counts and lifecycle bounds.
@@ -127,6 +136,18 @@ func (c *Config) ApplyDefaults() {
 	if c.World.SeasonCycleTicks == 0 {
 		c.World.SeasonCycleTicks = defaultSeasonCycleTicks
 	}
+	if c.World.FoodZoneCount == 0 {
+		c.World.FoodZoneCount = defaultFoodZoneCount
+	}
+	if c.World.SafeZoneCount == 0 {
+		c.World.SafeZoneCount = defaultSafeZoneCount
+	}
+	if c.World.ObstacleCount == 0 {
+		c.World.ObstacleCount = defaultObstacleCount
+	}
+	if c.World.AmbientLightScale == 0 {
+		c.World.AmbientLightScale = defaultAmbientLightScale
+	}
 	if c.Population.InitialEnergy <= 0 {
 		c.Population.InitialEnergy = defaultInitialEnergy
 	}
@@ -154,6 +175,15 @@ func (c Config) Validate() error {
 	}
 	if c.World.FoodDensity < 0 || c.World.FoodDensity > 1 {
 		return errors.New("world food_density must be in [0, 1]")
+	}
+	if c.World.FoodZoneCount < 0 || c.World.SafeZoneCount < 0 || c.World.ObstacleCount < 0 {
+		return errors.New("world zone and obstacle counts must be >= 0")
+	}
+	if c.World.ThermalGradient < 0 || c.World.ThermalGradient > 1 {
+		return errors.New("world thermal_gradient must be in [0, 1]")
+	}
+	if c.World.AmbientLightScale <= 0 || c.World.AmbientLightScale > 1 {
+		return errors.New("world ambient_light_scale must be in (0, 1]")
 	}
 	if c.Population.InitialSize < 0 {
 		return errors.New("population initial_size must be non-negative")

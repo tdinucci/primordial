@@ -189,6 +189,7 @@
   const lineageDataByKey = new Map();
   let recentForksCache = [];
   let brainFilter = "all";
+  let brainSpotlightRecurrent = false;
   let brainViewFrozen = false;
   let frozenBrainDetail = null;
   let frozenBrainTick = null;
@@ -782,7 +783,7 @@
     },
     brain: {
       title: "Avg Brain",
-      desc: "Mean neurons (N) and synapses/edges (E) per brain in this niche. Baseline starts at 23N (20 inputs + 3 outputs + 0 hidden).",
+      desc: "Mean neurons (N), synapses/edges (E), and 1-tick recurrent feedback/self-memory synapses (↻) per brain in this niche. Baseline starts at 26N (23 inputs + 3 outputs + 0 hidden).",
     },
     births: {
       title: "Births",
@@ -887,7 +888,9 @@
       setText(r.size, `${(sp.avg_body_size || 0).toFixed(2)}×`);
       setText(r.energy, String(Math.round(sp.avg_energy || 0)));
       setText(r.age, `${Math.round(sp.avg_age || 0).toLocaleString()}t`);
-      setText(r.brain, `${(sp.avg_neurons || 0).toFixed(1)}N · ${(sp.avg_connections || 0).toFixed(0)}E`);
+      const recAvg = sp.avg_recurrent || 0;
+      const recPart = recAvg >= 0.05 ? ` · ${recAvg.toFixed(1)}↻` : "";
+      setText(r.brain, `${(sp.avg_neurons || 0).toFixed(1)}N · ${(sp.avg_connections || 0).toFixed(0)}E${recPart}`);
       setText(r.births, sp.total_births.toLocaleString());
       setText(r.deaths, sp.total_deaths.toLocaleString());
     }
@@ -1160,8 +1163,12 @@
     if (r.tdDiet.textContent !== dietTxt) r.tdDiet.textContent = dietTxt;
     const fovStr = `${Math.round(lin.avg_vision_deg || 0)}°/±${Math.round(lin.avg_eye_angle_deg || 0)}°`;
     if (r.tdFov.textContent !== fovStr) r.tdFov.textContent = fovStr;
-    const brainStr = `${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}`;
+    const linRec = lin.avg_recurrent || 0;
+    const brainStr = linRec >= 0.05
+      ? `${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}/${linRec.toFixed(1)}↻`
+      : `${lin.avg_neurons.toFixed(0)}/${lin.avg_connections.toFixed(0)}`;
     if (r.tdBrain.textContent !== brainStr) r.tdBrain.textContent = brainStr;
+    r.tdBrain.title = `Avg ${lin.avg_neurons.toFixed(1)} neurons / ${lin.avg_connections.toFixed(1)} synapses / ${linRec.toFixed(2)} recurrent loops`;
   }
 
   function renderLineages(stats, forceReorder = false) {
@@ -1442,27 +1449,58 @@
     const sx = cw / snap.width;
     const sy = ch / snap.height;
 
-    const light = snap.daylight !== undefined ? snap.daylight : 1.0;
+    const rawLight = snap.daylight !== undefined ? snap.daylight : 1.0;
+    const lightScale = snap.ambient_light_scale > 0 && snap.ambient_light_scale < 1 ? snap.ambient_light_scale : 1.0;
+    const light = rawLight * lightScale;
     const phase = snap.day_phase !== undefined ? snap.day_phase : 0.25;
     const twilight = Math.max(0, 1 - Math.abs(light - 0.5) * 3.0);
     const ambientLight = 0.25 + 0.75 * light;
     const gR = snap.ground_r !== undefined ? snap.ground_r : 0.48;
     const gG = snap.ground_g !== undefined ? snap.ground_g : 0.33;
     const gB = snap.ground_b !== undefined ? snap.ground_b : 0.20;
+    const thermalGrad = snap.thermal_gradient || 0;
 
     // Dim the UI canvas backdrop so organisms, plants, corpses, and trails pop cleanly
     // while keeping the seasonal hue shift (rich dark earth brown -> cool slate winter frost).
     // (Physics ground reflectance in the engine is unchanged.)
     const uiGroundDim = 0.45;
-    const bgR = Math.round(Math.min(255, gR * ambientLight * uiGroundDim * 255 + twilight * 12));
-    const bgG = Math.round(Math.min(255, gG * ambientLight * uiGroundDim * 255 + twilight * 5));
-    const bgB = Math.round(Math.max(0, Math.min(255, gB * ambientLight * uiGroundDim * 255 - twilight * 3)));
-    wctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+    const groundCss = (r, g, b) => {
+      const rr = Math.round(Math.min(255, r * ambientLight * uiGroundDim * 255 + twilight * 12));
+      const gg = Math.round(Math.min(255, g * ambientLight * uiGroundDim * 255 + twilight * 5));
+      const bb = Math.round(Math.max(0, Math.min(255, b * ambientLight * uiGroundDim * 255 - twilight * 3)));
+      return `rgb(${rr}, ${gg}, ${bb})`;
+    };
+    wctx.fillStyle = groundCss(gR, gG, gB);
     wctx.fillRect(0, 0, cw, ch);
 
     wctx.save();
     wctx.translate(cam.x, cam.y);
     wctx.scale(cam.zoom, cam.zoom);
+
+    // On thermal-gradient worlds, paint the smooth toroidal equator-to-pole ground shift
+    // locked to world Y coordinates (warm brown equator at y=H/2 -> frosty poles at y=0, H).
+    if (thermalGrad > 0) {
+      const sPhase = snap.season_phase !== undefined ? snap.season_phase : 0.375;
+      const sWave = Math.sin((sPhase - 0.125) * 2 * Math.PI);
+      const baseWinter = (1.0 - sWave) * 0.5;
+      const grad = wctx.createLinearGradient(0, 0, 0, ch);
+      const stops = [
+        [0.0, 1.0],
+        [0.25, 0.5],
+        [0.5, 0.0],
+        [0.75, 0.5],
+        [1.0, 1.0],
+      ];
+      for (const [pos, pole] of stops) {
+        const wf = Math.max(0, Math.min(1, baseWinter + thermalGrad * (pole - 0.5)));
+        const r = 0.48 + wf * (0.62 - 0.48);
+        const g = 0.33 + wf * (0.67 - 0.33);
+        const b = 0.20 + wf * (0.74 - 0.20);
+        grad.addColorStop(pos, groundCss(r, g, b));
+      }
+      wctx.fillStyle = grad;
+      wctx.fillRect(0, 0, cw, ch);
+    }
 
     wctx.strokeStyle = `rgba(148, 163, 184, ${(0.07 + light * 0.04).toFixed(3)})`;
     wctx.lineWidth = 1 / cam.zoom;
@@ -2174,15 +2212,20 @@
     const hiddenSummary = hiddenTopo.numLayers > 1
       ? `${detail.hidden}H · ${hiddenTopo.numLayers}L`
       : `${detail.hidden}H`;
-    el.insTopo.textContent = `${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E`;
+    const recCount = hiddenTopo.recurrentEdges.size;
+    const recHtml = recCount > 0
+      ? ` · <span class="rec-count-tag" title="1-tick recurrent feedback and self-memory synapses">${recCount}↻</span>`
+      : ` · <span class="muted">0↻</span>`;
+    el.insTopo.innerHTML = `${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E${recHtml}`;
     const covPctIns = Math.round((detail.cover_factor || 0) * 100);
     const clusterPctIns = Math.round((detail.huddle_warmth || 0) * 100);
     const clusterText = clusterPctIns > 0 ? ` · +${clusterPctIns}% cluster` : "";
     el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}`;
 
     if (!brainViewFrozen) {
+      updateRecurrentToggleUI(recCount);
       if (el.brainModalMeta) {
-        el.brainModalMeta.textContent = `#${detail.id} ${meta.label} · ${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E`;
+        el.brainModalMeta.innerHTML = `#${detail.id} ${escHtml(meta.label)} · ${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E${recHtml}`;
       }
       renderAllBrainViews(detail);
     }
@@ -2653,12 +2696,74 @@
         title: "Action Drivers",
         desc: "The strongest signals pushing each motor output right now. Each output sums its resting Bias plus all incoming signals (input × weight), then squashes the total with tanh into [−1, +1].",
       };
+      const recSet = (layout && layout.recurrentEdges) || computeHiddenLayers(detail).recurrentEdges;
+      let recSectionHtml = "";
+      if (recSet && recSet.size > 0) {
+        const recEntries = [];
+        for (const ci of recSet) {
+          const c = conns[ci];
+          if (!c) continue;
+          const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+          const deltaW = liveW - c.weight;
+          const srcVal = states[c.from] || 0;
+          const signal = srcVal * liveW;
+          const isSelf = c.from === c.to;
+          const edgeLabel = isSelf
+            ? `${neuronDisplayName(detail, c.from, true)} ↻ (self)`
+            : `${neuronDisplayName(detail, c.from, true)} → ${neuronDisplayName(detail, c.to, true)} ↻`;
+          recEntries.push({ ci, c, liveW, deltaW, signal, isSelf, edgeLabel });
+        }
+        recEntries.sort((a, b) => Math.abs(b.signal) - Math.abs(a.signal) || Math.abs(b.liveW) - Math.abs(a.liveW));
+        const maxRecRows = view.wide ? 8 : 5;
+        const recRows = recEntries
+          .slice(0, maxRecRows)
+          .map((r) => {
+            const idle = Math.abs(r.signal) < 0.015;
+            const sigColor = idle
+              ? "#c084fc"
+              : Math.abs(r.deltaW) > 0.03
+                ? "#facc15"
+                : r.signal >= 0
+                  ? "#7dd3fc"
+                  : "#fca5a5";
+            const kindDesc = r.isSelf
+              ? "Self-memory loop feeding this neuron's previous tick back into itself (1-tick delay)."
+              : "Recurrent feedback synapse feeding a previous-tick activation backward in the network (1-tick delay).";
+            const tip = {
+              title: r.edgeLabel,
+              desc: `${kindDesc} Weight ${formatSigned(r.liveW, 2)}, live signal ${formatSigned(r.signal, 2)}. Click to pin neuron.`,
+            };
+            return `
+              <div class="brain-rec-row" data-pin-neuron="${r.c.to}"${tipAttrs(tip)}>
+                <span class="brain-rec-edge">${escHtml(r.edgeLabel)}</span>
+                <span class="brain-rec-meta mono">
+                  <span class="muted">w ${escHtml(formatSigned(r.liveW, 1))}</span>
+                  <span style="color:${sigColor};font-weight:700">${idle ? "idle" : escHtml(formatSigned(r.signal, 2))}</span>
+                </span>
+              </div>
+            `;
+          })
+          .join("");
+        const moreRec = recEntries.length > maxRecRows
+          ? `<div class="muted" style="font-size:0.65rem;padding:0.12rem 0.28rem">+${recEntries.length - maxRecRows} more recurrent loops</div>`
+          : "";
+        recSectionHtml = `
+          <div class="brain-rec-section">
+            <div class="brain-rec-head">
+              <span class="brain-detail-label">Recurrent loops (${recEntries.length}↻)</span>
+              <span class="muted mono" style="font-size:0.64rem">1-tick memory</span>
+            </div>
+            ${recRows}${moreRec}
+          </div>
+        `;
+      }
       card.innerHTML = `
         <div class="brain-detail-head">
           <span class="brain-detail-label brain-tip-label" style="margin-bottom:0"${tipAttrs(headerTip)}>Action drivers</span>
           <span class="brain-detail-badge mono" style="color:${brainViewFrozen ? "#7dd3fc" : "#64748b"}">${escHtml(modeBadge)}</span>
         </div>
         <div class="brain-summary-block" style="margin-top:0.32rem">${blocks.join("")}</div>
+        ${recSectionHtml}
       `;
       return;
     }
@@ -3279,6 +3384,16 @@
 
     const focusIdx = view.hoverIdx !== null ? view.hoverIdx : view.pinnedIdx;
     const hasFocus = focusIdx !== null && posByIdx.has(focusIdx);
+    const hasRecSpotlight = !hasFocus && brainSpotlightRecurrent && hiddenTopo.recurrentEdges.size > 0;
+    const selfLoopNodes = new Set();
+    const recurrentNodes = new Set();
+    for (const ci of hiddenTopo.recurrentEdges) {
+      const c = conns[ci];
+      if (!c) continue;
+      recurrentNodes.add(c.from);
+      recurrentNodes.add(c.to);
+      if (c.from === c.to) selfLoopNodes.add(c.from);
+    }
     const neighborSet = new Set();
     if (hasFocus) {
       neighborSet.add(focusIdx);
@@ -3286,6 +3401,8 @@
         if (c.from === focusIdx) neighborSet.add(c.to);
         if (c.to === focusIdx) neighborSet.add(c.from);
       }
+    } else if (hasRecSpotlight) {
+      for (const idx of recurrentNodes) neighborSet.add(idx);
     }
 
     // Group headers, subtle left color rail, and hover/pin row highlight.
@@ -3360,6 +3477,8 @@
     // Draw synapses (unified live-signal + blueprint view):
     //   Active wires glow cyan (+), coral (−), or gold (learned Δw);
     //   Idle wires stay muted blueprint threads and reveal their static weight on focus.
+    //   Recurrent feedback / self-memory loops are drawn on top with a soft violet halo,
+    //   crisp dashed stroke, and directional arrowhead so memory circuits stand out clearly.
     const edgeLabelsToDraw = [];
     const drawEdge = (ci, isFocusedEdge) => {
       const c = conns[ci];
@@ -3382,42 +3501,53 @@
       let width;
       if (hasFocus) {
         if (isFocusedEdge) {
-          alpha = isIdleSig ? 0.46 : 0.96;
-          width = isIdleSig ? 1.15 : 1.6 + sigMag * 2.0;
+          alpha = isIdleSig ? (isDelayed ? 0.78 : 0.46) : 0.98;
+          width = isIdleSig ? (isDelayed ? 1.65 : 1.15) : (isDelayed ? 2.0 + sigMag * 2.0 : 1.6 + sigMag * 2.0);
         } else {
-          alpha = 0.045;
+          alpha = isDelayed ? 0.14 : 0.045;
+          width = isDelayed ? 1.0 : 0.7;
+        }
+      } else if (hasRecSpotlight) {
+        if (isDelayed) {
+          alpha = isIdleSig ? 0.85 : 0.98;
+          width = isIdleSig ? 1.9 : 2.2 + sigMag * 2.0;
+        } else {
+          alpha = 0.05;
           width = 0.7;
         }
+      } else if (isDelayed) {
+        alpha = isIdleSig ? 0.62 : 0.72 + sigMag * 0.28;
+        width = isIdleSig ? 1.45 : 1.7 + sigMag * 2.1;
       } else {
         alpha = isIdleSig ? 0.16 : 0.34 + sigMag * 0.62;
         width = isIdleSig ? 0.85 : 1.1 + sigMag * 2.2;
       }
 
-      if (isIdleSig && !isFocusedEdge) {
-        ctx.strokeStyle = `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
+      let coreStroke;
+      if (isDelayed && isIdleSig) {
+        coreStroke = `rgba(216, 180, 254, ${alpha.toFixed(3)})`;
+      } else if (isIdleSig && !isFocusedEdge) {
+        coreStroke = `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
       } else if (isLearned) {
         const goldAlpha = isIdleSig ? Math.min(alpha, 0.50) : alpha;
-        ctx.strokeStyle = `rgba(250, 204, 21, ${goldAlpha.toFixed(3)})`;
+        coreStroke = `rgba(250, 204, 21, ${goldAlpha.toFixed(3)})`;
       } else if (colorSign >= 0) {
-        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+        coreStroke = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
       } else {
-        ctx.strokeStyle = `rgba(248, 113, 113, ${alpha.toFixed(3)})`;
+        coreStroke = `rgba(248, 113, 113, ${alpha.toFixed(3)})`;
       }
 
-      ctx.lineWidth = width + (isLearned && !isIdleSig ? 0.35 : 0);
-      ctx.setLineDash(isDelayed ? [4, 3] : []);
-
-      const drawArrowHead = (x, y, angle, size) => {
+      const drawArrowHead = (x, y, angle, size, fillCol) => {
         ctx.save();
         ctx.setLineDash([]);
-        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fillStyle = fillCol;
         ctx.translate(x, y);
         ctx.rotate(angle);
         ctx.beginPath();
         ctx.moveTo(size, 0);
-        ctx.lineTo(-size * 0.85, -size * 0.62);
-        ctx.lineTo(-size * 0.45, 0);
-        ctx.lineTo(-size * 0.85, size * 0.62);
+        ctx.lineTo(-size * 0.85, -size * 0.65);
+        ctx.lineTo(-size * 0.42, 0);
+        ctx.lineTo(-size * 0.85, size * 0.65);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -3436,88 +3566,130 @@
       let midY = (from.y + to.y) * 0.5;
       let arrow = null;
 
-      ctx.beginPath();
-      if (c.from === c.to) {
-        const loopR = wide ? 11 : 8;
-        ctx.arc(from.x, from.y - loopR - 2, loopR, 0, Math.PI * 2);
-        midX = from.x;
-        midY = from.y - loopR * 2 - 4;
-        arrow = { x: from.x + 1, y: from.y - loopR * 2 - 2, angle: 0 };
-      } else if (Math.abs(to.x - from.x) < 12) {
-        const bend = (to.y >= from.y ? 1 : -1) * (wide ? 32 : 20);
-        const cx1 = from.x + bend;
-        const cy1 = (from.y + to.y) * 0.5;
-        ctx.moveTo(from.x, from.y);
-        ctx.quadraticCurveTo(cx1, cy1, to.x, to.y);
-        midX = 0.25 * from.x + 0.5 * cx1 + 0.25 * to.x;
-        midY = cy1;
-        if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cx1, cy1, to.x, to.y, 0.78);
-      } else if (from.x > to.x) {
-        const dy = to.y - from.y;
-        const arch = (dy >= 0 ? -1 : 1) * (wide ? 28 : 18);
-        const cpx = (from.x + to.x) * 0.5;
-        const cpy = (from.y + to.y) * 0.5 + arch;
-        ctx.moveTo(from.x, from.y);
-        ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
-        midX = cpx;
-        midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
-        arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.78);
-      } else if (
-        from.kind === "hidden" &&
-        to.kind === "hidden" &&
-        Math.abs(to.y - from.y) < 12 &&
-        (to.layer || 0) - (from.layer || 0) >= 2
-      ) {
-        // Gentle arch for skip connections jumping across intermediate hidden layers.
-        const arch = from.y > ch * 0.5 ? (wide ? 22 : 14) : -(wide ? 22 : 14);
-        const cpx = (from.x + to.x) * 0.5;
-        const cpy = (from.y + to.y) * 0.5 + arch;
-        ctx.moveTo(from.x, from.y);
-        ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
-        midX = cpx;
-        midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
-      } else {
-        const dx = to.x - from.x;
-        const c1x = from.x + dx * 0.42;
-        const c2x = to.x - dx * 0.42;
-        ctx.moveTo(from.x, from.y);
-        ctx.bezierCurveTo(c1x, from.y, c2x, to.y, to.x, to.y);
-        const t = c.from === focusIdx ? 0.38 : 0.62;
-        const mt = 1 - t;
-        midX = mt * mt * mt * from.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * to.x;
-        midY = mt * mt * mt * from.y + 3 * mt * mt * t * from.y + 3 * mt * t * t * to.y + t * t * t * to.y;
+      const traceEdgePath = () => {
+        ctx.beginPath();
+        if (c.from === c.to) {
+          const nodeR = from.kind === "output" ? (wide ? 7.5 : 6.2) : (wide ? 6.8 : 5.5);
+          const loopR = wide ? 12 : 9;
+          const cy = from.y - nodeR - loopR + 2;
+          ctx.arc(from.x, cy, loopR, 0, Math.PI * 2);
+          midX = from.x;
+          midY = cy - loopR - 2;
+          arrow = { x: from.x + 2, y: cy - loopR, angle: 0 };
+        } else if (Math.abs(to.x - from.x) < 12) {
+          const bend = (to.y >= from.y ? 1 : -1) * (wide ? 36 : 24);
+          const cx1 = from.x + bend;
+          const cy1 = (from.y + to.y) * 0.5;
+          ctx.moveTo(from.x, from.y);
+          ctx.quadraticCurveTo(cx1, cy1, to.x, to.y);
+          midX = 0.25 * from.x + 0.5 * cx1 + 0.25 * to.x;
+          midY = cy1;
+          if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cx1, cy1, to.x, to.y, 0.72);
+        } else if (from.x > to.x) {
+          const dy = to.y - from.y;
+          const arch = (dy >= 0 ? -1 : 1) * (wide ? 34 : 22);
+          const cpx = (from.x + to.x) * 0.5;
+          const cpy = (from.y + to.y) * 0.5 + arch;
+          ctx.moveTo(from.x, from.y);
+          ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
+          midX = cpx;
+          midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
+          arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.72);
+        } else if (
+          from.kind === "hidden" &&
+          to.kind === "hidden" &&
+          Math.abs(to.y - from.y) < 12 &&
+          (to.layer || 0) - (from.layer || 0) >= 2
+        ) {
+          // Gentle arch for skip connections jumping across intermediate hidden layers.
+          const arch = from.y > ch * 0.5 ? (wide ? 22 : 14) : -(wide ? 22 : 14);
+          const cpx = (from.x + to.x) * 0.5;
+          const cpy = (from.y + to.y) * 0.5 + arch;
+          ctx.moveTo(from.x, from.y);
+          ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
+          midX = cpx;
+          midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
+          if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.72);
+        } else {
+          const dx = to.x - from.x;
+          const c1x = from.x + dx * 0.42;
+          const c2x = to.x - dx * 0.42;
+          ctx.moveTo(from.x, from.y);
+          ctx.bezierCurveTo(c1x, from.y, c2x, to.y, to.x, to.y);
+          const t = c.from === focusIdx ? 0.38 : 0.62;
+          const mt = 1 - t;
+          midX = mt * mt * mt * from.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * to.x;
+          midY = mt * mt * mt * from.y + 3 * mt * mt * t * from.y + 3 * mt * t * t * to.y + t * t * t * to.y;
+          if (isDelayed) {
+            const tx = 3 * mt * mt * (c1x - from.x) + 6 * mt * t * (c2x - c1x) + 3 * t * t * (to.x - c2x);
+            const ty = 6 * mt * t * (to.y - from.y);
+            arrow = { x: midX, y: midY, angle: Math.atan2(ty, tx) };
+          }
+        }
+      };
+
+      // Soft violet under-glow behind every recurrent feedback/memory edge so it stands out immediately.
+      if (isDelayed && (!hasFocus || isFocusedEdge)) {
+        const glowAlpha = hasRecSpotlight || isFocusedEdge ? 0.42 : 0.28;
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = `rgba(192, 132, 252, ${glowAlpha})`;
+        ctx.lineWidth = width + (wide ? 4.2 : 3.2);
+        traceEdgePath();
+        ctx.stroke();
+        ctx.restore();
       }
+
+      ctx.strokeStyle = coreStroke;
+      ctx.lineWidth = width + (isLearned && !isIdleSig ? 0.35 : 0);
+      ctx.setLineDash(isDelayed ? [5, 3] : []);
+      traceEdgePath();
       ctx.stroke();
 
       if (arrow) {
-        const arrowSize = Math.max(wide ? 4.8 : 3.8, width * 2.1);
-        drawArrowHead(arrow.x, arrow.y, arrow.angle, arrowSize);
+        const arrowSize = Math.max(wide ? 5.6 : 4.4, width * 2.15);
+        if (isDelayed && (!hasFocus || isFocusedEdge)) {
+          drawArrowHead(arrow.x, arrow.y, arrow.angle, arrowSize + 1.4, "rgba(192, 132, 252, 0.72)");
+        }
+        drawArrowHead(arrow.x, arrow.y, arrow.angle, arrowSize, coreStroke);
       }
 
-      if (isFocusedEdge && edgeLabelsToDraw.length < 12) {
+      const showPill = (isFocusedEdge || (hasRecSpotlight && isDelayed)) && edgeLabelsToDraw.length < 12;
+      if (showPill) {
+        const recPrefix = isDelayed ? "↻ " : "";
         const pillText = isIdleSig
-          ? `idle · w ${formatSigned(liveW, 1)}`
-          : `${formatSigned(signal, 2)}${isLearned ? " Δ" : ""}`;
+          ? `${recPrefix}idle · w ${formatSigned(liveW, 1)}`
+          : `${recPrefix}${formatSigned(signal, 2)}${isLearned ? " Δ" : ""}`;
         const pillColor = isIdleSig
-          ? "#94a3b8"
+          ? (isDelayed ? "#d8b4fe" : "#94a3b8")
           : isLearned
             ? "#facc15"
             : colorSign >= 0
               ? "#7dd3fc"
               : "#fca5a5";
-        edgeLabelsToDraw.push({ x: midX, y: midY, text: pillText, color: pillColor });
+        edgeLabelsToDraw.push({ x: midX, y: midY, text: pillText, color: pillColor, isDelayed });
       }
     };
 
+    // Draw feedforward edges first, then recurrent loops on top, then focused edges on top.
     for (let ci = 0; ci < conns.length; ci++) {
       const c = conns[ci];
       const isFocused = hasFocus && (c.from === focusIdx || c.to === focusIdx);
-      if (!isFocused) drawEdge(ci, false);
+      if (!isFocused && !hiddenTopo.recurrentEdges.has(ci)) drawEdge(ci, false);
+    }
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      const isFocused = hasFocus && (c.from === focusIdx || c.to === focusIdx);
+      if (!isFocused && hiddenTopo.recurrentEdges.has(ci)) drawEdge(ci, false);
     }
     if (hasFocus) {
       for (let ci = 0; ci < conns.length; ci++) {
         const c = conns[ci];
-        if (c.from === focusIdx || c.to === focusIdx) drawEdge(ci, true);
+        if ((c.from === focusIdx || c.to === focusIdx) && !hiddenTopo.recurrentEdges.has(ci)) drawEdge(ci, true);
+      }
+      for (let ci = 0; ci < conns.length; ci++) {
+        const c = conns[ci];
+        if ((c.from === focusIdx || c.to === focusIdx) && hiddenTopo.recurrentEdges.has(ci)) drawEdge(ci, true);
       }
     }
     ctx.setLineDash([]);
@@ -3530,8 +3702,9 @@
     for (const [idx, p] of posByIdx.entries()) {
       const act = Math.max(-1, Math.min(1, p.state));
       const isFocused = hasFocus && idx === focusIdx;
-      const isNeighbor = hasFocus && neighborSet.has(idx);
-      const dimmedNode = hasFocus && !isNeighbor;
+      const isNeighbor = (hasFocus || hasRecSpotlight) && neighborSet.has(idx);
+      const dimmedNode = (hasFocus || hasRecSpotlight) && !isNeighbor;
+      const isRecNode = recurrentNodes.has(idx);
 
       const r = p.kind === "output" ? (wide ? 7.5 : 6.2) : p.kind === "hidden" ? (wide ? 6.8 : 5.5) : (wide ? 5.6 : 4.8);
       const fill =
@@ -3543,9 +3716,20 @@
       if (dimmedNode) ctx.globalAlpha = 0.28;
       else if (p.kind === "input" && !p.wired && !isFocused) ctx.globalAlpha = 0.42;
 
+      if (isRecNode) {
+        ctx.save();
+        ctx.strokeStyle = hasRecSpotlight ? "rgba(216, 180, 254, 0.92)" : "rgba(192, 132, 252, 0.72)";
+        ctx.lineWidth = wide ? 1.6 : 1.3;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + (wide ? 3.8 : 3.0), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.fillStyle = fill;
-      ctx.strokeStyle = isFocused ? "#ffffff" : isNeighbor ? "#7dd3fc" : (p.wired ? "#e6edf3" : "#475569");
-      ctx.lineWidth = isFocused ? 2.2 : isNeighbor ? 1.6 : 1.1;
+      ctx.strokeStyle = isFocused ? "#ffffff" : isRecNode ? "#d8b4fe" : isNeighbor ? "#7dd3fc" : (p.wired ? "#e6edf3" : "#475569");
+      ctx.lineWidth = isFocused ? 2.2 : isRecNode || isNeighbor ? 1.6 : 1.1;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
       ctx.fill();
@@ -3596,12 +3780,14 @@
         ctx.fillStyle = action.color;
         ctx.fillText(wide ? action.label : action.short, p.x + r + 7, p.y + 7);
       } else {
-        // Hidden neuron label H1, H2...
+        // Hidden neuron label H1, H2... placed below the node when a self-loop sits above it.
         const hNum = idx - hiddenStart + 1;
+        const hasSelf = selfLoopNodes.has(idx);
         ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
-        ctx.fillStyle = isFocused ? "#ffffff" : "#94a3b8";
+        ctx.fillStyle = isFocused ? "#ffffff" : isRecNode ? "#e9d5ff" : "#94a3b8";
         ctx.textAlign = "center";
-        ctx.fillText(`H${hNum}`, p.x, p.y - r - 6);
+        const labelY = hasSelf ? p.y + r + (wide ? 10 : 8.5) : p.y - r - 6;
+        ctx.fillText(hasSelf ? `H${hNum}↻` : `H${hNum}`, p.x, labelY);
       }
       ctx.restore();
     }
@@ -3616,8 +3802,8 @@
         const pw = tw + 8;
         const ph = 14;
         ctx.fillStyle = "rgba(8, 12, 17, 0.92)";
-        ctx.strokeStyle = "rgba(71, 85, 105, 0.8)";
-        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = lbl.isDelayed ? "rgba(192, 132, 252, 0.85)" : "rgba(71, 85, 105, 0.8)";
+        ctx.lineWidth = lbl.isDelayed ? 1.0 : 0.8;
         ctx.beginPath();
         ctx.roundRect(lbl.x - pw * 0.5, lbl.y - ph * 0.5, pw, ph, 3);
         ctx.fill();
@@ -3715,6 +3901,7 @@
     frozenBrainTick = null;
     frozenOrgDied = false;
     updateBrainFreezeUI();
+    updateRecurrentToggleUI();
     if (latestOrgDetail) {
       renderAllBrainViews(latestOrgDetail);
     } else if (wasDead) {
@@ -3772,6 +3959,45 @@
 
   bindBrainCanvasInteractions(brainViews.sidebar);
   bindBrainCanvasInteractions(brainViews.modal);
+
+  function updateRecurrentToggleUI(recCount = null) {
+    let count = recCount;
+    if (count === null) {
+      const detail = activeBrainDetail();
+      count = detail ? computeHiddenLayers(detail).recurrentEdges.size : 0;
+    }
+    for (const btn of document.querySelectorAll("[data-brain-rec-toggle]")) {
+      btn.classList.toggle("active", brainSpotlightRecurrent);
+      btn.setAttribute("aria-pressed", brainSpotlightRecurrent ? "true" : "false");
+      btn.innerHTML = `<i class="brain-key-swatch mem"></i>Recurrent (${count}↻)`;
+    }
+  }
+
+  for (const btn of document.querySelectorAll("[data-brain-rec-toggle]")) {
+    btn.addEventListener("click", () => {
+      brainSpotlightRecurrent = !brainSpotlightRecurrent;
+      if (brainSpotlightRecurrent) {
+        brainViews.sidebar.pinnedIdx = null;
+        brainViews.modal.pinnedIdx = null;
+      }
+      updateRecurrentToggleUI();
+      const detail = activeBrainDetail();
+      if (detail) renderAllBrainViews(detail);
+    });
+  }
+
+  for (const view of [brainViews.sidebar, brainViews.modal]) {
+    if (!view.detailCard) continue;
+    view.detailCard.addEventListener("click", (evt) => {
+      const row = evt.target.closest("[data-pin-neuron]");
+      if (!row) return;
+      const idx = Number(row.dataset.pinNeuron);
+      if (!Number.isFinite(idx)) return;
+      view.pinnedIdx = view.pinnedIdx === idx ? null : idx;
+      const detail = activeBrainDetail();
+      if (detail) renderBrainView(view, detail);
+    });
+  }
 
   if (el.btnFreezeBrain) {
     el.btnFreezeBrain.addEventListener("click", () => setBrainViewFrozen(!brainViewFrozen));

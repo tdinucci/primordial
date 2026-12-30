@@ -1,0 +1,30 @@
+{
+  "experiment_id": "desert-oases",
+  "seed": 42,
+  "world": {
+    "width": 680,
+    "height": 420,
+    "food_density": 0.08,
+    "food_energy": 20,
+    "food_regrowth_rate": 0.0035,
+    "day_cycle_ticks": 800,
+    "food_zone_count": 4,
+    "safe_zone_count": 24,
+    "obstacle_count": 12
+  },
+  "population": {
+    "initial_size": 800
+  },
+  "evolution": {
+    "mutation_rate": 0.02
+  },
+  "brain": {
+    "initial_neurons": 26,
+    "recurrent_connections": true,
+    "plasticity_enabled": true
+  },
+  "persistence": {
+    "checkpoint_interval_seconds": 300,
+    "drive_backup_enabled": false
+  }
+}
