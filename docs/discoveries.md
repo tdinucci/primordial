@@ -452,6 +452,30 @@ Implemented targeted, physically grounded fixes without adding artificial comple
 
 ---
 
+## Case Study 16: Friendly-Fire Grazing Slaughter, Directional Pain Wiring & Proto-Scavenger Toxin Cliff
+
+- **Date:** 2026-12-30
+- **Run(s):** `exp-001-20261230-120649` (4.8y), `exp-001-20261230-123043` (9.5y), `exp-001-20261230-131502` (9.1y) vs. pre-unification `exp-001-20261230-011502` (91.0y)
+
+### Symptom & Telemetry
+After unifying active grazing (`OutputBite > 0.05`), decoupling `JawPower` from `Carnivory`, adding stateless `ChemDecay` carcass toxicity + rock-impact bruises, and introducing 4-quadrant directional pain (`Front-L`, `Front-R`, `Rear-L`, `Rear-R`) with phasic nociceptive plasticity:
+- **Positive cognitive result (`exp-001-20261230-131502`, `tick-295000`):** Directional pain went from nearly 0% wired to **`99.1%` (`Pain-FL`), `100.0%` (`Pain-FR`), and `100.0%` (`Pain-RR`)** wired across the living population, and **`100%`** of brains evolved recurrent synapses (`1.08` avg).
+- **Ecological stagnation:** Both 9-year runs (`123043`, `131502`) stayed stuck in a low-population herbivore monoculture (`pop ~250`, `predators = 0`, `scavengers = 0`, `food = 400–1,000` uneaten plants, `corpses = 90–111`, eyes collapsed forward to `0°–6°`, `hidden = 0.08–0.20`), yet logged **`4,931` and `7,390` lethal bite deaths (`prd`) — more than double starvation** despite zero predators!
+
+### Root Cause
+1. **Armed default grazing jaws caused accidental herbivore slaughter:** Herbivores evolved a constant positive `Bite` bias (`+0.57` avg) to graze plants continuously. With `baseBiteDamage = 12.0` and starter `JawPower = 0.05–0.25`, every grazing herbivore inflicted `25–46` damage whenever it brushed past a neighbor at a plant patch (`handleBite` strikes whichever cone target is closest), and killing rivals even freed up local plants (selecting `JawPower` up to `0.32` in pure herbivores in `123043`). That self-inflicted slaughter capped population at `~250` and left `400–1,000` surplus plants, eliminating the scarcity and prey density needed for predators to emerge.
+2. **Linear carcass-toxin vulnerability blocked proto-scavengers:** With linear toxin immunity (`1 - CorpseEfficiency/max`), a proto-scavenger (`Carrion = 25%`) still absorbed ~`79%` of the `ChemDecay` drain, pain, and `-0.60` nociceptive Hebbian punishment, training early scavengers *away* from the `90–110` rotting carcasses before `Carrion` could climb to `55%+`.
+
+### Resolution & Verification
+- **Gentle unarmed grazing mouths (`internal/organism/biology.go`, `internal/genetics/genome.go`):** Lowered `baseBiteDamage` (`12.0 → 2.0`), raised `jawPowerBiteDamage` (`90.0 → 100.0`, preserving `102.0` peak weapon damage at `JawPower = 1.0`), and lowered starter `JawPower` (`0.05–0.25 → 0.00–0.05`) so dense herds can graze side-by-side without accidental friendly-fire slaughter while predators and armed defenders still evolve heavy jaws when selected for.
+- **Concave carcass-toxin resistance (`internal/organism/biology.go`):** Raised `decayToxinStart` (`0.15 → 0.25`) and applied concave resistance `immunity = (CorpseEfficiency / dietEfficiencyMax)^0.45` so pure herbivores (`Carrion ≤ 5%`) still feel full rot toxicity while proto-scavengers (`Carrion = 25%`) immediately gain `>50%` resistance as a stepping stone.
+- Verified with expanded unit tests (`TestDecayToxicityAndRockImpact`, `TestRockCollisionPainInSimulation`, `TestForwardJawConeRearSpawnAndFreshCarcassFeeding`); `go test -count=1 ./...` passes across all packages.
+
+### Principle Learned
+> Decoupling physical weapons (`JawPower`) from diet requires unarmed mouths to be genuinely non-lethal (`baseBiteDamage` small) when grazing uses the same bite motor — otherwise crowded herbivores accidentally slaughter each other, suppressing carrying capacity and preventing higher trophic levels from bootstrapping.
+
+---
+
 ## Entry Template (for Future Discoveries)
 
 ```markdown

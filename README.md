@@ -61,12 +61,12 @@ go run ./cmd/primordial -config configs/baseline.json -ticks 5000 -report 500 -r
 ```
 
 ## Environment Presets
-All environments share the **exact same organism genome and 23-input / 3-output brain contract**, controlled purely by optional `world` config fields (`food_zone_count`, `safe_zone_count`, `obstacle_count`, `thermal_gradient`, `ambient_light_scale`) so worlds can run independently across devices and return to the original baseline via config alone:
+All environments share the **exact same organism genome and 26-input / 3-output brain contract**, controlled purely by optional `world` config fields (`food_zone_count`, `safe_zone_count`, `obstacle_count`, `ridge_share`, `thermal_gradient`, `ambient_light_scale`, `summer_growth_bonus`, `winter_growth_drop`, `corpse_full_rot_ticks`, `corpse_decay_ticks`) so worlds can run independently across devices and return to the original baseline via config alone:
 
-- **`configs/baseline.json`:** Original `520×320` temperate steppe (8 oases, 36 size-graded burrows/caves, 10 rocks, uniform seasonal climate).
+- **`configs/baseline.json`:** Original `520×320` temperate steppe (8 oases, 36 size-graded burrows/caves, 10 boulders & capsule rock ridges, uniform seasonal climate).
 - **`configs/tundra_gradient.json`:** `600×360` world with `thermal_gradient: 0.75` — warm brown equatorial belt (`y = H/2`) transitioning smoothly to freezing snowy poles (`y = 0, H`) with sparser polar plants and long-frozen carcasses.
-- **`configs/canyon.json`:** Rocky canyon maze with `40` line-of-sight-blocking rock barriers, `28` burrows, and `6` oases favoring recurrent memory and agile navigation.
-- **`configs/twilight.json`:** Permanent dim twilight (`ambient_light_scale: 0.30`) with `44` burrows and `22` rocks, shifting selection toward 4-channel chemoreception and scent deception.
+- **`configs/canyon.json`:** Rocky canyon maze with `40` line-of-sight- and scent-blocking rock ridges (`ridge_share: 0.65`), `28` burrows, and `6` oases favoring recurrent memory and agile navigation.
+- **`configs/twilight.json`:** Permanent dim twilight (`ambient_light_scale: 0.30`) with `44` burrows and `22` rocks/ridges (`ridge_share: 0.50`), shifting selection toward 4-channel chemoreception and scent deception.
 - **`configs/desert.json`:** Large `680×420` boom-bust desert with `4` distant high-energy oases (`food_energy: 20`), `800`-tick days, and sparse barren gaps rewarding migration and lifetime plasticity.
 
 See [docs/project_plan.md](docs/project_plan.md) for the full design and roadmap, [docs/evolvable_species_design.md](docs/evolvable_species_design.md) for how species and niches work, and [docs/discoveries.md](docs/discoveries.md) for evolutionary discoveries and case studies from past runs.
