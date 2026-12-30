@@ -19,13 +19,14 @@ const (
 
 	// CorpseDecayTicks is the accumulated decay age at which an uneaten carcass finishes decomposing.
 	// Warm corpses advance +3/tick (1,800t in Summer), slowing smoothly down to +1/tick (5,400t frozen in Winter).
-	// Fresh carcasses stay clean for CorpseFreshTicks decay units (50t in Summer, 150t in Winter),
-	// after which they transition to carrion-only rot (emitting ChemDecay and losing energy slowly until decomposing into soil nutrients).
+	// Carcasses transition continuously from freshly killed (Decay=0) to fully rotted carrion (Decay=1)
+	// over CorpseFullRotTicks decay units (~200t in Summer, ~600t in Winter), smoothly ramping ChemDecay
+	// volatiles, visual discoloration, microbial energy loss, and fresh-meat -> carrion digestibility.
 	CorpseDecayTicks       = 5400
-	CorpseFreshTicks       = 150
+	CorpseFullRotTicks     = 600
 	corpseDecayStepWarm    = 3.0
 	corpseDecayStepColdSub = 2.0
-	corpseRotEnergyDecay   = 0.0006 // Fractional energy lost per decay-unit step while rotting
+	corpseRotEnergyDecay   = 0.0006 // Fractional energy lost per decay-unit step at full rot (Decay=1)
 	foodMinRemainingEnergy = 0.1
 
 	// PlantMaxAgeTicks is how long a natural plant lasts before wilting.
@@ -99,6 +100,27 @@ type Food struct {
 	Energy float64 `json:"energy"`
 	Corpse bool    `json:"corpse,omitempty"`
 	Age    uint16  `json:"age,omitempty"`
+	Decay  float64 `json:"decay,omitempty"` // Continuous rot progress in [0, 1] for carcasses (0 = fresh, 1 = fully rotted)
+	ColorR float64 `json:"color_r,omitempty"`
+	ColorG float64 `json:"color_g,omitempty"`
+	ColorB float64 `json:"color_b,omitempty"`
+}
+
+// DecayProgress returns continuous carcass rot progress in [0, 1] (0 = freshly killed, 1 = fully rotted).
+// Natural plants always return 0.
+func (f Food) DecayProgress() float64 {
+	if !f.Corpse {
+		return 0
+	}
+	if f.Decay > 0 {
+		return clamp(f.Decay, 0, 1)
+	}
+	return clamp(float64(f.Age)/float64(CorpseFullRotTicks), 0, 1)
+}
+
+// HasColor reports whether this food item carries an explicit inherited RGB cuticle colour.
+func (f Food) HasColor() bool {
+	return f.ColorR > 0 || f.ColorG > 0 || f.ColorB > 0
 }
 
 // WorldOptions configures optional terrain counts and spatial climate gradients.
@@ -292,7 +314,7 @@ func (w *World) Delta(x1, y1, x2, y2 float64) (float64, float64) {
 	return dx, dy
 }
 
-// AddFood places a food pellet or carcass at (x, y) (wrapped to world bounds).
+// AddFood places a food pellet or generic carcass at (x, y) (wrapped to world bounds).
 func (w *World) AddFood(x, y, energy float64, corpse bool) {
 	if energy <= 0 {
 		return
@@ -304,6 +326,25 @@ func (w *World) AddFood(x, y, energy float64, corpse bool) {
 		Y:      wy,
 		Energy: energy,
 		Corpse: corpse,
+	})
+	w.NextFoodID++
+}
+
+// AddCorpse places a freshly dead carcass at (x, y) preserving the organism's physical RGB coloration.
+func (w *World) AddCorpse(x, y, energy, r, g, b float64) {
+	if energy <= 0 {
+		return
+	}
+	wx, wy := w.Wrap(x, y)
+	w.Foods = append(w.Foods, Food{
+		ID:     w.NextFoodID,
+		X:      wx,
+		Y:      wy,
+		Energy: energy,
+		Corpse: true,
+		ColorR: clamp(r, 0, 1),
+		ColorG: clamp(g, 0, 1),
+		ColorB: clamp(b, 0, 1),
 	})
 	w.NextFoodID++
 }
@@ -363,39 +404,8 @@ func (w *World) NearestFoodByKind(x, y, maxRange float64, wantCorpse bool) (idx 
 	return idx, dx, dy, dist
 }
 
-// NearestCorpse finds the closest active carcass within maxRange. When freshOnly is true,
-// only fresh carcasses (Age <= CorpseFreshTicks) are considered.
-func (w *World) NearestCorpse(x, y, maxRange float64, freshOnly bool) (idx int, dx, dy, dist float64) {
-	idx = -1
-	bestDistSq := maxRange * maxRange
-	rangeSq := bestDistSq
-
-	w.foodGrid.VisitRange(x, y, maxRange, func(i int) {
-		f := w.Foods[i]
-		if f.Energy <= 0 || !f.Corpse {
-			return
-		}
-		if freshOnly && f.Age > CorpseFreshTicks {
-			return
-		}
-		fdx, fdy := w.Delta(x, y, f.X, f.Y)
-		d2 := fdx*fdx + fdy*fdy
-		if d2 <= rangeSq && (d2 < bestDistSq || (d2 == bestDistSq && (idx < 0 || f.ID < w.Foods[idx].ID))) {
-			bestDistSq = d2
-			idx = i
-			dx = fdx
-			dy = fdy
-		}
-	})
-
-	if idx >= 0 {
-		dist = math.Sqrt(bestDistSq)
-	}
-	return idx, dx, dy, dist
-}
-
-// VisitFoodInRange invokes fn for every active plant or corpse within maxRange of (x, y).
-func (w *World) VisitFoodInRange(x, y, maxRange float64, fn func(Food)) {
+// VisitFoodIndexInRange invokes fn with the index and Food value for every active item within maxRange.
+func (w *World) VisitFoodIndexInRange(x, y, maxRange float64, fn func(idx int, f Food, dx, dy, distSq float64)) {
 	if maxRange <= 0 {
 		return
 	}
@@ -406,9 +416,17 @@ func (w *World) VisitFoodInRange(x, y, maxRange float64, fn func(Food)) {
 			return
 		}
 		fdx, fdy := w.Delta(x, y, f.X, f.Y)
-		if fdx*fdx+fdy*fdy <= rangeSq {
-			fn(f)
+		d2 := fdx*fdx + fdy*fdy
+		if d2 <= rangeSq {
+			fn(i, f, fdx, fdy, d2)
 		}
+	})
+}
+
+// VisitFoodInRange invokes fn for every active plant or corpse within maxRange of (x, y).
+func (w *World) VisitFoodInRange(x, y, maxRange float64, fn func(Food)) {
+	w.VisitFoodIndexInRange(x, y, maxRange, func(_ int, f Food, _, _, _ float64) {
+		fn(f)
 	})
 }
 
@@ -453,12 +471,12 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 				warmth = 1.0 - localCold
 			}
 			f.Age += corpseAgeStep
-			if f.Age > CorpseFreshTicks {
-				// Only rotting carcasses emit ChemDecay volatiles so fresh kill sites don't train
-				// herbivores to flee ChemB or predators to camp their own fresh kills.
-				w.DepositChemical(ChemDecay, f.X, f.Y, corpseScentMin+corpseScentWarmAdd*warmth)
-				// Rotting carcasses gradually lose energy to microbial decay (faster when warm, slower when frozen).
-				f.Energy *= math.Max(0, 1.0-corpseRotEnergyDecay*float64(corpseAgeStep))
+			f.Decay = clamp(float64(f.Age)/float64(CorpseFullRotTicks), 0, 1)
+			if f.Decay > 0 {
+				// Decay volatiles and microbial energy loss ramp smoothly with continuous rot progress
+				// (0 at fresh death -> full strength at Decay=1), faster in warmth and slower when frozen.
+				w.DepositChemical(ChemDecay, f.X, f.Y, f.Decay*(corpseScentMin+corpseScentWarmAdd*warmth))
+				f.Energy *= math.Max(0, 1.0-corpseRotEnergyDecay*f.Decay*float64(corpseAgeStep))
 			}
 			if f.Age >= CorpseDecayTicks || f.Energy <= foodMinRemainingEnergy {
 				w.enrichNearbyFoodZones(f.X, f.Y, corpseFertilityRadiusScale, corpseFertilityBonus)

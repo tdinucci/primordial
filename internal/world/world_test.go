@@ -183,26 +183,26 @@ func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 		t.Fatalf("expected final bite=18 and remaining=0, got bite=%v rem=%v", b2, w.Foods[0].Energy)
 	}
 
-	// Carcass stays at full energy and emits no ChemDecay while fresh, then emits ChemDecay and loses energy while rotting.
+	// Continuous carcass decay: fresh carcass (Age=0, Decay=0) emits faint/zero odor initially,
+	// then Decay progresses smoothly toward 1.0 as ChemDecay scent ramps up and energy decays gradually.
 	w.Foods = []Food{{ID: 2, X: 50, Y: 50, Energy: 40, Corpse: true, Age: 0}}
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 10; i++ {
 		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
-	if len(w.Foods) != 1 || math.Abs(w.Foods[0].Energy-40) > 1e-9 {
-		t.Fatalf("expected fresh carcass to keep full energy, got %+v", w.Foods)
+	earlyDecay := w.Foods[0].DecayProgress()
+	earlyScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]
+	if !(earlyDecay > 0 && earlyDecay < 0.15) {
+		t.Fatalf("expected early continuous decay in (0, 0.15), got %.3f", earlyDecay)
 	}
-	if freshScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; freshScent != 0 {
-		t.Fatalf("expected fresh carcass (Age=%d <= %d) not to emit ChemDecay, got %v", w.Foods[0].Age, CorpseFreshTicks, freshScent)
-	}
-	w.Foods[0].Age = CorpseFreshTicks
+	w.Foods[0].Age = CorpseFullRotTicks
 	for i := 0; i < 80; i++ {
 		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
-	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 0 && w.Foods[0].Energy < 35) {
-		t.Fatalf("expected rotting carcass energy to decay smoothly below 35, got %+v", w.Foods)
+	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 0 && w.Foods[0].Energy < 35) || w.Foods[0].DecayProgress() != 1.0 {
+		t.Fatalf("expected fully rotted carcass energy to decay smoothly below 35 with Decay=1, got %+v", w.Foods)
 	}
-	if rotScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; rotScent <= 0 {
-		t.Fatalf("expected rotting carcass to emit ChemDecay, got %v", rotScent)
+	if rotScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; rotScent <= earlyScent*5.0 {
+		t.Fatalf("expected fully rotted carcass ChemDecay (%.4f) >> early fresh scent (%.4f)", rotScent, earlyScent)
 	}
 }
 
@@ -212,9 +212,9 @@ func TestBurrowApertureExclusion(t *testing.T) {
 	rng := rand.New(rand.NewPCG(19, 29))
 	w := New(200, 200, 0.0, 10, 0.0, rng)
 	w.Obstacles = nil
-	smallBurrow := Zone{X: 40, Y: 50, Radius: 6.0}  // max body radius = 0.96
-	mediumDen := Zone{X: 100, Y: 50, Radius: 12.0}  // max body radius = 1.92
-	largeCave := Zone{X: 160, Y: 50, Radius: 24.0}  // max body radius = 3.84
+	smallBurrow := Zone{X: 40, Y: 50, Radius: 6.0} // max body radius = 0.96
+	mediumDen := Zone{X: 100, Y: 50, Radius: 12.0} // max body radius = 1.92
+	largeCave := Zone{X: 160, Y: 50, Radius: 24.0} // max body radius = 3.84
 	w.SafeZones = []Zone{smallBurrow, mediumDen, largeCave}
 
 	// Small prey (0.6x) fits freely into the small burrow.

@@ -132,21 +132,28 @@ func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
 		t.Fatalf("expected full speed burn (%v) >> mid-speed cruise burn (%v)", bFull, bCruise)
 	}
 
-	// Smooth diet & bite damage curves: zero at <= DietZeroFloor, tiny just above, never > 1.0.
+	// Symmetric diet efficiency curves: zero at <= DietZeroFloor, identical across H/C/P, strictly < 1.0.
 	gLow := testGenome()
 	gLow.Herbivory, gLow.Carrion, gLow.Carnivory = 0.90, 0.05, 0.05
 	oLow := New(1, 0, 1, 0, 0, 0, 0, 100, 200, gLow)
-	if oLow.BiteDamage() != 0 || oLow.CorpseEfficiency() != 0 {
-		t.Fatalf("expected 0 bite/corpse at DietZeroFloor, got bite=%v corpse=%v", oLow.BiteDamage(), oLow.CorpseEfficiency())
+	if oLow.MeatEfficiency() != 0 || oLow.CorpseEfficiency() != 0 {
+		t.Fatalf("expected 0 meat/corpse efficiency at DietZeroFloor, got meat=%v corpse=%v", oLow.MeatEfficiency(), oLow.CorpseEfficiency())
 	}
-	if oLow.PlantEfficiency() > 1.0 {
-		t.Fatalf("expected PlantEfficiency <= 1.0, got %v", oLow.PlantEfficiency())
+	if oLow.PlantEfficiency() >= 1.0 {
+		t.Fatalf("expected PlantEfficiency < 1.0, got %v", oLow.PlantEfficiency())
 	}
-	gEdge := gLow
-	gEdge.Herbivory, gEdge.Carrion, gEdge.Carnivory = 0.88, 0.06, 0.06
-	oEdge := New(2, 0, 2, 0, 0, 0, 0, 100, 200, gEdge)
-	if oEdge.BiteDamage() <= 0 || oEdge.BiteDamage() > 5.0 {
-		t.Fatalf("expected gentle continuous bite damage just above floor, got %v", oEdge.BiteDamage())
+	// BiteDamage is decoupled from Carnivory: even a pure herbivore has baseline defensive bite damage.
+	if oLow.BiteDamage() <= 0 {
+		t.Fatalf("expected physical BiteDamage > 0 even at Carnivory<=DietZeroFloor, got %v", oLow.BiteDamage())
+	}
+	// All three diet axes share the exact same efficiency curve at equal weight.
+	gSym := testGenome()
+	gSym.Herbivory, gSym.Carrion, gSym.Carnivory = 1.0/3.0, 1.0/3.0, 1.0/3.0
+	oSym := New(2, 0, 2, 0, 0, 0, 0, 100, 200, gSym)
+	if math.Abs(oSym.PlantEfficiency()-oSym.CorpseEfficiency()) > 1e-12 ||
+		math.Abs(oSym.PlantEfficiency()-oSym.MeatEfficiency()) > 1e-12 {
+		t.Fatalf("expected symmetric H/C/P efficiency curve, got H=%v C=%v P=%v",
+			oSym.PlantEfficiency(), oSym.CorpseEfficiency(), oSym.MeatEfficiency())
 	}
 }
 
@@ -245,7 +252,7 @@ func TestNaturalBrainScalingCosts(t *testing.T) {
 			Metabolism:            DefaultMetabolism,
 			ReproductionThreshold: 130,
 			VisionAngle:           math.Pi * 0.5,
-		EyeAngle:              math.Pi * 0.25,
+			EyeAngle:              math.Pi * 0.25,
 			BodySize:              bodySize,
 			Herbivory:             0.90,
 			Carrion:               0.05,
@@ -395,7 +402,7 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				Metabolism:            DefaultMetabolism,
 				ReproductionThreshold: rth,
 				VisionAngle:           math.Pi * 0.5,
-		EyeAngle:              math.Pi * 0.25,
+				EyeAngle:              math.Pi * 0.25,
 				BodySize:              sz,
 				Herbivory:             0.0,
 				Carrion:               0.0,
@@ -426,20 +433,22 @@ func TestTrophicEnergyConservation(t *testing.T) {
 				t.Fatalf("expected MeatEfficiency <= 1.0, got %v", mult)
 			}
 
-			// 3. Lethal cannibalism + scavenging/finishing the leftover corpse still loses energy.
+			// 3. Lethal cannibalism (draining reserve + chewing the dropped 100% biomass carcass) still loses energy.
 			child := New(2, 1, 1, 1, 51, 50, 0, childE, 280, predG)
 			scavG := predG
 			scavG.Carnivory, scavG.Carrion = 0.0, 1.0
 			scav := New(3, 0, 3, 0, 52, 50, 0, 100, 280, scavG)
 
-			predExtract := (child.Energy + child.PredationKillBiomass()) * pred.MeatEfficiency()
-			corpseExtract := child.CorpseEnergy(true) * scav.CorpseEfficiency()
-			if total := predExtract + corpseExtract; total >= energySpentToCreateChild {
+			predStrikeExtract := child.Energy * 0.85 * pred.MeatEfficiency()
+			childAfterKill := *child
+			childAfterKill.Energy = 0
+			corpseExtract := childAfterKill.CorpseEnergy() * scav.CorpseEfficiency()
+			if total := predStrikeExtract + corpseExtract; total >= energySpentToCreateChild {
 				t.Fatalf("sz=%v rth=%v: pred+scav extraction (%v) >= birth cost (%v)",
 					sz, rth, total, energySpentToCreateChild)
 			}
 			// Pure predator finishing its own fresh kill carcass at 0.85x meat efficiency also loses energy.
-			predFinishExtract := (child.Energy + child.PredationKillBiomass() + child.CorpseEnergy(true)) * 0.85 * pred.MeatEfficiency()
+			predFinishExtract := (child.Energy + childAfterKill.CorpseEnergy()) * 0.85 * pred.MeatEfficiency()
 			if predFinishExtract >= energySpentToCreateChild {
 				t.Fatalf("sz=%v rth=%v: pred kill+finish fresh carcass (%v) >= birth cost (%v)",
 					sz, rth, predFinishExtract, energySpentToCreateChild)
@@ -447,7 +456,7 @@ func TestTrophicEnergyConservation(t *testing.T) {
 
 			// 4. Starved baby corpse-farming by a pure scavenger loses energy.
 			child.Energy = 0
-			naturalExtract := child.CorpseEnergy(false) * scav.CorpseEfficiency()
+			naturalExtract := child.CorpseEnergy() * scav.CorpseEfficiency()
 			if naturalExtract >= energySpentToCreateChild {
 				t.Fatalf("sz=%v rth=%v: starved corpse extraction (%v) >= birth cost (%v)",
 					sz, rth, naturalExtract, energySpentToCreateChild)
@@ -476,7 +485,7 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 	if armBio <= softBio*1.3 {
 		t.Fatalf("expected armored biomass (%v) >> soft biomass (%v)", armBio, softBio)
 	}
-	if (fullBio - midBio) <= (midBio - softBio)*1.5 {
+	if (fullBio - midBio) <= (midBio-softBio)*1.5 {
 		t.Fatalf("expected convex armor biomass burden (upper half=%.2f <= 1.5x lower half=%.2f)",
 			fullBio-midBio, midBio-softBio)
 	}
@@ -523,19 +532,58 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 		t.Fatalf("expected heavy armor resting basal burn (%.5f) > soft resting burn (%.5f)", armRestBurn, softRestBurn)
 	}
 
-	// 4. Bite energy cost scales with jaw power so tiny proto-jaws don't pay full apex-predator cost.
-	protoG := testGenome()
-	protoG.Herbivory, protoG.Carrion, protoG.Carnivory = 0.85, 0.05, 0.10
+	// 4. Bite energy cost scales with physical JawPower (not diet) so light grazing mouths pay far less than heavy apex jaws.
+	lightG := testGenome()
+	lightG.JawPower = 0.0
 	apexG := testGenome()
-	apexG.Herbivory, apexG.Carrion, apexG.Carnivory = 0.0, 0.0, 1.0
-	proto := New(5, 0, 5, 0, 50, 50, 0, 100, 280, protoG)
+	apexG.JawPower = 1.0
+	light := New(5, 0, 5, 0, 50, 50, 0, 100, 280, lightG)
 	apex := New(6, 0, 6, 0, 50, 50, 0, 100, 280, apexG)
-	proto.PayBiteCost(1.0)
+	light.PayBiteCost(1.0)
 	apex.PayBiteCost(1.0)
-	protoCost := 100 - proto.Energy
+	lightCost := 100 - light.Energy
 	apexCost := 100 - apex.Energy
-	if !(protoCost > 0 && apexCost > protoCost*10.0) {
-		t.Fatalf("expected proto-jaw bite cost (%.5f) << apex bite cost (%.5f)", protoCost, apexCost)
+	if !(lightCost > 0 && apexCost > lightCost*6.0) {
+		t.Fatalf("expected light-mouth bite cost (%.5f) << heavy-jaw bite cost (%.5f)", lightCost, apexCost)
+	}
+}
+
+// Verifies unified continuous traits: JawPower (biomass/damage decoupled from diet),
+// Insulation (cold shield vs. Summer overheating stress), and SmellGain (continuous upkeep).
+func TestUnifiedTraitsJawInsulationSmell(t *testing.T) {
+	// 1. Insulation shields freezing cold drain but imposes overheating stress in hot Summer sun.
+	bareG := testGenome()
+	bareG.Insulation = 0.0
+	bareG.Armor = 0.0
+	furG := testGenome()
+	furG.Insulation = 0.9
+	furG.Armor = 0.0
+	bare := New(1, 0, 1, 0, 50, 50, 0, 200, 280, bareG)
+	fur := New(2, 0, 2, 0, 50, 50, 0, 200, 280, furG)
+
+	coldEnv := Environment{MaxSpeed: 2.0, Daylight: 0.0, AmbientCold: 1.0}
+	hotEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.0}
+	if fur.tickEnergyCost(0.5, coldEnv) >= bare.tickEnergyCost(0.5, coldEnv)*0.85 {
+		t.Fatalf("expected insulated coat to significantly cut freezing burn: fur=%.5f bare=%.5f",
+			fur.tickEnergyCost(0.5, coldEnv), bare.tickEnergyCost(0.5, coldEnv))
+	}
+	if fur.tickEnergyCost(0.8, hotEnv) <= bare.tickEnergyCost(0.8, hotEnv)*1.25 {
+		t.Fatalf("expected heavy insulation to suffer overheating burn in hot sun: fur=%.5f bare=%.5f",
+			fur.tickEnergyCost(0.8, hotEnv), bare.tickEnergyCost(0.8, hotEnv))
+	}
+
+	// 2. SmellGain pays continuous super-linear upkeep (symmetric with VisionAngle eye cost).
+	noSmellG := testGenome()
+	noSmellG.SmellGain = 0.0
+	baseSmellG := testGenome()
+	baseSmellG.SmellGain = 1.0
+	highSmellG := testGenome()
+	highSmellG.SmellGain = genetics.MaxSmellGain
+	c0 := New(3, 0, 3, 0, 0, 0, 0, 200, 280, noSmellG).tickEnergyCost(0, hotEnv)
+	c1 := New(4, 0, 4, 0, 0, 0, 0, 200, 280, baseSmellG).tickEnergyCost(0, hotEnv)
+	c2 := New(5, 0, 5, 0, 0, 0, 0, 200, 280, highSmellG).tickEnergyCost(0, hotEnv)
+	if !(c1 > c0 && (c2-c1) > (c1-c0)*1.3) {
+		t.Fatalf("expected super-linear SmellGain upkeep: c0=%.5f c1=%.5f c2=%.5f", c0, c1, c2)
 	}
 }
 

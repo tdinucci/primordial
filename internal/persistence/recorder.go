@@ -94,9 +94,9 @@ type RunMeta struct {
 // Legacy fields (weather, climate_growth, danger/illness) remain optional for reading older runs.
 type TelemetryRow struct {
 	simulation.TelemetrySample
-	Weather            string  `json:"weather,omitempty"`
-	WeatherFactor      float64 `json:"weather_factor,omitempty"`
-	ClimateGrowth      float64 `json:"climate_growth,omitempty"`
+	Weather             string  `json:"weather,omitempty"`
+	WeatherFactor       float64 `json:"weather_factor,omitempty"`
+	ClimateGrowth       float64 `json:"climate_growth,omitempty"`
 	BirthsDelta         uint64  `json:"births"`
 	DeathsStarveDelta   uint64  `json:"deaths_starve"`
 	DeathsOldAgeDelta   uint64  `json:"deaths_old_age"`

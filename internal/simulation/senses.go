@@ -15,15 +15,29 @@ const (
 	summerGroundR, summerGroundG, summerGroundB = 0.48, 0.33, 0.20 // Warm sunlit earth brown in Summer
 	winterGroundR, winterGroundG, winterGroundB = 0.62, 0.67, 0.74 // Pale frosty blue-gray terrain in Winter
 
-	plantColorR, plantColorG, plantColorB                = 0.14, 0.92, 0.22 // Bright green foliage
-	freshCorpseColorR, freshCorpseColorG, freshCorpseColorB = 0.78, 0.64, 0.12 // Warm ochre-amber fresh carcass
+	plantColorR, plantColorG, plantColorB                         = 0.14, 0.92, 0.22 // Bright green foliage
+	freshCorpseColorR, freshCorpseColorG, freshCorpseColorB       = 0.78, 0.64, 0.12 // Warm ochre-amber fresh carcass
 	rottingCorpseColorR, rottingCorpseColorG, rottingCorpseColorB = 0.34, 0.26, 0.58 // Cool bruised violet-slate rotting carrion (distinct from plants and red-avoided threats)
-	coverColorR, coverColorG, coverColorB                = 0.04, 0.05, 0.08 // Dark shadowed cave/burrow mouth (negative contrast in daylight)
-	rockColorR, rockColorG, rockColorB       = 0.58, 0.60, 0.63 // Neutral pale stone barrier
+	coverColorR, coverColorG, coverColorB                         = 0.04, 0.05, 0.08 // Dark shadowed cave/burrow mouth (negative contrast in daylight)
+	rockColorR, rockColorG, rockColorB                            = 0.58, 0.60, 0.63 // Neutral pale stone barrier
 
 	zoneInnerSkipFrac = 0.50 // Skip projecting a zone's rim when already deep inside it
 	coverShadeFrac    = 0.65 // Shaded burrow/cave interior dims visibility by up to 65%
 )
+
+// CorpseColor returns the physical RGB reflectance of a carcass, blending smoothly from the dead
+// organism's inherited cuticle colour (or warm ochre fallback) toward bruised violet-slate as Decay -> 1.
+func CorpseColor(f world.Food) (r, g, b float64) {
+	baseR, baseG, baseB := freshCorpseColorR, freshCorpseColorG, freshCorpseColorB
+	if f.HasColor() {
+		baseR, baseG, baseB = f.ColorR, f.ColorG, f.ColorB
+	}
+	decay := f.DecayProgress()
+	r = baseR + decay*(rottingCorpseColorR-baseR)
+	g = baseG + decay*(rottingCorpseColorG-baseG)
+	b = baseB + decay*(rottingCorpseColorB-baseB)
+	return clamp01(r), clamp01(g), clamp01(b)
+}
 
 // GroundColor returns the global ambient ground RGB reflectance for the current seasonal phase,
 // shifting smoothly from warm sunlit earth in mid-Summer to pale frosty terrain in mid-Winter.
@@ -73,16 +87,17 @@ func (e *Engine) buildInputs(
 		inputs[organism.InputEyeBlueStart+s] = eyeB[s]
 	}
 
-	// 2. Left & right antennae: 4 raw chemical plumes (no diet-specific gain boosts).
+	// 2. Left & right antennae: 4 raw chemical plumes scaled uniformly by evolvable SmellGain.
 	left, right := e.world.SenseAntennae(o.X, o.Y, o.Heading)
-	inputs[organism.InputChemALeft] = clamp01(left[world.ChemPlant])
-	inputs[organism.InputChemARight] = clamp01(right[world.ChemPlant])
-	inputs[organism.InputChemBLeft] = clamp01(left[world.ChemDecay])
-	inputs[organism.InputChemBRight] = clamp01(right[world.ChemDecay])
-	inputs[organism.InputChemCLeft] = clamp01(left[world.ChemCuticle1])
-	inputs[organism.InputChemCRight] = clamp01(right[world.ChemCuticle1])
-	inputs[organism.InputChemDLeft] = clamp01(left[world.ChemCuticle2])
-	inputs[organism.InputChemDRight] = clamp01(right[world.ChemCuticle2])
+	smellGain := o.SmellSensitivity()
+	inputs[organism.InputChemALeft] = clamp01(left[world.ChemPlant] * smellGain)
+	inputs[organism.InputChemARight] = clamp01(right[world.ChemPlant] * smellGain)
+	inputs[organism.InputChemBLeft] = clamp01(left[world.ChemDecay] * smellGain)
+	inputs[organism.InputChemBRight] = clamp01(right[world.ChemDecay] * smellGain)
+	inputs[organism.InputChemCLeft] = clamp01(left[world.ChemCuticle1] * smellGain)
+	inputs[organism.InputChemCRight] = clamp01(right[world.ChemCuticle1] * smellGain)
+	inputs[organism.InputChemDLeft] = clamp01(left[world.ChemCuticle2] * smellGain)
+	inputs[organism.InputChemDRight] = clamp01(right[world.ChemCuticle2] * smellGain)
 
 	// 3. Internal & local body sensations.
 	feltCold := clamp01(ambientCold * (1.0 - clusterWarmth) * (1.0 - organism.CoverColdShieldMax*coverFactor))
@@ -186,11 +201,7 @@ func (e *Engine) senseCompoundEye(
 		}
 		r, g, b := plantColorR, plantColorG, plantColorB
 		if f.Corpse {
-			if f.Age > world.CorpseFreshTicks {
-				r, g, b = rottingCorpseColorR, rottingCorpseColorG, rottingCorpseColorB
-			} else {
-				r, g, b = freshCorpseColorR, freshCorpseColorG, freshCorpseColorB
-			}
+			r, g, b = CorpseColor(f)
 		}
 		if secL >= 0 {
 			recordHit(secL, dist, effRange, r, g, b)

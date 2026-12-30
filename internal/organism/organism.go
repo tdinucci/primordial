@@ -38,7 +38,7 @@ const (
 const (
 	OutputMove = 0 // [-1..+1]: -1 = stop/rest, +1 = full speed (convex energy cost)
 	OutputTurn = 1 // [-1..+1]: -1 = turn left (CCW), +1 = turn right (CW)
-	OutputBite = 2 // [0..+1]: continuous mandible bite effort
+	OutputBite = 2 // [0..+1]: continuous mouth/mandible bite effort (grazing, scavenging, and predation)
 	NumOutputs = 3
 )
 
@@ -95,6 +95,7 @@ const (
 	BiteWhiffCooldownTicks = 10
 	BiteEnergyCost         = 0.10
 	BiteWhiffCostFrac      = 0.25
+	GrazeBiteEnergyCost    = 0.006 // Base mouth/jaw muscular cost per tick at effort=1.0, BodySize=1.0
 )
 
 // Niche is a derived ecological label computed purely from an organism's continuous diet genes.

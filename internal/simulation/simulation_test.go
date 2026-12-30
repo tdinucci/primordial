@@ -275,12 +275,13 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 	eng.organisms = eng.organisms[:1]
 	eng.rebuildOrganismGrid()
 
-	// 7b. Fresh vs. rotting carcass visual contrast: rotting carrion shifts from warm ochre
-	//     to cool bruised violet-slate (higher blue, lower red/green).
-	eng.world.Foods = []world.Food{{ID: 10, X: 56, Y: 50, Energy: 40, Corpse: true, Age: 10}}
+	// 7b. Continuous carcass color decay: fresh carcass inherits dead body color (or warm ochre fallback)
+	//     and fades smoothly toward cool bruised violet-slate as Decay -> 1.
+	eng.world.Foods = []world.Food{{ID: 10, X: 56, Y: 50, Energy: 40, Corpse: true, Age: 0, Decay: 0}}
 	eng.world.RebuildFoodIndex()
 	inpFresh := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
-	eng.world.Foods[0].Age = world.CorpseFreshTicks + 50
+	eng.world.Foods[0].Age = world.CorpseFullRotTicks
+	eng.world.Foods[0].Decay = 1.0
 	inpRot := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
 	if !(inpRot[organism.InputEyeBlueStart+1] > inpFresh[organism.InputEyeBlueStart+1]+0.20 &&
 		inpRot[organism.InputEyeRedStart+1] < inpFresh[organism.InputEyeRedStart+1]-0.20) {
@@ -336,6 +337,7 @@ func TestCannibalismCannotGenerateFreeEnergy(t *testing.T) {
 		o.Genome.Herbivory = 0
 		o.Genome.Carrion = 0
 		o.Genome.Carnivory = 1.0
+		o.Genome.JawPower = 1.0
 		o.Genome.BodySize = 1.35
 		o.Genome.NormalizeDiet()
 		if len(o.Genome.Biases) >= organism.NumInputs+organism.NumOutputs {
@@ -400,18 +402,27 @@ func TestBiteSizedForagingAndScavengerCarcassPersistence(t *testing.T) {
 	herb.Genome.BodySize = 1.0
 	herb.X, herb.Y = 40, 40
 	herb.Energy = 100
+	herb.BiteEffort = 1.0
 
 	scav := eng.organisms[1]
 	scav.Genome.Herbivory, scav.Genome.Carrion, scav.Genome.Carnivory = 0.05, 0.90, 0.05
 	scav.Genome.BodySize = 1.0
 	scav.X, scav.Y = 40, 40
 	scav.Energy = 100
+	scav.BiteEffort = 1.0
 
-	// Place a 50-energy aged carcass at (40, 40).
+	// Place a 50-energy fully rotted carcass at (40, 40).
 	eng.world.Foods = append(eng.world.Foods, world.Food{
-		ID: 1, X: 40.0, Y: 40.0, Energy: 50, Corpse: true, Age: world.CorpseFreshTicks + 100,
+		ID: 1, X: 40.0, Y: 40.0, Energy: 50, Corpse: true, Age: world.CorpseFullRotTicks, Decay: 1.0,
 	})
 	eng.world.RebuildFoodIndex()
+
+	// Herbivore with mouth closed (BiteEffort=0) does not graze/scavenge passively.
+	herb.BiteEffort = 0
+	if eng.handleForaging(herb) || eng.world.Foods[0].Energy != 50.0 {
+		t.Fatalf("expected closed-mouth organism not to eat passively, remaining=%.2f", eng.world.Foods[0].Energy)
+	}
+	herb.BiteEffort = 1.0
 
 	// Herbivore with tiny Carrion affinity (C=0.10) takes a partial nibble (< half a full bite), leaving the bulk intact.
 	eng.handleForaging(herb)
@@ -425,6 +436,7 @@ func TestBiteSizedForagingAndScavengerCarcassPersistence(t *testing.T) {
 	proto.Genome.BodySize = 1.0
 	proto.X, proto.Y = 40, 40
 	proto.Energy = 100
+	proto.BiteEffort = 1.0
 	remBeforeProto := eng.world.Foods[0].Energy
 	eng.handleForaging(proto)
 	protoTaken := remBeforeProto - eng.world.Foods[0].Energy
@@ -502,12 +514,12 @@ func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
 		t.Fatalf("expected lethal bite to leave 1 fresh carcass, got %+v", eng.world.Foods)
 	}
 
-	// 2. Predator can finish eating the fresh carcass (Age <= CorpseFreshTicks) even when a closer
-	//    rotting carcass is also nearby; pure predator ignores rotten carcasses.
+	// 2. Predator can finish eating the fresh carcass (Decay=0) while ignoring fully rotted ones (Decay=1),
+	//    and the dropped carcass preserves 100% of the victim's conserved structural biomass and body color.
 	pred.X, pred.Y = eng.world.Foods[0].X, eng.world.Foods[0].Y
 	pred.Energy = 100
 	eng.world.Foods = append(eng.world.Foods, world.Food{
-		ID: 999, X: pred.X, Y: pred.Y, Energy: 30, Corpse: true, Age: world.CorpseFreshTicks + 200,
+		ID: 999, X: pred.X, Y: pred.Y, Energy: 30, Corpse: true, Age: world.CorpseFullRotTicks, Decay: 1.0,
 	})
 	eng.world.RebuildFoodIndex()
 
@@ -674,8 +686,8 @@ func TestLineageOriginForkReasonsDriftAndEstablishment(t *testing.T) {
 	// 3. Combined trait-triggered fork (diet < 0.40, combined >= 0.58) records trigger="traits".
 	traitChild := organism.New(101, parent.ID, parent.LineageID, 1, 52, 50, 0, 120, cfg.Population.MaxEnergy, parent.Genome.Clone(101))
 	traitChild.Genome.Herbivory, traitChild.Genome.Carrion, traitChild.Genome.Carnivory = 0.65, 0.25, 0.10 // L1 = 0.30 < 0.40
-	traitChild.Genome.BodySize = 1.65                                                                       // 0.5*ln(1.65) ≈ 0.25
-	traitChild.Genome.Armor = 0.45                                                                          // 0.4*0.40 = 0.16 -> total ≈ 0.71 >= 0.58
+	traitChild.Genome.BodySize = 1.65                                                                      // 0.5*ln(1.65) ≈ 0.25
+	traitChild.Genome.Armor = 0.45                                                                         // 0.4*0.40 = 0.16 -> total ≈ 0.71 >= 0.58
 	eng.tick = 300
 	eng.maybeForkLineage(traitChild)
 	if traitChild.LineageID != traitChild.ID {
@@ -862,10 +874,10 @@ func TestBiomeConfigsAndLocalEnvironmentPhysics(t *testing.T) {
 }
 
 // Verifies dopamine-style baseline-centered RPE plasticity:
-//   1. Steady cruising converges AvgEnergyDelta to routine burn so RPE -> ~0 instead of chronically eroding weights.
-//   2. A meal produces a positive RPE burst that strengthens the active synapse.
-//   3. A predator bite taken between turns IS observed in delta and delivers a negative RPE dip.
-//   4. Spending energy to reproduce does NOT trigger a false negative RPE penalty on the following tick.
+//  1. Steady cruising converges AvgEnergyDelta to routine burn so RPE -> ~0 instead of chronically eroding weights.
+//  2. A meal produces a positive RPE burst that strengthens the active synapse.
+//  3. A predator bite taken between turns IS observed in delta and delivers a negative RPE dip.
+//  4. Spending energy to reproduce does NOT trigger a false negative RPE penalty on the following tick.
 func TestRPEPlasticityAndBitePunishment(t *testing.T) {
 	cfg := experiment.DefaultConfig()
 	cfg.World.Width = 100
@@ -961,5 +973,214 @@ func TestRPEPlasticityAndBitePunishment(t *testing.T) {
 	}
 	if math.Abs(o.PrevEnergy-o.Energy) > 1e-9 {
 		t.Fatalf("expected PrevEnergy (%.2f) to equal post-reproduction Energy (%.2f)", o.PrevEnergy, o.Energy)
+	}
+}
+
+// Verifies per-niche brain & plasticity metrics (recurrent, plastic_delta, learning_rate)
+// are recorded accurately in TelemetrySample().NicheTraits and Snapshot().Stats.Species.
+func TestPerNicheBrainAndPlasticityTelemetry(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.Population.InitialSize = 2
+	cfg.Brain.RecurrentConnections = true
+	cfg.Brain.PlasticityEnabled = true
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+	eng.world.RebuildFoodIndex()
+
+	// Organism 0: pure herbivore with 1 hidden unit, 2 recurrent edges, LR=0.004, small plastic delta.
+	gh := eng.organisms[0].Genome.Clone(1)
+	gh.Herbivory, gh.Carrion, gh.Carnivory = 1.0, 0.0, 0.0
+	gh.LearningRate = 0.004
+	gh.NeuronCount = organism.NumInputs + organism.NumOutputs + 1
+	gh.Biases = make([]float64, gh.NeuronCount)
+	h0 := organism.NumInputs + organism.NumOutputs
+	gh.Connections = []genetics.GeneConnection{
+		{From: organism.InputEnergy, To: h0, Weight: 0.5},
+		{From: h0, To: h0, Weight: 0.4}, // recurrent self-loop
+		{From: h0, To: organism.NumInputs + organism.OutputMove, Weight: 0.8},
+	}
+	oh := organism.New(1, 0, 1, 0, 20, 20, 0, 200, cfg.Population.MaxEnergy, gh)
+	oh.Brain.Connections[0].Weight += 0.03 // mean delta = 0.03 / 3 = 0.01
+
+	// Organism 1: pure predator with 0 recurrent edges, LR=0.020, large plastic delta.
+	gp := eng.organisms[1].Genome.Clone(2)
+	gp.Herbivory, gp.Carrion, gp.Carnivory = 0.0, 0.0, 1.0
+	gp.LearningRate = 0.020
+	gp.NeuronCount = organism.NumInputs + organism.NumOutputs
+	gp.Biases = make([]float64, gp.NeuronCount)
+	gp.Connections = []genetics.GeneConnection{
+		{From: organism.InputEnergy, To: organism.NumInputs + organism.OutputBite, Weight: 1.0},
+	}
+	op := organism.New(2, 0, 2, 0, 80, 80, 0, 200, cfg.Population.MaxEnergy, gp)
+	op.Brain.Connections[0].Weight += 0.20 // mean delta = 0.20
+
+	eng.organisms[0] = oh
+	eng.organisms[1] = op
+
+	ts := eng.TelemetrySample()
+	ht, okH := ts.NicheTraits["herbivore"]
+	pt, okP := ts.NicheTraits["predator"]
+	if !okH || !okP {
+		t.Fatalf("expected herbivore and predator in NicheTraits, got %+v", ts.NicheTraits)
+	}
+	if math.Abs(ht.AvgRecurrent-1.0) > 1e-9 || math.Abs(pt.AvgRecurrent-0.0) > 1e-9 {
+		t.Fatalf("unexpected per-niche AvgRecurrent: H=%.3f P=%.3f", ht.AvgRecurrent, pt.AvgRecurrent)
+	}
+	if math.Abs(ht.AvgPlasticDelta-0.01) > 1e-9 || math.Abs(pt.AvgPlasticDelta-0.20) > 1e-9 {
+		t.Fatalf("unexpected per-niche AvgPlasticDelta: H=%.4f P=%.4f", ht.AvgPlasticDelta, pt.AvgPlasticDelta)
+	}
+	if math.Abs(ht.AvgLearningRate-0.004) > 1e-9 || math.Abs(pt.AvgLearningRate-0.020) > 1e-9 {
+		t.Fatalf("unexpected per-niche AvgLearningRate: H=%.5f P=%.5f", ht.AvgLearningRate, pt.AvgLearningRate)
+	}
+
+	// Snapshot().Stats.Species must carry the same per-niche plasticity/LR averages.
+	snap := eng.Snapshot()
+	byNiche := make(map[string]int)
+	for i, sp := range snap.Stats.Species {
+		byNiche[sp.Niche] = i
+	}
+	spH := snap.Stats.Species[byNiche["herbivore"]]
+	spP := snap.Stats.Species[byNiche["predator"]]
+	if math.Abs(spH.AvgPlasticDelta-0.01) > 1e-9 || math.Abs(spH.AvgLearningRate-0.004) > 1e-9 {
+		t.Fatalf("unexpected herbivore SpeciesStats plasticity: %+v", spH)
+	}
+	if math.Abs(spP.AvgPlasticDelta-0.20) > 1e-9 || math.Abs(spP.AvgLearningRate-0.020) > 1e-9 {
+		t.Fatalf("unexpected predator SpeciesStats plasticity: %+v", spP)
+	}
+}
+
+// Verifies unified active biting for herbivores:
+//  1. Standing on a plant with BiteEffort=0 yields zero energy and zero jaw cost.
+//  2. Activating BiteEffort scales plant intake proportionally and pays the light graze jaw cost.
+//  3. Firing BiteEffort on empty air (or while full) still burns the base jaw cost so clamping Bite=1 is penalized.
+//  4. Small Carnivory mutations cannot dodge empty-air bite cost (strictly >= pure herbivore cost).
+func TestActiveBiteGrazingAndAirSnapCost(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.World.FoodRegrowthRate = 0
+	cfg.Population.InitialSize = 2
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = []world.Food{{ID: 1, X: 40, Y: 40, Energy: 20, Corpse: false}}
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = nil
+	eng.world.RebuildFoodIndex()
+
+	herb := eng.organisms[0]
+	herb.Genome.Herbivory, herb.Genome.Carrion, herb.Genome.Carnivory = 1.0, 0.0, 0.0
+	herb.Genome.BodySize = 1.0
+	herb.X, herb.Y = 40, 40
+	herb.Energy = 100
+
+	// Move organism 1 far away so no prey interaction occurs.
+	omni := eng.organisms[1]
+	omni.Genome.Herbivory, omni.Genome.Carrion, omni.Genome.Carnivory = 0.90, 0.0, 0.10
+	omni.Genome.BodySize = 1.0
+	omni.X, omni.Y = 85, 85
+	omni.Energy = 100
+	eng.rebuildOrganismGrid()
+
+	// 1. Mouth closed on plant: eats nothing, spends nothing.
+	herb.BiteEffort = 0.0
+	eng.handleBite(0, herb)
+	if herb.Energy != 100 || eng.world.Foods[0].Energy != 20 {
+		t.Fatalf("expected closed mouth to neither eat nor burn energy: E=%.4f food=%.4f", herb.Energy, eng.world.Foods[0].Energy)
+	}
+
+	// 2. Half-effort bite vs full-effort bite scales intake proportionally.
+	herb.BiteEffort = 0.5
+	eng.handleBite(0, herb)
+	halfTaken := 20 - eng.world.Foods[0].Energy
+	wantHalf := mouthVolumeBase * plantEnergyDensityFrac * 0.5
+	if math.Abs(halfTaken-wantHalf) > 1e-6 {
+		t.Fatalf("expected half-effort bite to take %.2f plant energy, got %.4f", wantHalf, halfTaken)
+	}
+	if herb.AttackCooldown != 0 {
+		t.Fatalf("expected grazing bite not to trigger predatory strike cooldown, got %d", herb.AttackCooldown)
+	}
+
+	// 2b. Unified forward jaw cone for grazing: a plant behind the tail (outside body overlap) is not eaten until facing it.
+	herb.X, herb.Y, herb.Heading = 40, 40, 0                                           // facing +X
+	eng.world.Foods = []world.Food{{ID: 2, X: 38.2, Y: 40, Energy: 20, Corpse: false}} // directly behind at dist=1.8
+	eng.world.RebuildFoodIndex()
+	herb.BiteEffort = 1.0
+	herb.AttackCooldown = 0
+	if eng.handleForaging(herb) || eng.world.Foods[0].Energy != 20 {
+		t.Fatalf("expected plant behind tail not to be grazed, remaining=%.2f", eng.world.Foods[0].Energy)
+	}
+	herb.Heading = math.Pi // turn to face -X (plant now straight ahead)
+	if !eng.handleForaging(herb) || eng.world.Foods[0].Energy >= 20 {
+		t.Fatalf("expected facing plant inside jaw cone to be grazed, remaining=%.2f", eng.world.Foods[0].Energy)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.RebuildFoodIndex()
+
+	// 3. Chomping empty air burns base jaw cost + jaw-scaled whiff cost; heavier JawPower pays strictly more.
+	herb.Genome.JawPower = 0.0
+	herb.X, herb.Y = 10, 10
+	herb.Energy = 100
+	herb.BiteEffort = 1.0
+	herb.AttackCooldown = 0
+	eng.handleBite(0, herb)
+	herbAirCost := 100 - herb.Energy
+	if herbAirCost <= organism.GrazeBiteEnergyCost {
+		t.Fatalf("expected empty-air snap cost (%.5f) > base graze cost (%.5f)", herbAirCost, organism.GrazeBiteEnergyCost)
+	}
+
+	omni.Genome.JawPower = 0.8
+	omni.BiteEffort = 1.0
+	omni.AttackCooldown = 0
+	eng.handleBite(1, omni)
+	omniAirCost := 100 - omni.Energy
+	if omniAirCost <= herbAirCost {
+		t.Fatalf("expected heavy-jaw air-snap cost (%.5f) > light-mouth air-snap cost (%.5f)", omniAirCost, herbAirCost)
+	}
+
+	// 4. Herbivore self-defense: pure herbivore (Carnivory=0) biting an attacker in its forward jaw cone
+	//    inflicts real physical damage & Pain without gaining meat energy.
+	herb.X, herb.Y, herb.Heading = 50, 50, 0
+	herb.Energy = 150
+	herb.AttackCooldown = 0
+	herb.BiteEffort = 1.0
+	omni.X, omni.Y = 52.0, 50.0
+	omni.Energy = 150
+	omni.Pain = 0
+	eng.rebuildOrganismGrid()
+	eng.handleBite(0, herb)
+	if omni.Energy >= 150 || omni.Pain <= 0 {
+		t.Fatalf("expected herbivore defensive bite to inflict damage & Pain, got E=%.2f pain=%.3f", omni.Energy, omni.Pain)
+	}
+	if herb.Energy > 150 {
+		t.Fatalf("expected pure herbivore (Carnivory=0) not to gain meat energy from defensive bite, got E=%.2f", herb.Energy)
+	}
+
+	// 5. Continuous decay bridge: a half-rotted carcass (Decay=0.5) is smoothly edible by BOTH predators and scavengers.
+	eng.world.Foods = []world.Food{{ID: 3, X: 51.0, Y: 50.0, Energy: 40, Corpse: true, Age: world.CorpseFullRotTicks / 2, Decay: 0.5}}
+	eng.world.RebuildFoodIndex()
+	omni.X, omni.Y, omni.Heading = 50, 50, 0
+	omni.Genome.Herbivory, omni.Genome.Carrion, omni.Genome.Carnivory = 0, 0, 1.0
+	omni.Energy = 100
+	omni.BiteEffort = 1.0
+	if !eng.handleForaging(omni) || omni.Energy <= 100 {
+		t.Fatalf("expected pure predator to still digest half-rotted carcass (Decay=0.5), E=%.2f", omni.Energy)
+	}
+	omni.Genome.Herbivory, omni.Genome.Carrion, omni.Genome.Carnivory = 0, 1.0, 0
+	omni.Energy = 100
+	if !eng.handleForaging(omni) || omni.Energy <= 100 {
+		t.Fatalf("expected pure scavenger to already digest half-rotted carcass (Decay=0.5), E=%.2f", omni.Energy)
 	}
 }

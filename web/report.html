@@ -237,7 +237,13 @@
                 <button class="tab-btn active" data-metric="metabolism">Metabolism</button>
                 <button class="tab-btn" data-metric="body_size">Body Size</button>
                 <button class="tab-btn" data-metric="armor">Armor %</button>
+                <button class="tab-btn" data-metric="jaw_power">Jaws %</button>
+                <button class="tab-btn" data-metric="insulation">Coat %</button>
+                <button class="tab-btn" data-metric="smell_gain">Smell</button>
                 <button class="tab-btn" data-metric="hidden">Hidden</button>
+                <button class="tab-btn" data-metric="recurrent">Recurrent</button>
+                <button class="tab-btn" data-metric="plastic_delta">Plastic Δ</button>
+                <button class="tab-btn" data-metric="learning_rate">Learn Rate</button>
                 <button class="tab-btn" data-metric="age">Avg Age</button>
                 <button class="tab-btn" data-metric="speed">Speed</button>
                 <button class="tab-btn" data-metric="cover_share">% Cover</button>
@@ -252,7 +258,7 @@
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
-              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Herbivore vs. Predator / Scavenger / Omnivore:</strong> Splits each trait cleanly by ecological niche so minority niches (like predators racing metabolism up to <span class="mono">0.16</span> or body size up to <span class="mono">3×</span>) aren't hidden inside the herbivore-dominated population average.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>Herbivore vs. Predator / Scavenger / Omnivore:</strong> Splits morphology, optics, and cognitive traits (<span class="mono">Hidden</span>, <span class="mono">Recurrent</span>, <span class="mono">Plastic Δ</span>, <span class="mono">Learn Rate</span>) cleanly by ecological niche so minority niches (like predators racing size up to <span class="mono">3×</span> or evolving high-LR lifetime learning) aren't hidden inside the herbivore-dominated population average.</div></div>
               <div class="track-explain-item"><i class="track-key dash" style="--k:rgba(226, 232, 240, 0.55)"></i><div><strong>Overall Mean:</strong> Population-wide average shown for comparison (and as fallback on older runs before per-niche telemetry).</div></div>
             </div>
           </details>
@@ -328,15 +334,21 @@
         </div>
 
         <div class="track-block">
-          <div class="track-head"><span class="track-title">Memory &amp; Lifetime Plasticity</span></div>
+          <div class="track-head">
+            <span class="track-title">Memory &amp; Lifetime Plasticity</span>
+            <div class="tab-group track-tabs" id="memory-mode-tabs">
+              <button class="tab-btn active" data-memory="all">Population</button>
+              <button class="tab-btn" data-memory="niche">By Niche</button>
+            </div>
+          </div>
           <div id="track-memory" class="echart-track h-195"></div>
           <details class="track-explain">
             <summary>What this graph measures</summary>
             <div class="track-explain-body">
               <div class="track-explain-item"><i class="track-key line" style="--k:#22d3ee"></i><div><strong>Avg Recurrent Synapses (left axis):</strong> Average number of feedback/self-loop connections (<span class="mono">State[t−1] → State[t]</span>) per brain — enabling short-term working memory traces and internal mode latches.</div></div>
-              <div class="track-explain-item"><i class="track-key line" style="--k:#facc15"></i><div><strong>Lifetime Learning Δ (left axis):</strong> Mean absolute synapse weight shift <span class="mono">|w − w_base|</span> produced by reward-modulated Hebbian learning during organisms' lifetimes (individual habits, never inherited directly).</div></div>
-              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>% Recurrent Brains (right axis):</strong> Percentage of living organisms possessing at least one recurrent feedback synapse.</div></div>
-              <div class="track-explain-item"><i class="track-key dash" style="--k:#f472b6"></i><div><strong>Learning Rate (×100) (left axis):</strong> Population average of the evolvable Hebbian <span class="mono">LearningRate</span> gene, multiplied by 100 for readability on the chart.</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#facc15"></i><div><strong>Lifetime Learning Δ (left axis / right axis in By Niche):</strong> Mean absolute synapse weight shift <span class="mono">|w − w_base|</span> produced by reward-modulated Hebbian learning during organisms' lifetimes (individual habits, never inherited directly).</div></div>
+              <div class="track-explain-item"><i class="track-key line" style="--k:#34d399"></i><div><strong>% Recurrent Brains (right axis, Population mode):</strong> Percentage of living organisms possessing at least one recurrent feedback synapse.</div></div>
+              <div class="track-explain-item"><i class="track-key dash" style="--k:#f472b6"></i><div><strong>Learning Rate &amp; By Niche mode:</strong> In <strong>Population</strong> mode, shows the evolvable <span class="mono">LearningRate</span> gene (×100). Switch to <strong>By Niche</strong> to compare each niche's recurrent synapses (solid, left axis) against its lifetime learning Δ (dashed, right axis; hover for per-niche <span class="mono">LR</span>).</div></div>
             </div>
           </details>
         </div>
@@ -579,7 +591,7 @@
               <div class="brain-col-title">3 Motor Outputs <span class="mono muted">[23..25]</span></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 0</span><div><strong>Move</strong><span>[−1, +1]: −1 stop/rest → +1 full speed (convex speed^2.5 energy cost)</span></div></div>
               <div class="channel-card out"><span class="ch-idx mono">Out 1</span><div><strong>Turn</strong><span>[−1, +1] scaled by MaxTurnRate / BodySize^0.35 (− left, + right)</span></div></div>
-              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous effort; 30t contact / 10t whiff cooldown, damage ∝ Carnivory × BodySize</span></div></div>
+              <div class="channel-card out"><span class="ch-idx mono">Out 2</span><div><strong>Bite</strong><span>[0, 1] continuous mouth/mandible effort required for grazing plants, scavenging carcasses, and predatory strikes (light jaw-muscle cost per bite/air-snap; 30t contact / 10t whiff cooldown when armed)</span></div></div>
             </div>
           </div>
         </div>

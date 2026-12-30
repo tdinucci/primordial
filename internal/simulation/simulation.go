@@ -55,15 +55,16 @@ const (
 	// rewarding recurrent tracking in predators and state-holding in prey.
 	scentDepositBase         = 0.005
 	scentDepositSpeedScale   = 0.055
-	coverScentMuffleFrac     = 0.85 // Deep inside cover muffles emitted scent by 85%
-	clusterWarmthRadius      = 8.0  // Close-proximity radius for social clustering warmth
-	plantBiteMax             = 4.0  // Max raw plant energy eaten per tick at BodySize=1.0
-	corpseBiteMax            = 12.0 // Max raw carcass energy eaten per tick at BodySize=1.0
-	biteRampFullEff          = 0.40 // Plant efficiency at which full physical mouthful is taken
-	corpseBiteRampFullEff    = 0.25 // Corpse efficiency at which full physical mouthful is taken (linear ramp gives C=0.20-0.25 proto-scavengers a viable stepping stone)
+	coverScentMuffleFrac     = 0.85          // Deep inside cover muffles emitted scent by 85%
+	clusterWarmthRadius      = 8.0           // Close-proximity radius for social clustering warmth
+	mouthVolumeBase          = 12.0          // Max raw tissue energy per bite at BodySize=1.0, BiteEffort=1.0
+	plantEnergyDensityFrac   = 0.40          // Fibrous foliage bite energy relative to dense animal tissue (~4.8 raw/tick)
+	forageEfficiencyRamp     = 0.25          // Shared digestion efficiency at which a full physical mouthful is taken
+	foodReachPadding         = 1.6           // Extra mouth reach beyond physical body radius for plants/carcasses
+	mouthOverlapRadiusFrac   = 0.75          // Food directly under body center (<= 0.75*Radius) is always inside the mouth
 	biteReachPadding         = 0.65          // Mandible reach beyond physical body contact
-	biteHalfConeRad          = math.Pi / 3.0 // ±60° (120° total) physical forward jaw cone
-	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with MeatEfficiency <= 1.0 (trophic energy loss)
+	biteHalfConeRad          = math.Pi / 3.0 // ±60° (120° total) shared physical forward mouth/jaw cone
+	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with dietEfficiencyMax=0.95 (trophic energy loss)
 	plasticityRewardDivisor  = 10.0          // Scales RPE energy units into [-1, +1] neuromodulator range
 	plasticityBaselineAlpha  = 0.02          // ~50-tick EMA smoothing window for expected per-tick energy change
 	offspringSpawnRadiusMult = 2.05
@@ -98,6 +99,9 @@ type lineageFounder struct {
 	Carnivory       float64 `json:"p"`
 	BodySize        float64 `json:"s"`
 	Armor           float64 `json:"a,omitempty"`
+	JawPower        float64 `json:"j,omitempty"`
+	Insulation      float64 `json:"i,omitempty"`
+	SmellGain       float64 `json:"g,omitempty"`
 	VisionAngle     float64 `json:"v"`
 	EyeAngle        float64 `json:"e,omitempty"`
 	Origin          string  `json:"origin,omitempty"`
@@ -239,7 +243,9 @@ func (e *Engine) seedPrimordialPopulation() {
 			}
 			e.world.AddFood(dx, dy, initialDetritusEnergy, true)
 			if len(e.world.Foods) > 0 {
-				e.world.Foods[len(e.world.Foods)-1].Age = uint16(e.rng.IntN(world.CorpseFreshTicks))
+				f := &e.world.Foods[len(e.world.Foods)-1]
+				f.Age = uint16(e.rng.IntN(world.CorpseFullRotTicks))
+				f.Decay = float64(f.Age) / float64(world.CorpseFullRotTicks)
 			}
 		}
 		e.world.RebuildFoodIndex()
@@ -364,8 +370,7 @@ func (e *Engine) Step() {
 
 		postCover := e.world.CoverFactor(o.X, o.Y)
 		e.depositOrganismScent(o, maxSpeed, postCover)
-		e.handleForaging(o)
-		e.handlePredation(i, o)
+		e.handleBite(i, o)
 		e.applyLifetimePlasticity(o)
 		e.handleReproduction(o)
 		// Snapshot PrevEnergy AFTER reproduction (not before Step) so:
@@ -448,49 +453,128 @@ func (e *Engine) depositOrganismScent(o *organism.Organism, maxSpeed, coverFacto
 	e.world.DepositChemical(world.ChemCuticle2, o.X, o.Y, amount*p)
 }
 
-func (e *Engine) handleForaging(o *organism.Organism) {
-	room := math.Max(0, o.MaxEnergy-o.Energy)
-	if room <= 0 {
+// inForwardJawCone reports whether a target at offset (dx, dy) lies inside the organism's
+// shared physical forward mouth/jaw cone (±biteHalfConeRad) or within body-overlap grace radius.
+func inForwardJawCone(dx, dy, distSq, heading, overlapRadius float64) bool {
+	if distSq <= overlapRadius*overlapRadius {
+		return true
+	}
+	rel := wrapAngle(math.Atan2(dy, dx) - heading)
+	return math.Abs(rel) <= biteHalfConeRad
+}
+
+// handleBite resolves all active mouth/mandible actions driven by motor output 2 (OutputBite):
+// grazing plants, eating carcasses, striking living organisms (for predation or self-defense),
+// or snapping at empty air. When BiteEffort <= BiteMinEffort, the mouth stays closed at zero cost.
+func (e *Engine) handleBite(selfIdx int, o *organism.Organism) {
+	if o.BiteEffort <= organism.BiteMinEffort {
 		return
+	}
+	effort := o.BiteEffort
+
+	// Compare the closest edible food item and closest living organism in the forward jaw cone
+	// using pure surface-gap physics: whichever touches the mouth first gets bitten.
+	foodIdx, foodEff, foodDensity, foodGap, hasFood := e.nearestEdibleFoodInCone(o)
+	targetIdx, orgGap, hasOrg := -1, math.Inf(1), false
+	if o.AttackCooldown == 0 && o.BiteDamage() > 0 {
+		targetIdx, orgGap, hasOrg = e.nearestBiteTargetWithGap(selfIdx, o)
+	}
+
+	if hasFood && (!hasOrg || foodGap <= orgGap) {
+		if e.consumeFoodBite(o, foodIdx, foodEff, foodDensity, effort) {
+			o.PayGrazeCost(effort)
+			return
+		}
+	}
+	if hasOrg {
+		e.strikePrey(o, targetIdx, effort)
+		return
+	}
+
+	// Empty air snap (no food or organism in the jaw cone):
+	// always pays the base jaw muscular cost, plus heavy mandible whiff cost & cooldown when off cooldown.
+	o.PayGrazeCost(effort)
+	if !o.Alive {
+		return
+	}
+	if o.AttackCooldown == 0 && o.BiteDamage() > 0 {
+		o.PayBiteWhiffCost(effort)
+	}
+}
+
+func (e *Engine) nearestEdibleFoodInCone(o *organism.Organism) (bestIdx int, bestEff, bestDensity, bestGap float64, found bool) {
+	if math.Max(0, o.MaxEnergy-o.Energy) <= 0 {
+		return -1, 0, 0, math.Inf(1), false
+	}
+	eatRange := math.Max(organism.EatRadius, o.Radius()+foodReachPadding)
+	overlapRadius := o.Radius() * mouthOverlapRadiusFrac
+	plantEff := o.PlantEfficiency()
+	corpseEff := o.CorpseEfficiency()
+	freshMeatEff := o.MeatEfficiency() * biteDrainYieldFrac
+
+	bestIdx = -1
+	bestDistSq := eatRange*eatRange + 1.0
+	bestID := uint64(0)
+
+	e.world.VisitFoodIndexInRange(o.X, o.Y, eatRange, func(idx int, f world.Food, dx, dy, d2 float64) {
+		if !inForwardJawCone(dx, dy, d2, o.Heading, overlapRadius) {
+			return
+		}
+		var eff, density float64
+		if f.Corpse {
+			decay := f.DecayProgress()
+			eff = freshMeatEff*(1.0-decay) + corpseEff*decay
+			density = 1.0
+		} else {
+			eff = plantEff
+			density = plantEnergyDensityFrac
+		}
+		if eff <= 0 {
+			return
+		}
+		if bestIdx < 0 || d2 < bestDistSq || (d2 == bestDistSq && f.ID < bestID) {
+			bestIdx = idx
+			bestEff = eff
+			bestDensity = density
+			bestDistSq = d2
+			bestID = f.ID
+			found = true
+		}
+	})
+	if !found {
+		return -1, 0, 0, math.Inf(1), false
+	}
+	bestGap = math.Max(0, math.Sqrt(bestDistSq)-o.Radius())
+	return bestIdx, bestEff, bestDensity, bestGap, true
+}
+
+func (e *Engine) consumeFoodBite(o *organism.Organism, idx int, eff, density, effort float64) bool {
+	room := math.Max(0, o.MaxEnergy-o.Energy)
+	if idx < 0 || eff <= 0 || room <= 0 {
+		return false
 	}
 	size := o.Genome.BodySize
 	if size <= 0 {
 		size = 1.0
 	}
-	eatRange := math.Max(organism.EatRadius, o.Radius()+1.6)
-	if plantEff := o.PlantEfficiency(); plantEff > 0 {
-		if eatIdx, _, _, _ := e.world.NearestFoodByKind(o.X, o.Y, eatRange, false); eatIdx >= 0 {
-			biteScale := math.Min(1.0, plantEff/biteRampFullEff)
-			maxRaw := math.Min(plantBiteMax*size*biteScale, room/plantEff)
-			if raw := e.world.ConsumeFoodAmount(eatIdx, maxRaw); raw > 0 {
-				gained := raw * plantEff
-				o.Feed(gained)
-				room = math.Max(0, o.MaxEnergy-o.Energy)
-			}
-		}
+	biteScale := math.Min(1.0, eff/forageEfficiencyRamp)
+	maxRaw := math.Min(mouthVolumeBase*density*size*biteScale*effort, room/eff)
+	if raw := e.world.ConsumeFoodAmount(idx, maxRaw); raw > 0 {
+		o.Feed(raw * eff)
+		return true
 	}
-	if room <= 0 {
-		return
+	return false
+}
+
+func (e *Engine) handleForaging(o *organism.Organism) bool {
+	if o.BiteEffort <= organism.BiteMinEffort {
+		return false
 	}
-	corpseEff := o.CorpseEfficiency()
-	freshMeatEff := o.MeatEfficiency() * biteDrainYieldFrac
-	if corpseEff > 0 || freshMeatEff > 0 {
-		freshOnly := corpseEff <= 0
-		if eatIdx, _, _, _ := e.world.NearestCorpse(o.X, o.Y, eatRange, freshOnly); eatIdx >= 0 {
-			corpseAge := e.world.Foods[eatIdx].Age
-			eff := corpseEff
-			if corpseAge <= world.CorpseFreshTicks && freshMeatEff > eff {
-				eff = freshMeatEff
-			}
-			if eff > 0 {
-				biteScale := math.Min(1.0, eff/corpseBiteRampFullEff)
-				maxRaw := math.Min(corpseBiteMax*size*biteScale, room/eff)
-				if raw := e.world.ConsumeFoodAmount(eatIdx, maxRaw); raw > 0 {
-					o.Feed(raw * eff)
-				}
-			}
-		}
+	idx, eff, density, _, found := e.nearestEdibleFoodInCone(o)
+	if !found {
+		return false
 	}
+	return e.consumeFoodBite(o, idx, eff, density, o.BiteEffort)
 }
 
 func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
@@ -498,27 +582,28 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 		return
 	}
 	effort := o.BiteEffort
-	targetIdx, found := e.nearestBiteTarget(selfIdx, o)
+	targetIdx, _, found := e.nearestBiteTargetWithGap(selfIdx, o)
 	if !found {
-		// Air snaps spend lighter muscular effort and a short recovery cooldown.
 		o.PayBiteWhiffCost(effort)
 		return
 	}
-	// Contact strikes expend full mandible effort and full recovery cooldown.
+	e.strikePrey(o, targetIdx, effort)
+}
+
+// strikePrey delivers a physical bite to a living organism. Any drained reserve is digested
+// according to the attacker's MeatEfficiency (0 for pure herbivores, who still inflict real
+// defensive damage and Pain). On a lethal bite, 100% of the victim's conserved structural
+// biomass drops as a fresh carcass, giving kills natural handling time via active biting.
+func (e *Engine) strikePrey(o *organism.Organism, targetIdx int, effort float64) {
 	o.PayBiteCost(effort)
 	if !o.Alive {
 		return
 	}
-
 	target := e.organisms[targetIdx]
 	damage := o.BiteDamage() * effort
-	killed, drained := target.TakeBiteDamage(damage)
+	_, drained := target.TakeBiteDamage(damage)
 
-	consumed := drained
-	if killed {
-		consumed += target.PredationKillBiomass()
-	}
-	gain := consumed * biteDrainYieldFrac * o.MeatEfficiency()
+	gain := drained * biteDrainYieldFrac * o.MeatEfficiency()
 	o.Feed(gain)
 }
 
@@ -586,7 +671,6 @@ func (e *Engine) reapDeadOrganisms() {
 		}
 		ni := int(o.Niche())
 		e.nicheCounters[ni].TotalDeaths++
-		killedByPred := o.DeathCause == organism.DeathPredation
 		switch o.DeathCause {
 		case organism.DeathOldAge:
 			e.nicheCounters[ni].Deaths.OldAge++
@@ -595,7 +679,8 @@ func (e *Engine) reapDeadOrganisms() {
 		default:
 			e.nicheCounters[ni].Deaths.Starvation++
 		}
-		e.world.AddFood(o.X, o.Y, o.CorpseEnergy(killedByPred), true)
+		cr, cg, cb := o.BodyColor()
+		e.world.AddCorpse(o.X, o.Y, o.CorpseEnergy(), cr, cg, cb)
 	}
 	e.organisms = append(alive, e.newborns...)
 }
@@ -604,13 +689,20 @@ func (e *Engine) reapDeadOrganisms() {
 // and inside the organism's physical forward jaw cone (no hardcoded palatability or kin-protection
 // rules — prey selection must emerge from evolution).
 func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism) (bestIdx int, found bool) {
+	bestIdx, _, found = e.nearestBiteTargetWithGap(selfIdx, self)
+	return bestIdx, found
+}
+
+func (e *Engine) nearestBiteTargetWithGap(selfIdx int, self *organism.Organism) (bestIdx int, bestGap float64, found bool) {
 	maxOtherR := e.maxOrgRadius
 	if maxOtherR <= 0 {
 		maxOtherR = organism.BaseBodyRadius
 	}
 	searchRange := self.Radius() + maxOtherR + biteReachPadding
+	overlapRadius := math.Sqrt(collisionOverlapEpsSq)
 	bestIdx = -1
 	bestDistSq := searchRange * searchRange
+	bestGap = math.Inf(1)
 	bestID := uint64(0)
 
 	e.orgGrid.VisitRange(self.X, self.Y, searchRange, func(otherIdx int) {
@@ -627,20 +719,18 @@ func (e *Engine) nearestBiteTarget(selfIdx int, self *organism.Organism) (bestId
 		if d2 > maxReach*maxReach || d2 > bestDistSq {
 			return
 		}
-		if d2 > collisionOverlapEpsSq {
-			rel := wrapAngle(math.Atan2(ody, odx) - self.Heading)
-			if math.Abs(rel) > biteHalfConeRad {
-				return
-			}
+		if !inForwardJawCone(odx, ody, d2, self.Heading, overlapRadius) {
+			return
 		}
 		if !found || d2 < bestDistSq || other.ID < bestID {
 			found = true
 			bestIdx = otherIdx
 			bestDistSq = d2
+			bestGap = math.Max(0, math.Sqrt(d2)-self.Radius()-other.Radius())
 			bestID = other.ID
 		}
 	})
-	return bestIdx, found
+	return bestIdx, bestGap, found
 }
 
 // resolveCollisions enforces non-overlapping body separation across all organisms.
@@ -738,6 +828,9 @@ func founderFromGenome(g genetics.Genome) lineageFounder {
 		Carnivory:   g.Carnivory,
 		BodySize:    g.BodySize,
 		Armor:       g.Armor,
+		JawPower:    g.JawPower,
+		Insulation:  g.Insulation,
+		SmellGain:   g.SmellGain,
 		VisionAngle: g.VisionAngle,
 		EyeAngle:    g.EyeAngle,
 	}
@@ -754,6 +847,9 @@ func (f lineageFounder) toGenome() genetics.Genome {
 		Carnivory:   f.Carnivory,
 		BodySize:    size,
 		Armor:       f.Armor,
+		JawPower:    f.JawPower,
+		Insulation:  f.Insulation,
+		SmellGain:   f.SmellGain,
 		VisionAngle: f.VisionAngle,
 		EyeAngle:    f.EyeAngle,
 	}

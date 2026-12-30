@@ -389,12 +389,14 @@ func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
 				NicheTraits: map[string]simulation.NicheTraitStats{
 					"herbivore": {
 						AvgBodySize: 0.60, AvgArmor: 0.38, AvgVisionDeg: 84, AvgEyeAngleDeg: 48,
-						AvgHidden: 4.2, AvgSpeed: hSpd, CoverShare: 0.04,
+						AvgHidden: 4.2, AvgRecurrent: 3.8, AvgPlasticDelta: 0.004, AvgLearningRate: 0.006,
+						AvgSpeed: hSpd, CoverShare: 0.04,
 						AvgColorR: 0.65, AvgColorG: 0.45, AvgColorB: 0.54,
 					},
 					"predator": {
 						AvgBodySize: 3.00, AvgArmor: 0.48, AvgVisionDeg: 10, AvgEyeAngleDeg: 12,
-						AvgHidden: 0.1, AvgSpeed: 1.42, CoverShare: 0.20,
+						AvgHidden: 0.1, AvgRecurrent: 0.3, AvgPlasticDelta: 0.19, AvgLearningRate: 0.020,
+						AvgSpeed: 1.42, CoverShare: 0.20,
 						AvgColorR: 0.46, AvgColorG: 0.90, AvgColorB: 0.26,
 					},
 				},
@@ -409,14 +411,19 @@ func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
 	if len(a.Eras) < 2 {
 		t.Fatalf("expected >= 2 eras, got %d", len(a.Eras))
 	}
-	if _, ok := a.Eras[0].Niches["predator"]; !ok {
+	eraP, ok := a.Eras[0].Niches["predator"]
+	if !ok {
 		t.Fatalf("expected predator niche stats in era summary, got %+v", a.Eras[0])
+	}
+	if eraP.AvgRecurrent != 0.3 || eraP.AvgPlasticDelta != 0.19 || eraP.AvgLearningRate != 0.02 {
+		t.Fatalf("expected predator era brain/plasticity stats (0.3, 0.19, 0.02), got %+v", eraP)
 	}
 
 	wantTitles := []string{
 		"Predator–prey size arms race",
 		"Blind / scent-guided ambush hunters",
 		"Temporal niche split",
+		"Cognitive split",
 		"Intraguild predator combat",
 	}
 	for _, want := range wantTitles {

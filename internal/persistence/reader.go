@@ -111,20 +111,26 @@ type BehaviorInsight struct {
 	Detail   string `json:"detail"`
 }
 
-// EraNicheStats captures mean morphology, optics, cover, speed, and coloration for one niche in an era.
+// EraNicheStats captures mean morphology, optics, cover, speed, brain/plasticity, and coloration for one niche in an era.
 type EraNicheStats struct {
-	AvgSize     float64 `json:"body_size"`
-	AvgArmor    float64 `json:"armor"`
-	AvgMetab    float64 `json:"metabolism"`
-	AvgVision   float64 `json:"vision_deg"`
-	AvgEyeAngle float64 `json:"eye_angle_deg"`
-	AvgHidden   float64 `json:"hidden"`
-	AvgSpeed    float64 `json:"speed"`
-	CoverShare  float64 `json:"cover_share"`
-	ColorR      float64 `json:"color_r"`
-	ColorG      float64 `json:"color_g"`
-	ColorB      float64 `json:"color_b"`
-	HasColor    bool    `json:"has_color,omitempty"`
+	AvgSize         float64 `json:"body_size"`
+	AvgArmor        float64 `json:"armor"`
+	AvgJawPower     float64 `json:"jaw_power,omitempty"`
+	AvgInsulation   float64 `json:"insulation,omitempty"`
+	AvgSmellGain    float64 `json:"smell_gain,omitempty"`
+	AvgMetab        float64 `json:"metabolism"`
+	AvgVision       float64 `json:"vision_deg"`
+	AvgEyeAngle     float64 `json:"eye_angle_deg"`
+	AvgHidden       float64 `json:"hidden"`
+	AvgRecurrent    float64 `json:"recurrent,omitempty"`
+	AvgPlasticDelta float64 `json:"plastic_delta,omitempty"`
+	AvgLearningRate float64 `json:"learning_rate,omitempty"`
+	AvgSpeed        float64 `json:"speed"`
+	CoverShare      float64 `json:"cover_share"`
+	ColorR          float64 `json:"color_r"`
+	ColorG          float64 `json:"color_g"`
+	ColorB          float64 `json:"color_b"`
+	HasColor        bool    `json:"has_color,omitempty"`
 }
 
 // EraSummary aggregates key ecological and per-niche evolutionary metrics over a multi-year bucket.
@@ -654,9 +660,10 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 	}
 
 	type nicheAcc struct {
-		count                                                                    int
-		size, armor, metab, vision, eye, hidden, speed, cov, colR, colG, colB   float64
-		hasColor                                                                 bool
+		count                                                                            int
+		size, armor, jaw, ins, smell, metab, vision, eye, hidden, recurrent, plastic, lr float64
+		speed, cov, colR, colG, colB                                                     float64
+		hasColor                                                                         bool
 	}
 
 	eras := make([]EraSummary, 0, (totalYears+stepYears-1)/stepYears)
@@ -722,10 +729,16 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 				acc.count++
 				acc.size += st.AvgBodySize
 				acc.armor += st.AvgArmor
+				acc.jaw += st.AvgJawPower
+				acc.ins += st.AvgInsulation
+				acc.smell += st.AvgSmellGain
 				acc.metab += st.AvgMetabolism
 				acc.vision += st.AvgVisionDeg
 				acc.eye += st.AvgEyeAngleDeg
 				acc.hidden += st.AvgHidden
+				acc.recurrent += st.AvgRecurrent
+				acc.plastic += st.AvgPlasticDelta
+				acc.lr += st.AvgLearningRate
 				acc.speed += st.AvgSpeed
 				acc.cov += st.CoverShare
 				if st.AvgColorR > 0 || st.AvgColorG > 0 || st.AvgColorB > 0 {
@@ -768,15 +781,21 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 			}
 			inv := 1.0 / float64(acc.count)
 			ns := EraNicheStats{
-				AvgSize:     roundFloat(acc.size*inv, 2),
-				AvgArmor:    roundFloat(acc.armor*inv, 4),
-				AvgMetab:    roundFloat(acc.metab*inv, 4),
-				AvgVision:   roundFloat(acc.vision*inv, 1),
-				AvgEyeAngle: roundFloat(acc.eye*inv, 1),
-				AvgHidden:   roundFloat(acc.hidden*inv, 2),
-				AvgSpeed:    roundFloat(acc.speed*inv, 2),
-				CoverShare:  roundFloat(acc.cov*inv, 4),
-				HasColor:    acc.hasColor,
+				AvgSize:         roundFloat(acc.size*inv, 2),
+				AvgArmor:        roundFloat(acc.armor*inv, 4),
+				AvgJawPower:     roundFloat(acc.jaw*inv, 4),
+				AvgInsulation:   roundFloat(acc.ins*inv, 4),
+				AvgSmellGain:    roundFloat(acc.smell*inv, 3),
+				AvgMetab:        roundFloat(acc.metab*inv, 4),
+				AvgVision:       roundFloat(acc.vision*inv, 1),
+				AvgEyeAngle:     roundFloat(acc.eye*inv, 1),
+				AvgHidden:       roundFloat(acc.hidden*inv, 2),
+				AvgRecurrent:    roundFloat(acc.recurrent*inv, 2),
+				AvgPlasticDelta: roundFloat(acc.plastic*inv, 4),
+				AvgLearningRate: roundFloat(acc.lr*inv, 5),
+				AvgSpeed:        roundFloat(acc.speed*inv, 2),
+				CoverShare:      roundFloat(acc.cov*inv, 4),
+				HasColor:        acc.hasColor,
 			}
 			if acc.hasColor {
 				ns.ColorR = roundFloat(acc.colR*inv, 3)
@@ -1051,6 +1070,7 @@ func buildPerNicheInsights(rows []TelemetryRow) []BehaviorInsight {
 	inv := 1.0 / float64(len(late))
 
 	var hSize, pSize, hArm, pArm, hFov, pFov, hEye, pEye, hHid, pHid float64
+	var hRec, pRec, hPlast, pPlast, hLR, pLR float64
 	var hDaySpd, hNightSpd, pDaySpd, pNightSpd float64
 	var hDayN, hNightN, pDayN, pNightN int
 
@@ -1067,6 +1087,12 @@ func buildPerNicheInsights(rows []TelemetryRow) []BehaviorInsight {
 		pEye += ps.AvgEyeAngleDeg
 		hHid += hs.AvgHidden
 		pHid += ps.AvgHidden
+		hRec += hs.AvgRecurrent
+		pRec += ps.AvgRecurrent
+		hPlast += hs.AvgPlasticDelta
+		pPlast += ps.AvgPlasticDelta
+		hLR += hs.AvgLearningRate
+		pLR += ps.AvgLearningRate
 
 		if hs.AvgSpeed > 0 {
 			if r.IsNight {
@@ -1098,6 +1124,12 @@ func buildPerNicheInsights(rows []TelemetryRow) []BehaviorInsight {
 	pEye *= inv
 	hHid *= inv
 	pHid *= inv
+	hRec *= inv
+	pRec *= inv
+	hPlast *= inv
+	pPlast *= inv
+	hLR *= inv
+	pLR *= inv
 
 	var out []BehaviorInsight
 
@@ -1150,6 +1182,25 @@ func buildPerNicheInsights(rows []TelemetryRow) []BehaviorInsight {
 				Title:    "Temporal niche split (diurnal prey vs. active-night hunters)",
 				Detail: fmt.Sprintf("Herbivores slowed %.0f%% at night (%.2f day → %.2f night) while predators stayed active (%.2f day → %.2f night).",
 					(1.0-hNight/hDay)*100, hDay, hNight, pDay, pNight),
+			})
+		}
+	}
+
+	// 4. Cognitive strategy divergence (lifetime plasticity vs. recurrent/structural wiring across niches).
+	if hLR > 0 && pLR > 0 {
+		if pPlast >= 0.025 && pPlast >= hPlast*3.0 {
+			out = append(out, BehaviorInsight{
+				Category: "evolution",
+				Title:    "Cognitive split (high-plasticity hunters vs. wired prey)",
+				Detail: fmt.Sprintf("Predators evolved strong lifetime learning (Δ %.3f, LR %.4f, %.1f recurrent) while herbivores relied more on inherited wiring (Δ %.3f, LR %.4f, %.1f recurrent).",
+					pPlast, pLR, pRec, hPlast, hLR, hRec),
+			})
+		} else if hPlast >= 0.025 && hPlast >= pPlast*3.0 {
+			out = append(out, BehaviorInsight{
+				Category: "evolution",
+				Title:    "Cognitive split (plastic prey vs. hardwired hunters)",
+				Detail: fmt.Sprintf("Herbivores evolved strong lifetime learning (Δ %.3f, LR %.4f, %.1f recurrent) vs. lower predator plasticity (Δ %.3f, LR %.4f, %.1f recurrent).",
+					hPlast, hLR, hRec, pPlast, pLR, pRec),
 			})
 		}
 	}
@@ -1273,11 +1324,11 @@ func buildColorEvolutionInsight(rows []TelemetryRow) (BehaviorInsight, bool) {
 
 	// Track earliest and latest color per niche across the run.
 	type nicheColorSpan struct {
-		niche                string
+		niche                  string
 		startR, startG, startB float64
 		endR, endG, endB       float64
-		endCount             int
-		seen                 bool
+		endCount               int
+		seen                   bool
 	}
 	order := []string{"herbivore", "predator", "scavenger", "omnivore"}
 	spans := make(map[string]*nicheColorSpan, len(order))

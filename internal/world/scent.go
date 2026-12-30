@@ -24,7 +24,7 @@ const (
 
 	scentDecayFloor       = 0.002
 	scentDecayRate        = 0.968
-	scentDiffusionRate    = 0.10 // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
+	scentDiffusionRate    = 0.10  // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
 	decayPlumeDecayRate   = 0.985 // Volatile carrion odor lingers and travels farther downwind than subtle plant/cuticle scents
 	decayPlumeDiffuseRate = 0.18
 	antennaAngleRad       = 0.65 // Left/right antenna spread from heading (~37 deg each side)

@@ -36,10 +36,13 @@ const (
 	dietValidateTol   = 1e-4
 
 	// Combined genome distance weights (diet L1 has weight 1.0).
-	bodySizeDistanceWeight  = 0.5
-	visionFOVDistanceWeight = 0.4
-	eyeAngleDistanceWeight  = 0.4
-	armorDistanceWeight     = 0.4
+	bodySizeDistanceWeight   = 0.5
+	visionFOVDistanceWeight  = 0.4
+	eyeAngleDistanceWeight   = 0.4
+	armorDistanceWeight      = 0.4
+	jawPowerDistanceWeight   = 0.35
+	insulationDistanceWeight = 0.35
+	smellGainDistanceWeight  = 0.30
 
 	// Synapse weight and neuron bias mutation parameters (unbounded; tanh naturally saturates).
 	// Per-synapse and per-neuron rates scale inversely with brain size (1/L budget) above a small
@@ -87,6 +90,9 @@ const (
 	MaxVisionAngle = 140.0 * math.Pi / 180.0
 	// MaxEyeAngle is the maximum outward eye-axis angle from straight ahead (125°).
 	MaxEyeAngle = 125.0 * math.Pi / 180.0
+	// MaxSmellGain is the physical ceiling on antenna chemoreception sensitivity (2.0x baseline).
+	MaxSmellGain     = 2.0
+	DefaultSmellGain = 1.0
 
 	bodySizeRateScale = 1.5
 	bodySizeLogStdDev = 0.06
@@ -95,6 +101,21 @@ const (
 	armorStdDev    = 0.06
 	initArmorMin   = 0.02
 	initArmorMax   = 0.14
+
+	jawPowerRateScale = 1.5
+	jawPowerStdDev    = 0.06
+	initJawPowerMin   = 0.05
+	initJawPowerMax   = 0.25
+
+	insulationRateScale = 1.5
+	insulationStdDev    = 0.06
+	initInsulationMin   = 0.02
+	initInsulationMax   = 0.14
+
+	smellGainRateScale = 1.5
+	smellGainStdDev    = 0.10
+	initSmellGainMin   = 0.80
+	initSmellGainMax   = 1.20
 
 	scentProfileRateScale = 2.0
 	scentProfileStdDev    = 0.08
@@ -154,17 +175,20 @@ type Genome struct {
 	Metabolism            float64          `json:"metabolism"`
 	MutationRate          float64          `json:"mutation_rate"`
 	ReproductionThreshold float64          `json:"reproduction_threshold"`
-	VisionAngle           float64          `json:"vision_angle"`  // Per-eye cone width in radians [0, MaxVisionAngle] (0 = blind)
-	EyeAngle              float64          `json:"eye_angle"`     // Outward eye-axis angle from straight ahead [0, MaxEyeAngle]
-	BodySize              float64          `json:"body_size"`     // Relative body size (>0, bounded naturally by allometry)
-	Armor                 float64          `json:"armor,omitempty"` // Continuous carapace/shell investment [0, 1]
-	ScentProfile          float64          `json:"scent_profile"`   // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
-	ColorR                float64          `json:"color_r"`         // Evolvable cuticle red reflectance [0, 1]
-	ColorG                float64          `json:"color_g"`         // Evolvable cuticle green reflectance [0, 1]
-	ColorB                float64          `json:"color_b"`         // Evolvable cuticle blue reflectance [0, 1]
-	Herbivory             float64          `json:"herbivory"`       // Plant digestion affinity (H+C+P = 1)
-	Carrion               float64          `json:"carrion"`      // Corpse digestion affinity (H+C+P = 1)
-	Carnivory             float64          `json:"carnivory"`    // Live predation & bite affinity (H+C+P = 1)
+	VisionAngle           float64          `json:"vision_angle"`         // Per-eye cone width in radians [0, MaxVisionAngle] (0 = blind)
+	EyeAngle              float64          `json:"eye_angle"`            // Outward eye-axis angle from straight ahead [0, MaxEyeAngle]
+	BodySize              float64          `json:"body_size"`            // Relative body size (>0, bounded naturally by allometry)
+	Armor                 float64          `json:"armor,omitempty"`      // Continuous carapace/shell investment [0, 1]
+	JawPower              float64          `json:"jaw_power,omitempty"`  // Physical jaw/mandible weapon investment [0, 1] (decoupled from diet)
+	Insulation            float64          `json:"insulation,omitempty"` // Thermal coat/blubber investment [0, 1] (cold shield vs. summer heat burden)
+	SmellGain             float64          `json:"smell_gain,omitempty"` // Antenna chemoreception sensitivity [0, MaxSmellGain] (0 = anosmic)
+	ScentProfile          float64          `json:"scent_profile"`        // Passive body odor blend in [0, 1] across Chem C (1-p) and Chem D (p)
+	ColorR                float64          `json:"color_r"`              // Evolvable cuticle red reflectance [0, 1]
+	ColorG                float64          `json:"color_g"`              // Evolvable cuticle green reflectance [0, 1]
+	ColorB                float64          `json:"color_b"`              // Evolvable cuticle blue reflectance [0, 1]
+	Herbivory             float64          `json:"herbivory"`            // Plant digestion affinity (H+C+P = 1)
+	Carrion               float64          `json:"carrion"`              // Corpse digestion affinity (H+C+P = 1)
+	Carnivory             float64          `json:"carnivory"`            // Live predation & bite affinity (H+C+P = 1)
 }
 
 // NewInitial creates a starter genome with random weights, biases, and sparse initial connectivity.
@@ -199,6 +223,9 @@ func NewInitial(
 		EyeAngle:              randRange(rng, initEyeAngleMin, initEyeAngleMax),
 		BodySize:              randRange(rng, initBodySizeMin, initBodySizeMax),
 		Armor:                 randRange(rng, initArmorMin, initArmorMax),
+		JawPower:              randRange(rng, initJawPowerMin, initJawPowerMax),
+		Insulation:            randRange(rng, initInsulationMin, initInsulationMax),
+		SmellGain:             randRange(rng, initSmellGainMin, initSmellGainMax),
 		ScentProfile:          randRange(rng, initScentProfileMin, initScentProfileMax),
 		ColorR:                randRange(rng, initColorMin, initColorMax),
 		ColorG:                randRange(rng, initColorMin, initColorMax),
@@ -316,12 +343,15 @@ func (g Genome) DietDistance(other Genome) float64 {
 
 // DistanceBreakdown decomposes GenomeDistance into its exact weighted components.
 type DistanceBreakdown struct {
-	Diet   float64
-	Size   float64
-	Vision float64
-	Eye    float64
-	Armor  float64
-	Total  float64
+	Diet       float64
+	Size       float64
+	Vision     float64
+	Eye        float64
+	Armor      float64
+	JawPower   float64
+	Insulation float64
+	SmellGain  float64
+	Total      float64
 }
 
 // DistanceBreakdown returns the weighted ecological and morphological divergence components
@@ -339,13 +369,19 @@ func (g Genome) DistanceBreakdown(other Genome) DistanceBreakdown {
 	visionScore := (math.Abs(g.VisionAngle-other.VisionAngle) / MaxVisionAngle) * visionFOVDistanceWeight
 	eyeScore := (math.Abs(g.EyeAngle-other.EyeAngle) / MaxEyeAngle) * eyeAngleDistanceWeight
 	armorScore := math.Abs(g.Armor-other.Armor) * armorDistanceWeight
+	jawScore := math.Abs(g.JawPower-other.JawPower) * jawPowerDistanceWeight
+	insScore := math.Abs(g.Insulation-other.Insulation) * insulationDistanceWeight
+	smellScore := (math.Abs(g.SmellGain-other.SmellGain) / MaxSmellGain) * smellGainDistanceWeight
 	return DistanceBreakdown{
-		Diet:   dietDist,
-		Size:   sizeScore,
-		Vision: visionScore,
-		Eye:    eyeScore,
-		Armor:  armorScore,
-		Total:  dietDist + sizeScore + visionScore + eyeScore + armorScore,
+		Diet:       dietDist,
+		Size:       sizeScore,
+		Vision:     visionScore,
+		Eye:        eyeScore,
+		Armor:      armorScore,
+		JawPower:   jawScore,
+		Insulation: insScore,
+		SmellGain:  smellScore,
+		Total:      dietDist + sizeScore + visionScore + eyeScore + armorScore + jawScore + insScore + smellScore,
 	}
 }
 
@@ -395,6 +431,15 @@ func (g Genome) Validate(numInputs, numOutputs int, allowRecurrent bool) error {
 	}
 	if isInvalidNonNeg(g.Armor) || g.Armor > 1.0 {
 		return fmt.Errorf("invalid armor value %v (must be in [0, 1])", g.Armor)
+	}
+	if isInvalidNonNeg(g.JawPower) || g.JawPower > 1.0 {
+		return fmt.Errorf("invalid jaw_power value %v (must be in [0, 1])", g.JawPower)
+	}
+	if isInvalidNonNeg(g.Insulation) || g.Insulation > 1.0 {
+		return fmt.Errorf("invalid insulation value %v (must be in [0, 1])", g.Insulation)
+	}
+	if isInvalidNonNeg(g.SmellGain) || g.SmellGain > MaxSmellGain {
+		return fmt.Errorf("invalid smell_gain value %v (must be in [0, %v])", g.SmellGain, MaxSmellGain)
 	}
 	if isInvalidNonNeg(g.ColorR) || g.ColorR > 1.0 ||
 		isInvalidNonNeg(g.ColorG) || g.ColorG > 1.0 ||
@@ -501,6 +546,15 @@ func (g *Genome) mutateTraits(rng *rand.Rand, rate float64) {
 	}
 	if rng.Float64() < rate*armorRateScale {
 		g.Armor = clamp(g.Armor+rng.NormFloat64()*armorStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*jawPowerRateScale {
+		g.JawPower = clamp(g.JawPower+rng.NormFloat64()*jawPowerStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*insulationRateScale {
+		g.Insulation = clamp(g.Insulation+rng.NormFloat64()*insulationStdDev, 0, 1)
+	}
+	if rng.Float64() < rate*smellGainRateScale {
+		g.SmellGain = clamp(g.SmellGain+rng.NormFloat64()*smellGainStdDev, 0, MaxSmellGain)
 	}
 	if rng.Float64() < rate*scentProfileRateScale {
 		g.ScentProfile = clamp(g.ScentProfile+rng.NormFloat64()*scentProfileStdDev, 0, 1)

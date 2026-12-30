@@ -32,31 +32,33 @@ type NicheCounters struct {
 
 // SpeciesStats captures identical metrics for every ecological niche (no species privileged).
 type SpeciesStats struct {
-	Niche          string         `json:"niche"`
-	Count          int            `json:"count"`
-	Share          float64        `json:"share"`
-	InSafe         int            `json:"in_safe"`
-	Lineages       int            `json:"lineages"`
-	MaxGeneration  uint32         `json:"max_generation"`
-	AvgAge         float64        `json:"avg_age"`
-	AvgEnergy      float64        `json:"avg_energy"`
-	AvgFoodEaten   float64        `json:"avg_food_eaten"`
-	AvgNeurons     float64        `json:"avg_neurons"`
-	AvgConnections float64        `json:"avg_connections"`
-	AvgRecurrent   float64        `json:"avg_recurrent,omitempty"`
-	AvgVisionDeg   float64        `json:"avg_vision_deg"`
-	AvgEyeAngleDeg float64        `json:"avg_eye_angle_deg,omitempty"`
-	AvgBodySize    float64        `json:"avg_body_size"`
-	AvgArmor       float64        `json:"avg_armor,omitempty"`
-	AvgColorR      float64        `json:"avg_color_r"`
-	AvgColorG      float64        `json:"avg_color_g"`
-	AvgColorB      float64        `json:"avg_color_b"`
-	AvgHerbivory   float64        `json:"avg_herbivory"`
-	AvgCarrion     float64        `json:"avg_carrion"`
-	AvgCarnivory   float64        `json:"avg_carnivory"`
-	TotalBirths    uint64         `json:"total_births"`
-	TotalDeaths    uint64         `json:"total_deaths"`
-	DeathsByCause  DeathBreakdown `json:"deaths_by_cause"`
+	Niche           string         `json:"niche"`
+	Count           int            `json:"count"`
+	Share           float64        `json:"share"`
+	InSafe          int            `json:"in_safe"`
+	Lineages        int            `json:"lineages"`
+	MaxGeneration   uint32         `json:"max_generation"`
+	AvgAge          float64        `json:"avg_age"`
+	AvgEnergy       float64        `json:"avg_energy"`
+	AvgFoodEaten    float64        `json:"avg_food_eaten"`
+	AvgNeurons      float64        `json:"avg_neurons"`
+	AvgConnections  float64        `json:"avg_connections"`
+	AvgRecurrent    float64        `json:"avg_recurrent,omitempty"`
+	AvgPlasticDelta float64        `json:"avg_plastic_delta,omitempty"`
+	AvgLearningRate float64        `json:"avg_learning_rate,omitempty"`
+	AvgVisionDeg    float64        `json:"avg_vision_deg"`
+	AvgEyeAngleDeg  float64        `json:"avg_eye_angle_deg,omitempty"`
+	AvgBodySize     float64        `json:"avg_body_size"`
+	AvgArmor        float64        `json:"avg_armor,omitempty"`
+	AvgColorR       float64        `json:"avg_color_r"`
+	AvgColorG       float64        `json:"avg_color_g"`
+	AvgColorB       float64        `json:"avg_color_b"`
+	AvgHerbivory    float64        `json:"avg_herbivory"`
+	AvgCarrion      float64        `json:"avg_carrion"`
+	AvgCarnivory    float64        `json:"avg_carnivory"`
+	TotalBirths     uint64         `json:"total_births"`
+	TotalDeaths     uint64         `json:"total_deaths"`
+	DeathsByCause   DeathBreakdown `json:"deaths_by_cause"`
 }
 
 // LineageOrigin captures how and why a lineage was founded.
@@ -88,27 +90,29 @@ type EstablishedFork struct {
 
 // LineageStats summarizes how a surviving lineage is performing.
 type LineageStats struct {
-	LineageID      uint64  `json:"lineage_id"`
-	Niche          string  `json:"niche"`
-	Count          int     `json:"count"`
-	Share          float64 `json:"share"`
-	MaxGeneration  uint32  `json:"max_generation"`
-	AvgEnergy      float64 `json:"avg_energy"`
-	AvgFoodEaten   float64 `json:"avg_food_eaten"`
-	AvgNeurons     float64 `json:"avg_neurons"`
-	AvgConnections float64 `json:"avg_connections"`
-	AvgRecurrent   float64 `json:"avg_recurrent,omitempty"`
-	AvgMetabolism  float64 `json:"avg_metabolism"`
-	AvgVisionDeg   float64 `json:"avg_vision_deg"`
-	AvgEyeAngleDeg float64 `json:"avg_eye_angle_deg,omitempty"`
-	AvgBodySize    float64 `json:"avg_body_size"`
-	AvgArmor       float64 `json:"avg_armor,omitempty"`
-	AvgColorR      float64 `json:"avg_color_r"`
-	AvgColorG      float64 `json:"avg_color_g"`
-	AvgColorB      float64 `json:"avg_color_b"`
-	AvgHerbivory   float64 `json:"avg_herbivory"`
-	AvgCarrion     float64 `json:"avg_carrion"`
-	AvgCarnivory   float64 `json:"avg_carnivory"`
+	LineageID       uint64  `json:"lineage_id"`
+	Niche           string  `json:"niche"`
+	Count           int     `json:"count"`
+	Share           float64 `json:"share"`
+	MaxGeneration   uint32  `json:"max_generation"`
+	AvgEnergy       float64 `json:"avg_energy"`
+	AvgFoodEaten    float64 `json:"avg_food_eaten"`
+	AvgNeurons      float64 `json:"avg_neurons"`
+	AvgConnections  float64 `json:"avg_connections"`
+	AvgRecurrent    float64 `json:"avg_recurrent,omitempty"`
+	AvgPlasticDelta float64 `json:"avg_plastic_delta,omitempty"`
+	AvgLearningRate float64 `json:"avg_learning_rate,omitempty"`
+	AvgMetabolism   float64 `json:"avg_metabolism"`
+	AvgVisionDeg    float64 `json:"avg_vision_deg"`
+	AvgEyeAngleDeg  float64 `json:"avg_eye_angle_deg,omitempty"`
+	AvgBodySize     float64 `json:"avg_body_size"`
+	AvgArmor        float64 `json:"avg_armor,omitempty"`
+	AvgColorR       float64 `json:"avg_color_r"`
+	AvgColorG       float64 `json:"avg_color_g"`
+	AvgColorB       float64 `json:"avg_color_b"`
+	AvgHerbivory    float64 `json:"avg_herbivory"`
+	AvgCarrion      float64 `json:"avg_carrion"`
+	AvgCarnivory    float64 `json:"avg_carnivory"`
 	LineageOrigin
 }
 
@@ -141,32 +145,34 @@ type Stats struct {
 }
 
 type groupAccum struct {
-	id         uint64
-	niche      organism.Niche
-	count      int
-	inSafe     int
-	maxGen     uint32
-	oldestAge  uint64
-	lineages   map[uint64]struct{}
-	sumGen     float64
-	sumAge     float64
-	sumEnergy  float64
-	sumFood    float64
+	id           uint64
+	niche        organism.Niche
+	count        int
+	inSafe       int
+	maxGen       uint32
+	oldestAge    uint64
+	lineages     map[uint64]struct{}
+	sumGen       float64
+	sumAge       float64
+	sumEnergy    float64
+	sumFood      float64
 	sumNeurons   float64
 	sumHidden    float64
 	sumConns     float64
 	sumRecurrent float64
+	sumPlastic   float64
+	sumLR        float64
 	sumMetab     float64
-	sumVision   float64
-	sumEyeAngle float64
-	sumSize     float64
-	sumArmor    float64
-	sumColorR   float64
-	sumColorG   float64
-	sumColorB   float64
-	sumHerb    float64
-	sumCarr    float64
-	sumCarn    float64
+	sumVision    float64
+	sumEyeAngle  float64
+	sumSize      float64
+	sumArmor     float64
+	sumColorR    float64
+	sumColorG    float64
+	sumColorB    float64
+	sumHerb      float64
+	sumCarr      float64
+	sumCarn      float64
 }
 
 func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngleDeg, bodySize float64) {
@@ -191,6 +197,8 @@ func (a *groupAccum) add(o *organism.Organism, inCover bool, visionDeg, eyeAngle
 	a.sumHidden += float64(o.Brain.NumHidden())
 	a.sumConns += float64(len(o.Brain.Connections))
 	a.sumRecurrent += float64(o.Brain.NumRecurrent())
+	a.sumPlastic += o.Brain.MeanWeightDelta()
+	a.sumLR += o.Genome.LearningRate
 	a.sumMetab += o.Genome.Metabolism
 	a.sumVision += visionDeg
 	a.sumEyeAngle += eyeAngleDeg
@@ -225,28 +233,30 @@ func (a *groupAccum) toLineageStats(totalPop float64, useExplicitNiche bool, ori
 		}
 	}
 	return LineageStats{
-		LineageID:      a.id,
-		Niche:          niche.String(),
-		Count:          a.count,
-		Share:          share,
-		MaxGeneration:  a.maxGen,
-		AvgEnergy:      a.sumEnergy / c,
-		AvgFoodEaten:   a.sumFood / c,
-		AvgNeurons:     a.sumNeurons / c,
-		AvgConnections: a.sumConns / c,
-		AvgRecurrent:   a.sumRecurrent / c,
-		AvgMetabolism:  a.sumMetab / c,
-		AvgVisionDeg:   a.sumVision / c,
-		AvgEyeAngleDeg: a.sumEyeAngle / c,
-		AvgBodySize:    a.sumSize / c,
-		AvgArmor:       a.sumArmor / c,
-		AvgColorR:      a.sumColorR / c,
-		AvgColorG:      a.sumColorG / c,
-		AvgColorB:      a.sumColorB / c,
-		AvgHerbivory:   ah,
-		AvgCarrion:     ac,
-		AvgCarnivory:   ap,
-		LineageOrigin:  origin,
+		LineageID:       a.id,
+		Niche:           niche.String(),
+		Count:           a.count,
+		Share:           share,
+		MaxGeneration:   a.maxGen,
+		AvgEnergy:       a.sumEnergy / c,
+		AvgFoodEaten:    a.sumFood / c,
+		AvgNeurons:      a.sumNeurons / c,
+		AvgConnections:  a.sumConns / c,
+		AvgRecurrent:    a.sumRecurrent / c,
+		AvgPlasticDelta: a.sumPlastic / c,
+		AvgLearningRate: a.sumLR / c,
+		AvgMetabolism:   a.sumMetab / c,
+		AvgVisionDeg:    a.sumVision / c,
+		AvgEyeAngleDeg:  a.sumEyeAngle / c,
+		AvgBodySize:     a.sumSize / c,
+		AvgArmor:        a.sumArmor / c,
+		AvgColorR:       a.sumColorR / c,
+		AvgColorG:       a.sumColorG / c,
+		AvgColorB:       a.sumColorB / c,
+		AvgHerbivory:    ah,
+		AvgCarrion:      ac,
+		AvgCarnivory:    ap,
+		LineageOrigin:   origin,
 	}
 }
 
@@ -373,6 +383,8 @@ func ComputeStats(
 			ss.AvgNeurons = sa.sumNeurons / c
 			ss.AvgConnections = sa.sumConns / c
 			ss.AvgRecurrent = sa.sumRecurrent / c
+			ss.AvgPlasticDelta = sa.sumPlastic / c
+			ss.AvgLearningRate = sa.sumLR / c
 			ss.AvgVisionDeg = sa.sumVision / c
 			ss.AvgEyeAngleDeg = sa.sumEyeAngle / c
 			ss.AvgBodySize = sa.sumSize / c

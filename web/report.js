@@ -53,6 +53,7 @@
     trackLineages: document.getElementById("track-lineages"),
     trackBrain: document.getElementById("track-brain"),
     trackMemory: document.getElementById("track-memory"),
+    memoryModeTabs: document.getElementById("memory-mode-tabs"),
   };
 
   const CHART_GROUP = "primordial-report";
@@ -89,6 +90,7 @@
   let dragMode = "select"; // "select" (box zoom) or "pan" (drag scroll)
   let nicheTraitMetric = "metabolism";
   let opticsMode = "all"; // "all" or "niche"
+  let memoryMode = "all"; // "all" or "niche"
   let charts = [];
   let zoomedRows = null;
   let zoomFetchTimer = null;
@@ -293,6 +295,13 @@
     }
     el.eraPanel.classList.remove("hidden");
     const hasNicheDetails = eras.some((e) => e.niches && (e.niches.herbivore || e.niches.predator));
+    const hasNicheBrain = eras.some(
+      (e) =>
+        e.niches &&
+        Object.values(e.niches).some(
+          (n) => (n.recurrent || 0) > 0 || (n.plastic_delta || 0) > 0 || (n.learning_rate || 0) > 0
+        )
+    );
     const hasPredBreakdown = eras.some((e) => (e.pred_on_pred || 0) > 0);
     if (el.eraCount) el.eraCount.textContent = `${eras.length} era${eras.length === 1 ? "" : "s"}`;
 
@@ -302,8 +311,8 @@
         <th>Pop (H / S / P / O)</th>
         <th>Plants / Corpses</th>
         <th>Cov%</th>
-        <th>Herbivore (Size · Arm · Hid · Cov)</th>
-        <th>Predator (Size · Arm · FOV · Hid · Cov)</th>
+        <th>Herbivore (${hasNicheBrain ? "Size · Arm · Hid/↻ · Δ · Cov" : "Size · Arm · Hid · Cov"})</th>
+        <th>Predator (${hasNicheBrain ? "Size · Arm · FOV · Hid/↻ · Δ · Cov" : "Size · Arm · FOV · Hid · Cov"})</th>
         <th>Pred Kills${hasPredBreakdown ? " (P→P)" : ""}</th>
       </tr>`;
     } else {
@@ -333,11 +342,19 @@
       if (hasNicheDetails) {
         const h = era.niches && era.niches.herbivore;
         const p = era.niches && era.niches.predator;
+        const brainPart = (n) =>
+          hasNicheBrain
+            ? `${n.hidden.toFixed(1)}h/${(n.recurrent || 0).toFixed(1)}↻ · Δ${(n.plastic_delta || 0).toFixed(3)}`
+            : `${n.hidden.toFixed(1)}h`;
+        const brainTip = (n) =>
+          hasNicheBrain && (n.learning_rate || 0) > 0
+            ? ` title="LR ${(n.learning_rate || 0).toFixed(4)} · Recurrent ${(n.recurrent || 0).toFixed(2)} · Plastic Δ ${(n.plastic_delta || 0).toFixed(4)}"`
+            : "";
         const hCell = h
-          ? `${h.has_color ? swatchHTML(h.color_r, h.color_g, h.color_b) : ""}<span class="mono">${h.body_size.toFixed(2)}× · ${(h.armor * 100).toFixed(0)}% · ${h.hidden.toFixed(1)}h · ${(h.cover_share * 100).toFixed(0)}%</span>`
+          ? `${h.has_color ? swatchHTML(h.color_r, h.color_g, h.color_b) : ""}<span class="mono"${brainTip(h)}>${h.body_size.toFixed(2)}× · ${(h.armor * 100).toFixed(0)}% · ${brainPart(h)} · ${(h.cover_share * 100).toFixed(0)}%</span>`
           : `<span class="muted">—</span>`;
         const pCell = p
-          ? `${p.has_color ? swatchHTML(p.color_r, p.color_g, p.color_b) : ""}<span class="mono">${p.body_size.toFixed(2)}× · ${(p.armor * 100).toFixed(0)}% · ${Math.round(p.vision_deg)}° · ${p.hidden.toFixed(1)}h · ${(p.cover_share * 100).toFixed(0)}%</span>`
+          ? `${p.has_color ? swatchHTML(p.color_r, p.color_g, p.color_b) : ""}<span class="mono"${brainTip(p)}>${p.body_size.toFixed(2)}× · ${(p.armor * 100).toFixed(0)}% · ${Math.round(p.vision_deg)}° · ${brainPart(p)} · ${(p.cover_share * 100).toFixed(0)}%</span>`
           : `<span class="muted">—</span>`;
         tr.innerHTML = `
           <td class="mono"><strong>${escapeHTML(era.label)}</strong></td>
@@ -396,7 +413,9 @@
     const fmtNicheEra = (era, key) => {
       const n = era && era.niches && era.niches[key];
       if (!n) return `<span class="muted">—</span>`;
-      return `${n.has_color ? swatchHTML(n.color_r, n.color_g, n.color_b) : ""}${n.body_size.toFixed(2)}× · ${(n.armor * 100).toFixed(0)}% arm · ${Math.round(n.vision_deg)}° · ${n.hidden.toFixed(1)}h`;
+      const hasBrain = (n.recurrent || 0) > 0 || (n.plastic_delta || 0) > 0 || (n.learning_rate || 0) > 0;
+      const brainExtra = hasBrain ? `/${(n.recurrent || 0).toFixed(1)}↻ · Δ${(n.plastic_delta || 0).toFixed(3)}` : "";
+      return `${n.has_color ? swatchHTML(n.color_r, n.color_g, n.color_b) : ""}${n.body_size.toFixed(2)}× · ${(n.armor * 100).toFixed(0)}% arm · ${Math.round(n.vision_deg)}° · ${n.hidden.toFixed(1)}h${brainExtra}`;
     };
 
     const rowsHTML = [
@@ -1389,27 +1408,7 @@
     );
 
     // 12. Memory & Lifetime Plasticity
-    charts[11].setOption(
-      baseTrackOption(rows, events, rowByTick, {
-        yAxes: [
-          makeYAxis({}),
-          makeYAxis({ max: 100, color: "#34d399", splitLine: false, formatter: (v) => `${v}%` }),
-        ],
-        series: [
-          lineSeries("Avg Recurrent Synapses", rows.map((r) => [r.tick, Number((r.avg_recurrent || 0).toFixed(2))]), "#22d3ee", { width: 2.0 }),
-          lineSeries("Lifetime Learning Δ", rows.map((r) => [r.tick, Number((r.avg_plastic_delta || 0).toFixed(3))]), "#facc15", { width: 1.8 }),
-          lineSeries("% Recurrent Brains", rows.map((r) => [r.tick, Number(((r.recurrent_share || 0) * 100).toFixed(1))]), "#34d399", { yAxisIndex: 1, width: 1.6 }),
-          lineSeries("Learning Rate (×100)", rows.map((r) => [r.tick, Number(((r.avg_learning_rate || 0) * 100).toFixed(2))]), "#f472b6", { width: 1.4, dash: true }),
-        ],
-        tooltipFmt: (name, val, r) => {
-          if (name === "% Recurrent Brains") return `${Number(val).toFixed(1)}%`;
-          if (name === "Learning Rate (×100)") return Number(r ? r.avg_learning_rate : val / 100).toFixed(4);
-          if (name === "Lifetime Learning Δ") return Number(val).toFixed(3);
-          return Number(val).toFixed(2);
-        },
-      }),
-      true
-    );
+    renderMemoryTrack(charts[11], rows, events, rowByTick);
 
     applyDragMode();
   }
@@ -1542,6 +1541,35 @@
         nicheField: "armor",
         maxPct: true,
       },
+      jaw_power: {
+        label: "Jaw Power %",
+        scale: 100,
+        digits: 1,
+        fmt: (v) => `${Number(v).toFixed(1)}%`,
+        axisFmt: (v) => `${v}%`,
+        overall: (r) => (r.avg_jaw_power || 0) * 100,
+        nicheField: "jaw_power",
+        maxPct: true,
+      },
+      insulation: {
+        label: "Insulation %",
+        scale: 100,
+        digits: 1,
+        fmt: (v) => `${Number(v).toFixed(1)}%`,
+        axisFmt: (v) => `${v}%`,
+        overall: (r) => (r.avg_insulation || 0) * 100,
+        nicheField: "insulation",
+        maxPct: true,
+      },
+      smell_gain: {
+        label: "Smell Sensitivity",
+        scale: 1,
+        digits: 2,
+        fmt: (v) => `${Number(v).toFixed(2)}×`,
+        axisFmt: (v) => `${Number(v).toFixed(1)}×`,
+        overall: (r) => r.avg_smell_gain || 0,
+        nicheField: "smell_gain",
+      },
       hidden: {
         label: "Hidden Neurons",
         scale: 1,
@@ -1550,6 +1578,37 @@
         axisFmt: (v) => Number(v).toFixed(1),
         overall: (r) => r.avg_hidden || 0,
         nicheField: "hidden",
+      },
+      recurrent: {
+        label: "Recurrent Synapses",
+        scale: 1,
+        digits: 2,
+        fmt: (v) => Number(v).toFixed(2),
+        axisFmt: (v) => Number(v).toFixed(1),
+        overall: (r) => r.avg_recurrent || 0,
+        nicheField: "recurrent",
+      },
+      plastic_delta: {
+        label: "Lifetime Learning Δ",
+        scale: 1,
+        digits: 4,
+        fmt: (v) => Number(v).toFixed(4),
+        axisFmt: (v) => Number(v).toFixed(3),
+        overall: (r) => r.avg_plastic_delta || 0,
+        nicheField: "plastic_delta",
+        allowLog: true,
+        logMin: 0.0005,
+      },
+      learning_rate: {
+        label: "Learning Rate",
+        scale: 1,
+        digits: 4,
+        fmt: (v) => Number(v).toFixed(4),
+        axisFmt: (v) => Number(v).toFixed(3),
+        overall: (r) => r.avg_learning_rate || 0,
+        nicheField: "learning_rate",
+        allowLog: true,
+        logMin: 0.0001,
       },
       age: {
         label: "Avg Age",
@@ -1699,6 +1758,94 @@
           if (val === null || val === undefined) return "—";
           if (name.includes("±°") || name.includes("Placement")) return `±${Number(val).toFixed(1)}°`;
           return `${Number(val).toFixed(1)}°`;
+        },
+      }),
+      true
+    );
+  }
+
+  function renderMemoryTrack(chart, rows, events, rowByTick) {
+    const hasNicheMemory = rows.some(
+      (r) =>
+        r.niche_traits &&
+        Object.values(r.niche_traits).some(
+          (st) => st && (st.recurrent !== undefined || st.plastic_delta !== undefined || st.learning_rate !== undefined)
+        )
+    );
+    const useNiche = memoryMode === "niche" && hasNicheMemory;
+
+    if (useNiche) {
+      const niches = [
+        { key: "herbivore", label: "Herb", color: "#34d399", count: (r) => r.herbivores || 0 },
+        { key: "predator", label: "Pred", color: "#ec4899", count: (r) => r.predators || 0 },
+        { key: "scavenger", label: "Scav", color: "#f59e0b", count: (r) => r.scavengers || 0 },
+        { key: "omnivore", label: "Omni", color: "#a78bfa", count: (r) => r.omnivores || 0 },
+      ];
+      const series = [];
+      for (const n of niches) {
+        let hasAny = false;
+        const recPts = rows.map((r) => {
+          const st = r.niche_traits && r.niche_traits[n.key];
+          if (n.count(r) > 0 && st && st.recurrent !== undefined) {
+            hasAny = true;
+            return [r.tick, Number(st.recurrent.toFixed(2))];
+          }
+          return [r.tick, null];
+        });
+        const plastPts = rows.map((r) => {
+          const st = r.niche_traits && r.niche_traits[n.key];
+          if (n.count(r) > 0 && st && st.plastic_delta !== undefined) {
+            hasAny = true;
+            return [r.tick, Number(st.plastic_delta.toFixed(4))];
+          }
+          return [r.tick, null];
+        });
+        if (hasAny) {
+          series.push(lineSeries(`${n.label} Recurrent`, recPts, n.color, { width: 1.9 }));
+          series.push(lineSeries(`${n.label} Plastic Δ`, plastPts, n.color, { yAxisIndex: 1, width: 1.4, dash: true }));
+        }
+      }
+      const keyByLabel = { Herb: "herbivore", Pred: "predator", Scav: "scavenger", Omni: "omnivore" };
+      chart.setOption(
+        baseTrackOption(rows, events, rowByTick, {
+          yAxes: [
+            makeYAxis({ formatter: (v) => Number(v).toFixed(1) }),
+            makeYAxis({ color: "#facc15", splitLine: false, formatter: (v) => Number(v).toFixed(3) }),
+          ],
+          series,
+          tooltipFmt: (name, val, r) => {
+            if (val === null || val === undefined) return "—";
+            if (name.includes("Plastic Δ")) {
+              const label = name.split(" ")[0];
+              const st = r && r.niche_traits && r.niche_traits[keyByLabel[label]];
+              const lrNote = st && st.learning_rate !== undefined ? ` (LR ${Number(st.learning_rate).toFixed(4)})` : "";
+              return `${Number(val).toFixed(4)}${lrNote}`;
+            }
+            return `${Number(val).toFixed(2)}↻`;
+          },
+        }),
+        true
+      );
+      return;
+    }
+
+    chart.setOption(
+      baseTrackOption(rows, events, rowByTick, {
+        yAxes: [
+          makeYAxis({}),
+          makeYAxis({ max: 100, color: "#34d399", splitLine: false, formatter: (v) => `${v}%` }),
+        ],
+        series: [
+          lineSeries("Avg Recurrent Synapses", rows.map((r) => [r.tick, Number((r.avg_recurrent || 0).toFixed(2))]), "#22d3ee", { width: 2.0 }),
+          lineSeries("Lifetime Learning Δ", rows.map((r) => [r.tick, Number((r.avg_plastic_delta || 0).toFixed(3))]), "#facc15", { width: 1.8 }),
+          lineSeries("% Recurrent Brains", rows.map((r) => [r.tick, Number(((r.recurrent_share || 0) * 100).toFixed(1))]), "#34d399", { yAxisIndex: 1, width: 1.6 }),
+          lineSeries("Learning Rate (×100)", rows.map((r) => [r.tick, Number(((r.avg_learning_rate || 0) * 100).toFixed(2))]), "#f472b6", { width: 1.4, dash: true }),
+        ],
+        tooltipFmt: (name, val, r) => {
+          if (name === "% Recurrent Brains") return `${Number(val).toFixed(1)}%`;
+          if (name === "Learning Rate (×100)") return Number(r ? r.avg_learning_rate : val / 100).toFixed(4);
+          if (name === "Lifetime Learning Δ") return Number(val).toFixed(3);
+          return Number(val).toFixed(2);
         },
       }),
       true
@@ -2123,6 +2270,25 @@
         const events = currentDetail.events || [];
         renderOpticsTrack(charts[7], rows, events, buildRowLookup(rows));
         restoreZoomOnChart(charts[7], win);
+        applyDragMode();
+      }
+    });
+  }
+
+  if (el.memoryModeTabs) {
+    el.memoryModeTabs.addEventListener("click", (evt) => {
+      const btn = evt.target.closest("[data-memory]");
+      if (!btn) return;
+      memoryMode = btn.dataset.memory;
+      for (const b of el.memoryModeTabs.querySelectorAll(".tab-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      if (currentDetail && charts[11]) {
+        const win = currentZoomWindow();
+        const rows = activeRows();
+        const events = currentDetail.events || [];
+        renderMemoryTrack(charts[11], rows, events, buildRowLookup(rows));
+        restoreZoomOnChart(charts[11], win);
         applyDragMode();
       }
     });

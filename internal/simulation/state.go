@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	stateFormatVersion    = 21
+	stateFormatVersion    = 22
 	minSupportedFormatVer = 20
 	loadTempPRNGSeed      = 1
 	stateFileMode         = 0o644
@@ -44,25 +44,25 @@ type engineState struct {
 }
 
 type savedOrganism struct {
-	ID             uint64          `json:"id"`
-	ParentID       uint64          `json:"parent_id"`
-	LineageID      uint64          `json:"lineage_id"`
-	Generation     uint32          `json:"generation"`
-	X              float64         `json:"x"`
-	Y              float64         `json:"y"`
-	Heading        float64         `json:"heading"`
-	Speed          float64         `json:"speed"`
-	Energy         float64         `json:"energy"`
-	MaxEnergy      float64         `json:"max_energy"`
-	PrevEnergy     float64         `json:"prev_energy"`
-	AvgEnergyDelta float64         `json:"avg_energy_delta,omitempty"`
-	Pain           float64         `json:"pain,omitempty"`
-	Age            uint64          `json:"age"`
-	BioAge         float64         `json:"bio_age,omitempty"`
-	MaxBioAge      float64         `json:"max_bio_age,omitempty"`
-	AttackCooldown uint16          `json:"attack_cooldown,omitempty"`
-	FoodEaten      uint32          `json:"food_eaten"`
-	Offspring      uint32          `json:"offspring"`
+	ID                uint64          `json:"id"`
+	ParentID          uint64          `json:"parent_id"`
+	LineageID         uint64          `json:"lineage_id"`
+	Generation        uint32          `json:"generation"`
+	X                 float64         `json:"x"`
+	Y                 float64         `json:"y"`
+	Heading           float64         `json:"heading"`
+	Speed             float64         `json:"speed"`
+	Energy            float64         `json:"energy"`
+	MaxEnergy         float64         `json:"max_energy"`
+	PrevEnergy        float64         `json:"prev_energy"`
+	AvgEnergyDelta    float64         `json:"avg_energy_delta,omitempty"`
+	Pain              float64         `json:"pain,omitempty"`
+	Age               uint64          `json:"age"`
+	BioAge            float64         `json:"bio_age,omitempty"`
+	MaxBioAge         float64         `json:"max_bio_age,omitempty"`
+	AttackCooldown    uint16          `json:"attack_cooldown,omitempty"`
+	FoodEaten         uint32          `json:"food_eaten"`
+	Offspring         uint32          `json:"offspring"`
 	Genome            genetics.Genome `json:"genome"`
 	BrainState        []float64       `json:"brain_state"`
 	LearnedWeights    []float64       `json:"learned_weights,omitempty"`
@@ -87,25 +87,25 @@ func (e *Engine) Save(path string) error {
 			activeFounders[o.LineageID] = f
 		}
 		savedOrgs[i] = savedOrganism{
-			ID:             o.ID,
-			ParentID:       o.ParentID,
-			LineageID:      o.LineageID,
-			Generation:     o.Generation,
-			X:              o.X,
-			Y:              o.Y,
-			Heading:        o.Heading,
-			Speed:          o.Speed,
-			Energy:         o.Energy,
-			MaxEnergy:      o.MaxEnergy,
-			PrevEnergy:     o.PrevEnergy,
-			AvgEnergyDelta: o.AvgEnergyDelta,
-			Pain:           o.Pain,
-			Age:            o.Age,
-			BioAge:         o.BioAge,
-			MaxBioAge:      o.MaxBioAge,
-			AttackCooldown: o.AttackCooldown,
-			FoodEaten:      o.FoodEaten,
-			Offspring:      o.Offspring,
+			ID:                o.ID,
+			ParentID:          o.ParentID,
+			LineageID:         o.LineageID,
+			Generation:        o.Generation,
+			X:                 o.X,
+			Y:                 o.Y,
+			Heading:           o.Heading,
+			Speed:             o.Speed,
+			Energy:            o.Energy,
+			MaxEnergy:         o.MaxEnergy,
+			PrevEnergy:        o.PrevEnergy,
+			AvgEnergyDelta:    o.AvgEnergyDelta,
+			Pain:              o.Pain,
+			Age:               o.Age,
+			BioAge:            o.BioAge,
+			MaxBioAge:         o.MaxBioAge,
+			AttackCooldown:    o.AttackCooldown,
+			FoodEaten:         o.FoodEaten,
+			Offspring:         o.Offspring,
 			Genome:            o.Genome.Clone(o.Genome.ID),
 			BrainState:        cloneSlice(o.Brain.State),
 			LearnedWeights:    weightsCopy,
@@ -236,6 +236,15 @@ func (e *Engine) Load(path string) error {
 			so.Genome.ColorR = clamp01(0.15*h + 0.95*c + 0.95*p)
 			so.Genome.ColorG = clamp01(0.85*h + 0.68*c + 0.22*p)
 			so.Genome.ColorB = clamp01(0.65*h + 0.10*c + 0.58*p)
+		}
+		if st.FormatVersion < 22 {
+			// Migrate pre-v22 checkpoints that lacked JawPower and SmellGain.
+			if so.Genome.SmellGain == 0 {
+				so.Genome.SmellGain = genetics.DefaultSmellGain
+			}
+			if so.Genome.JawPower == 0 && so.Genome.Carnivory > organism.DietZeroFloor {
+				so.Genome.JawPower = clamp01(so.Genome.Carnivory)
+			}
 		}
 		o := organism.New(
 			so.ID,

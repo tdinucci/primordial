@@ -1729,7 +1729,14 @@
       const fx = f.x * sx;
       const fy = f.y * sy;
       if (f.corpse) {
-        wctx.fillStyle = f.rotting ? "rgba(167, 139, 250, 0.90)" : "rgba(250, 204, 21, 0.92)";
+        if (f.color_r !== undefined && f.color_g !== undefined && f.color_b !== undefined) {
+          const r = Math.round(Math.min(255, Math.max(0, f.color_r * 255)));
+          const g = Math.round(Math.min(255, Math.max(0, f.color_g * 255)));
+          const b = Math.round(Math.min(255, Math.max(0, f.color_b * 255)));
+          wctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.92)`;
+        } else {
+          wctx.fillStyle = f.rotting ? "rgba(167, 139, 250, 0.90)" : "rgba(250, 204, 21, 0.92)";
+        }
       } else {
         wctx.fillStyle = "rgba(74, 222, 128, 0.76)";
       }
@@ -2269,7 +2276,7 @@
     move: "Speed: −1 stop/rest · +1 full speed (convex energy cost)",
     thrust: "Speed: −1 stop · +1 full speed",
     turn: "Steering: −1 left (CCW) · +1 right (CW)",
-    bite: "Mandibles: ≥0.05 strikes targets in forward jaw cone",
+    bite: "Mouth / mandibles: ≥0.05 grazes plants, feeds on carcasses, or strikes prey in forward jaw cone",
   };
 
   const brainViews = {
@@ -2533,8 +2540,8 @@
     }
     if (kind === "bite") {
       return {
-        title: `${name} (Mandibles)`,
-        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 snap mandibles inside the ±45° forward jaw cone (spends energy & cooldown even on a miss; armed targets fight back head-on); below +0.05 jaws stay idle.`,
+        title: `${name} (Mouth / Mandibles)`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 actively bite to graze plants, feed on carcasses, or strike living prey inside the ±60° forward jaw cone (always spends a light jaw-muscle cost, plus heavy mandible cost & cooldown when armed); below +0.05 jaws stay closed.`,
       };
     }
     return {
