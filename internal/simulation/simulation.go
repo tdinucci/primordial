@@ -67,6 +67,7 @@ const (
 	biteDrainYieldFrac       = 0.85          // Strictly < 1.0 with dietEfficiencyMax=0.95 (trophic energy loss)
 	plasticityRewardDivisor  = 10.0          // Scales RPE energy units into [-1, +1] neuromodulator range
 	plasticityBaselineAlpha  = 0.02          // ~50-tick EMA smoothing window for expected per-tick energy change
+	painPlasticityPenalty    = 0.60          // Nociceptive aversive reinforcement per unit of new AcutePain in [0, 1]
 	offspringSpawnRadiusMult = 2.05
 	offspringSpawnRearJitter = 0.60 // ±~34° behind parent's tail so newborn never spawns in front of jaws
 
@@ -156,10 +157,13 @@ func New(cfg experiment.Config) (*Engine, error) {
 		cfg.World.FoodEnergy,
 		cfg.World.FoodRegrowthRate,
 		world.WorldOptions{
-			FoodZoneCount:   cfg.World.FoodZoneCount,
-			SafeZoneCount:   cfg.World.SafeZoneCount,
-			ObstacleCount:   cfg.World.ObstacleCount,
-			ThermalGradient: cfg.World.ThermalGradient,
+			FoodZoneCount:      cfg.World.FoodZoneCount,
+			SafeZoneCount:      cfg.World.SafeZoneCount,
+			ObstacleCount:      cfg.World.ObstacleCount,
+			RidgeShare:         cfg.World.RidgeShare,
+			ThermalGradient:    cfg.World.ThermalGradient,
+			CorpseFullRotTicks: cfg.World.CorpseFullRotTicks,
+			CorpseDecayTicks:   cfg.World.CorpseDecayTicks,
 		},
 		rng,
 	)
@@ -244,8 +248,12 @@ func (e *Engine) seedPrimordialPopulation() {
 			e.world.AddFood(dx, dy, initialDetritusEnergy, true)
 			if len(e.world.Foods) > 0 {
 				f := &e.world.Foods[len(e.world.Foods)-1]
-				f.Age = uint16(e.rng.IntN(world.CorpseFullRotTicks))
-				f.Decay = float64(f.Age) / float64(world.CorpseFullRotTicks)
+				fullRot := int(e.world.CorpseFullRotTicks)
+				if fullRot <= 0 {
+					fullRot = world.CorpseFullRotTicks
+				}
+				f.Age = uint16(e.rng.IntN(fullRot))
+				f.Decay = float64(f.Age) / float64(fullRot)
 			}
 		}
 		e.world.RebuildFoodIndex()
@@ -266,11 +274,23 @@ func (e *Engine) Tick() uint64 {
 // ambientCold is in [0, 1]: 0.0 at Summer noon, ~0.35 at Summer midnight,
 // ~0.65 at Winter noon (freezing all day), and 1.0 at Winter midnight.
 func (e *Engine) dayAndSeason() (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
-	return ClimateAtTick(e.tick, e.cfg.World.DayCycleTicks, e.cfg.World.SeasonCycleTicks)
+	return ClimateAtTickWithSeason(
+		e.tick,
+		e.cfg.World.DayCycleTicks,
+		e.cfg.World.SeasonCycleTicks,
+		e.cfg.World.SummerGrowthBonus,
+		e.cfg.World.WinterGrowthDrop,
+	)
 }
 
-// ClimateAtTick computes deterministic day/night and seasonal climate metrics for any tick and cycle config.
+// ClimateAtTick computes deterministic day/night and seasonal climate metrics using baseline seasonal swings.
 func ClimateAtTick(tick, dayCycle, seasonCycle uint64) (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
+	return ClimateAtTickWithSeason(tick, dayCycle, seasonCycle, summerGrowthBonus, winterGrowthDrop)
+}
+
+// ClimateAtTickWithSeason computes deterministic day/night and seasonal climate metrics with configurable
+// Summer growth bonus and Winter growth drop.
+func ClimateAtTickWithSeason(tick, dayCycle, seasonCycle uint64, summerBonus, winterDrop float64) (dayNum uint64, dayPhase, daylight float64, isNight bool, seasonName string, seasonPhase, seasonGrowth, ambientCold float64) {
 	cycle := dayCycle
 	if cycle == 0 {
 		cycle = fallbackDayCycleTicks
@@ -286,9 +306,9 @@ func ClimateAtTick(tick, dayCycle, seasonCycle uint64) (dayNum uint64, dayPhase,
 	seasonPhase = float64(tick%seasonCycle) / float64(seasonCycle)
 	seasonWave := math.Sin((seasonPhase - seasonWavePhaseShift) * 2 * math.Pi)
 	if seasonWave >= 0 {
-		seasonGrowth = 1.0 + summerGrowthBonus*seasonWave
+		seasonGrowth = 1.0 + summerBonus*seasonWave
 	} else {
-		seasonGrowth = 1.0 + winterGrowthDrop*seasonWave
+		seasonGrowth = 1.0 + winterDrop*seasonWave
 	}
 	seasonChill := (1.0 - seasonWave) * 0.5
 	nightChill := clamp01(1.0 - daylight)
@@ -353,6 +373,7 @@ func (e *Engine) Step() {
 		coverFactor := e.world.CoverFactor(o.X, o.Y)
 		clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
 		localCold := e.world.LocalAmbientCold(ambientCold, o.Y)
+		decayScent := e.world.ChemicalAt(world.ChemDecay, o.X, o.Y)
 		inputs := e.buildInputs(i, o, visionRange, visDaylight, seasonPhase, localCold, coverFactor, clusterWarmth)
 
 		dx, dy := o.Step(inputs, organism.Environment{
@@ -361,9 +382,16 @@ func (e *Engine) Step() {
 			AmbientCold:   localCold,
 			CoverFactor:   coverFactor,
 			ClusterWarmth: clusterWarmth,
+			DecayScent:    decayScent,
 		})
-		o.X, o.Y = e.world.Wrap(o.X+dx, o.Y+dy)
-		o.X, o.Y = e.world.ResolveObstacles(o.X, o.Y, o.Radius())
+		nx, ny := e.world.Wrap(o.X+dx, o.Y+dy)
+		var hitRock bool
+		var impactAngle float64
+		o.X, o.Y, hitRock, impactAngle = e.world.ResolveObstaclesWithImpact(nx, ny, o.Radius())
+		if hitRock && o.Alive && maxSpeed > 0 {
+			relAngle := wrapAngle(impactAngle - o.Heading)
+			o.ApplyRockImpact(o.Speed/maxSpeed, relAngle)
+		}
 		if !o.Alive {
 			continue
 		}
@@ -601,31 +629,35 @@ func (e *Engine) strikePrey(o *organism.Organism, targetIdx int, effort float64)
 	}
 	target := e.organisms[targetIdx]
 	damage := o.BiteDamage() * effort
-	_, drained := target.TakeBiteDamage(damage)
+	dx, dy := e.world.Delta(target.X, target.Y, o.X, o.Y)
+	relAngle := wrapAngle(math.Atan2(dy, dx) - target.Heading)
+	_, drained := target.TakeBiteDamage(damage, relAngle)
 
 	gain := drained * biteDrainYieldFrac * o.MeatEfficiency()
 	o.Feed(gain)
 }
 
 // applyLifetimePlasticity drives three-factor Hebbian learning with a dopamine-like
-// reward prediction error (RPE): current net energy change minus the organism's slow
-// running baseline.
+// reward prediction error (RPE) plus phasic nociceptive punishment (AcutePain):
 //
 // Why baseline-centered RPE instead of raw (Energy - PrevEnergy)?
 //   - Raw delta is negative on ~95% of ticks due to routine metabolic burn, which acts as
 //     chronic anti-Hebbian punishment during normal foraging/pursuit and teaches evolution
 //     to drive LearningRate -> 0.
 //   - Subtracting AvgEnergyDelta keeps routine cruising near 0 surprise (leaving evolved
-//     instincts intact), while meals/kills produce positive bursts (+RPE) that reinforce
-//     preceding eligibility traces and predator bites/cold shocks produce negative dips (-RPE).
+//     instincts intact), while meals/kills produce positive bursts (+RPE) and acute pain
+//     (rock collisions, bites, rotting-carcass toxins) delivers immediate aversive feedback
+//     (-reward) to preceding visual/scent eligibility traces even when calorie loss is small.
 func (e *Engine) applyLifetimePlasticity(o *organism.Organism) {
+	acutePain := o.ConsumeAcutePain()
 	if !o.Brain.PlasticityEnabled {
 		return
 	}
 	delta := o.Energy - o.PrevEnergy
 	rpe := delta - o.AvgEnergyDelta
 	o.AvgEnergyDelta += plasticityBaselineAlpha * rpe
-	o.Brain.ApplyPlasticity(rpe / plasticityRewardDivisor)
+	reward := rpe/plasticityRewardDivisor - acutePain*painPlasticityPenalty
+	o.Brain.ApplyPlasticity(reward)
 }
 
 func (e *Engine) handleReproduction(o *organism.Organism) {

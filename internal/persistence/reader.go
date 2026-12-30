@@ -122,6 +122,7 @@ type EraNicheStats struct {
 	AvgVision       float64 `json:"vision_deg"`
 	AvgEyeAngle     float64 `json:"eye_angle_deg"`
 	AvgHidden       float64 `json:"hidden"`
+	AvgConnections  float64 `json:"conns,omitempty"`
 	AvgRecurrent    float64 `json:"recurrent,omitempty"`
 	AvgPlasticDelta float64 `json:"plastic_delta,omitempty"`
 	AvgLearningRate float64 `json:"learning_rate,omitempty"`
@@ -135,23 +136,46 @@ type EraNicheStats struct {
 
 // EraSummary aggregates key ecological and per-niche evolutionary metrics over a multi-year bucket.
 type EraSummary struct {
-	Label         string                   `json:"label"`
-	StartTick     uint64                   `json:"start_tick"`
-	EndTick       uint64                   `json:"end_tick"`
-	AvgPop        float64                  `json:"pop"`
-	AvgHerbivores float64                  `json:"herbivores"`
-	AvgScavengers float64                  `json:"scavengers"`
-	AvgPredators  float64                  `json:"predators"`
-	AvgOmnivores  float64                  `json:"omnivores"`
-	AvgFood       float64                  `json:"food"`
-	AvgCorpses    float64                  `json:"corpses"`
-	CoverShare    float64                  `json:"cover_share"`
-	AvgSize       float64                  `json:"body_size"`
-	AvgArmor      float64                  `json:"armor"`
-	AvgHidden     float64                  `json:"hidden"`
-	PredDeaths    uint64                   `json:"pred_deaths"`
-	PredOnPred    uint64                   `json:"pred_on_pred,omitempty"`
-	Niches        map[string]EraNicheStats `json:"niches,omitempty"`
+	Label           string                   `json:"label"`
+	StartTick       uint64                   `json:"start_tick"`
+	EndTick         uint64                   `json:"end_tick"`
+	AvgPop          float64                  `json:"pop"`
+	AvgHerbivores   float64                  `json:"herbivores"`
+	AvgScavengers   float64                  `json:"scavengers"`
+	AvgPredators    float64                  `json:"predators"`
+	AvgOmnivores    float64                  `json:"omnivores"`
+	AvgFood         float64                  `json:"food"`
+	AvgCorpses      float64                  `json:"corpses"`
+	CoverShare      float64                  `json:"cover_share"`
+	AvgSize         float64                  `json:"body_size"`
+	AvgArmor        float64                  `json:"armor"`
+	AvgHidden       float64                  `json:"hidden"`
+	MaxHidden       int                      `json:"max_hidden,omitempty"`
+	AvgConnections  float64                  `json:"conns,omitempty"`
+	AvgRecurrent    float64                  `json:"recurrent,omitempty"`
+	RecurrentShare  float64                  `json:"recurrent_share,omitempty"`
+	AvgPlasticDelta float64                  `json:"plastic_delta,omitempty"`
+	AvgLearningRate float64                  `json:"learning_rate,omitempty"`
+	PredDeaths      uint64                   `json:"pred_deaths"`
+	PredOnPred      uint64                   `json:"pred_on_pred,omitempty"`
+	Niches          map[string]EraNicheStats `json:"niches,omitempty"`
+}
+
+// BrainAnalysis summarizes full-resolution brain complexity and plasticity across an entire run.
+type BrainAnalysis struct {
+	MaxHidden           int     `json:"max_hidden"`
+	PeakAvgHidden       float64 `json:"peak_hidden"`
+	FinalAvgHidden      float64 `json:"final_hidden"`
+	PeakAvgConnections  float64 `json:"peak_conns"`
+	FinalAvgConnections float64 `json:"final_conns"`
+	PeakAvgRecurrent    float64 `json:"peak_recurrent"`
+	FinalAvgRecurrent   float64 `json:"final_recurrent"`
+	PeakRecurrentShare  float64 `json:"peak_recurrent_share"`
+	FinalRecurrentShare float64 `json:"final_recurrent_share"`
+	PeakPlasticDelta    float64 `json:"peak_plastic_delta"`
+	FinalPlasticDelta   float64 `json:"final_plastic_delta"`
+	FinalLearningRate   float64 `json:"final_learning_rate"`
+	FinalForgetRate     float64 `json:"final_forget_rate"`
 }
 
 // RunAnalysis holds exact full-resolution aggregates and emergent behavior insights for one run.
@@ -176,6 +200,7 @@ type RunAnalysis struct {
 	MaxGen           uint32            `json:"max_gen"`
 	OldestAge        uint64            `json:"oldest_age"`
 	PeakHidden       float64           `json:"peak_hidden"`
+	Brain            BrainAnalysis     `json:"brain"`
 	PeakHuddleWarmth float64           `json:"peak_huddle_warmth"`
 	PeakClusterIndex float64           `json:"peak_cluster_index"`
 	WinterHuddleAvg  float64           `json:"winter_huddle_avg"`
@@ -524,8 +549,26 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		if r.AvgHidden > a.PeakHidden {
 			a.PeakHidden = r.AvgHidden
 		}
+		if r.MaxHidden > a.Brain.MaxHidden {
+			a.Brain.MaxHidden = r.MaxHidden
+		}
+		if r.AvgHidden > a.Brain.PeakAvgHidden {
+			a.Brain.PeakAvgHidden = r.AvgHidden
+		}
+		if r.AvgConnections > a.Brain.PeakAvgConnections {
+			a.Brain.PeakAvgConnections = r.AvgConnections
+		}
+		if r.AvgRecurrent > a.Brain.PeakAvgRecurrent {
+			a.Brain.PeakAvgRecurrent = r.AvgRecurrent
+		}
+		if r.RecurrentShare > a.Brain.PeakRecurrentShare {
+			a.Brain.PeakRecurrentShare = r.RecurrentShare
+		}
 		if r.AvgPlasticDelta > peakPlastic {
 			peakPlastic = r.AvgPlasticDelta
+		}
+		if r.AvgPlasticDelta > a.Brain.PeakPlasticDelta {
+			a.Brain.PeakPlasticDelta = r.AvgPlasticDelta
 		}
 		if r.ClusterIndex > a.PeakClusterIndex {
 			a.PeakClusterIndex = r.ClusterIndex
@@ -537,6 +580,13 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		if r.Pop <= 0 {
 			continue
 		}
+		a.Brain.FinalAvgHidden = r.AvgHidden
+		a.Brain.FinalAvgConnections = r.AvgConnections
+		a.Brain.FinalAvgRecurrent = r.AvgRecurrent
+		a.Brain.FinalRecurrentShare = r.RecurrentShare
+		a.Brain.FinalPlasticDelta = r.AvgPlasticDelta
+		a.Brain.FinalLearningRate = r.AvgLearningRate
+		a.Brain.FinalForgetRate = r.AvgForgetRate
 		livingRows++
 		popF := float64(r.Pop)
 		coverShare := float64(r.InCover) / popF
@@ -636,6 +686,19 @@ func analyzeRun(meta RunMeta, rows []TelemetryRow, events []RunEvent) RunAnalysi
 		summerSpeedAvg = summerSpeedSum / float64(summerCount)
 	}
 
+	a.Brain.PeakAvgHidden = roundFloat(a.Brain.PeakAvgHidden, 2)
+	a.Brain.FinalAvgHidden = roundFloat(a.Brain.FinalAvgHidden, 2)
+	a.Brain.PeakAvgConnections = roundFloat(a.Brain.PeakAvgConnections, 1)
+	a.Brain.FinalAvgConnections = roundFloat(a.Brain.FinalAvgConnections, 1)
+	a.Brain.PeakAvgRecurrent = roundFloat(a.Brain.PeakAvgRecurrent, 2)
+	a.Brain.FinalAvgRecurrent = roundFloat(a.Brain.FinalAvgRecurrent, 2)
+	a.Brain.PeakRecurrentShare = roundFloat(a.Brain.PeakRecurrentShare, 4)
+	a.Brain.FinalRecurrentShare = roundFloat(a.Brain.FinalRecurrentShare, 4)
+	a.Brain.PeakPlasticDelta = roundFloat(a.Brain.PeakPlasticDelta, 4)
+	a.Brain.FinalPlasticDelta = roundFloat(a.Brain.FinalPlasticDelta, 4)
+	a.Brain.FinalLearningRate = roundFloat(a.Brain.FinalLearningRate, 5)
+	a.Brain.FinalForgetRate = roundFloat(a.Brain.FinalForgetRate, 5)
+
 	a.Eras = buildEraSummaries(rows, seasonCycle)
 	a.Insights = buildBehaviorInsights(rows, events, a, avgCluster, avgHuddle, winterSpeedAvg, summerSpeedAvg, peakPlastic, winterCount, summerCount, noonCount, nightCount)
 	return a
@@ -660,10 +723,10 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 	}
 
 	type nicheAcc struct {
-		count                                                                            int
-		size, armor, jaw, ins, smell, metab, vision, eye, hidden, recurrent, plastic, lr float64
-		speed, cov, colR, colG, colB                                                     float64
-		hasColor                                                                         bool
+		count                                                                                   int
+		size, armor, jaw, ins, smell, metab, vision, eye, hidden, conns, recurrent, plastic, lr float64
+		speed, cov, colR, colG, colB                                                            float64
+		hasColor                                                                                bool
 	}
 
 	eras := make([]EraSummary, 0, (totalYears+stepYears-1)/stepYears)
@@ -695,6 +758,8 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 		}
 
 		var popSum, hSum, sSum, pSum, oSum, foodSum, corpseSum, covSum, sizeSum, armorSum, hidSum float64
+		var connsSum, recSum, recShareSum, plasticSum, lrSum float64
+		var maxHidden int
 		var living int
 		var predDeaths, predOnPred uint64
 		nAccs := make(map[string]*nicheAcc, len(nicheNames))
@@ -719,6 +784,14 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 				sizeSum += r.AvgBodySize
 				armorSum += r.AvgArmor
 				hidSum += r.AvgHidden
+				if r.MaxHidden > maxHidden {
+					maxHidden = r.MaxHidden
+				}
+				connsSum += r.AvgConnections
+				recSum += r.AvgRecurrent
+				recShareSum += r.RecurrentShare
+				plasticSum += r.AvgPlasticDelta
+				lrSum += r.AvgLearningRate
 			}
 			for _, n := range nicheNames {
 				st, ok := r.NicheTraits[n]
@@ -736,6 +809,7 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 				acc.vision += st.AvgVisionDeg
 				acc.eye += st.AvgEyeAngleDeg
 				acc.hidden += st.AvgHidden
+				acc.conns += st.AvgConnections
 				acc.recurrent += st.AvgRecurrent
 				acc.plastic += st.AvgPlasticDelta
 				acc.lr += st.AvgLearningRate
@@ -771,6 +845,12 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 			es.AvgSize = roundFloat(sizeSum/lv, 2)
 			es.AvgArmor = roundFloat(armorSum/lv, 4)
 			es.AvgHidden = roundFloat(hidSum/lv, 2)
+			es.MaxHidden = maxHidden
+			es.AvgConnections = roundFloat(connsSum/lv, 1)
+			es.AvgRecurrent = roundFloat(recSum/lv, 2)
+			es.RecurrentShare = roundFloat(recShareSum/lv, 4)
+			es.AvgPlasticDelta = roundFloat(plasticSum/lv, 4)
+			es.AvgLearningRate = roundFloat(lrSum/lv, 5)
 		}
 
 		nicheMap := make(map[string]EraNicheStats)
@@ -790,6 +870,7 @@ func buildEraSummaries(rows []TelemetryRow, seasonCycle uint64) []EraSummary {
 				AvgVision:       roundFloat(acc.vision*inv, 1),
 				AvgEyeAngle:     roundFloat(acc.eye*inv, 1),
 				AvgHidden:       roundFloat(acc.hidden*inv, 2),
+				AvgConnections:  roundFloat(acc.conns*inv, 1),
 				AvgRecurrent:    roundFloat(acc.recurrent*inv, 2),
 				AvgPlasticDelta: roundFloat(acc.plastic*inv, 4),
 				AvgLearningRate: roundFloat(acc.lr*inv, 5),

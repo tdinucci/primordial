@@ -44,14 +44,15 @@ const (
 	armorMoveCostWeight     = 0.55 // Full armor adds +55% locomotion energy burn
 
 	// Continuous physical jaw/mandible investment (JawPower in [0, 1], decoupled from diet):
-	// every organism can bite in self-defense (baseBiteDamage); heavier jaws boost bite damage
+	// unarmed grazing mouths inflict only a gentle nip (baseBiteDamage) so dense herds can graze
+	// together without accidental slaughter; heavier jaws unlock lethal predation or self-defense
 	// at the cost of extra structural biomass, basal maintenance, and strike energy.
-	baseBiteDamage          = 12.0 // Baseline mouth/nip damage at JawPower=0, BodySize=1.0
-	jawPowerBiteDamage      = 90.0 // Additional weapon damage at JawPower=1.0 (total ~102)
-	jawPowerDamageExponent  = 0.85 // Mildly concave jaw power curve
-	jawCostExponent         = 1.50 // Convex structural weight/upkeep burden for heavy mandibles
-	jawBiomassWeight        = 0.25 // Full JawPower adds +25% birth structural biomass
-	jawMetabWeight          = 0.12 // Full JawPower adds +12% continuous basal upkeep
+	baseBiteDamage          = 2.0   // Gentle grazing mouth nip at JawPower=0, BodySize=1.0
+	jawPowerBiteDamage      = 100.0 // Additional weapon damage at JawPower=1.0 (total ~102)
+	jawPowerDamageExponent  = 0.85  // Mildly concave jaw power curve
+	jawCostExponent         = 1.50  // Convex structural weight/upkeep burden for heavy mandibles
+	jawBiomassWeight        = 0.25  // Full JawPower adds +25% birth structural biomass
+	jawMetabWeight          = 0.12  // Full JawPower adds +12% continuous basal upkeep
 	biteDamageCostReference = baseBiteDamage + jawPowerBiteDamage
 
 	// Continuous thermal insulation (Insulation in [0, 1] — fur/blubber/down, separate from Armor):
@@ -112,10 +113,18 @@ const (
 	reproOverheadFrac    = 0.05
 	childHeadingJitter   = 0.60
 
-	// Pain sensation scaling and decay.
-	painDamageScale = 15.0
-	painDecayFactor = 0.65
-	painClearFloor  = 0.01
+	// Pain sensation scaling, stateless rotting-carcass toxicity, and solid rock impact physics.
+	painDamageScale          = 15.0
+	painDecayFactor          = 0.85 // ~12-15 tick persistence so avoidance turns and escapes have time to complete
+	painClearFloor           = 0.01
+	decayToxinStart          = 0.25  // Faint distant rot odor is harmless; dense rot plumes near carcasses are toxic
+	decayToxinCostMax        = 0.035 // Max per-tick toxin energy drain at ChemDecay=1.0 for a non-scavenger
+	decayToxinPainScale      = 0.08  // Subtle per-tick systemic discomfort inside toxic rot plumes
+	decayToxinResistExponent = 0.45  // Concave carrion resistance so proto-scavengers gain an evolutionary stepping stone
+	uniformPainQuadShare     = 0.50  // Share of systemic ambient pain felt by each quadrant (keeps steady-state below saturation)
+	rockImpactPainMax        = 0.40  // Total directional pain registered from ramming a solid rock at full speed
+	rockImpactEnergyMax      = 0.20  // Kinetic bruise energy (scales with v^2 * BodySize)
+	rockImpactSpeedKeep      = 0.35  // Inelastic speed retention after colliding with solid stone
 )
 
 func effectiveBodySize(g genetics.Genome) float64 {
@@ -345,6 +354,22 @@ func (o *Organism) BrainEnergyCost() float64 {
 	return base * math.Pow(o.bodySize(), -brainBodySizeExponent)
 }
 
+func (o *Organism) decayToxinExposure(decayScent float64) float64 {
+	if decayScent <= decayToxinStart {
+		return 0
+	}
+	excess := clamp((decayScent-decayToxinStart)/(1.0-decayToxinStart), 0, 1)
+	immunity := 0.0
+	if corpFrac := clamp(o.CorpseEfficiency()/dietEfficiencyMax, 0, 1); corpFrac > 0 {
+		immunity = math.Pow(corpFrac, decayToxinResistExponent)
+	}
+	return excess * (1.0 - immunity)
+}
+
+func (o *Organism) decayToxinPain(decayScent float64) float64 {
+	return decayToxinPainScale * o.decayToxinExposure(decayScent)
+}
+
 func (o *Organism) tickEnergyCost(speedRatio float64, env Environment) float64 {
 	size := o.bodySize()
 	// Sensory upkeep: eyes scale with combined retinal arc; antennae scale super-linearly with SmellGain.
@@ -383,15 +408,84 @@ func (o *Organism) tickEnergyCost(speedRatio float64, env Environment) float64 {
 		heatStress = heatStressCostMax * ins * warmthExcess * exposure * (1.0 + heatStressMoveAmp*speedRatio)
 	}
 
+	decayToxinCost := decayToxinCostMax * o.decayToxinExposure(env.DecayScent)
 	moveCost := movementCostFactor * math.Pow(size, bodySizeMoveCostExponent) * math.Pow(speedRatio, movementCostExponent) * (1.0 + armorMoveCostWeight*armorCost)
-	return metab + coldExposure + heatStress + brainCost + eyeCost + smellCost + moveCost
+	return metab + coldExposure + heatStress + decayToxinCost + brainCost + eyeCost + smellCost + moveCost
+}
+
+// TotalPain returns the combined pain intensity across all four body quadrants, clamped to [0, 1].
+func (o *Organism) TotalPain() float64 {
+	sum := 0.0
+	for _, p := range o.Pain {
+		sum += p
+	}
+	return clamp(sum, 0, 1)
+}
+
+// ConsumeAcutePain returns new nociceptive injury accumulated since the last plasticity update
+// (clamped to [0, 1]) and resets the accumulator so decaying pain is not punished repeatedly.
+func (o *Organism) ConsumeAcutePain() float64 {
+	v := clamp(o.AcutePain, 0, 1)
+	o.AcutePain = 0
+	return v
+}
+
+// AddDirectionalPain distributes a localized injury across the four body quadrants using
+// smooth bilinear weights from relAngle (contact angle relative to o.Heading:
+// 0 = straight ahead, -pi/2 = left flank, +pi/2 = right flank, +-pi = straight behind).
+func (o *Organism) AddDirectionalPain(amount, relAngle float64) {
+	if amount <= 0 {
+		return
+	}
+	front := 0.5 * (1.0 + math.Cos(relAngle))
+	rear := 1.0 - front
+	right := 0.5 * (1.0 + math.Sin(relAngle))
+	left := 1.0 - right
+
+	o.Pain[PainQuadFrontLeft] = clamp(o.Pain[PainQuadFrontLeft]+amount*front*left, 0, 1)
+	o.Pain[PainQuadFrontRight] = clamp(o.Pain[PainQuadFrontRight]+amount*front*right, 0, 1)
+	o.Pain[PainQuadRearLeft] = clamp(o.Pain[PainQuadRearLeft]+amount*rear*left, 0, 1)
+	o.Pain[PainQuadRearRight] = clamp(o.Pain[PainQuadRearRight]+amount*rear*right, 0, 1)
+	o.AcutePain = clamp(o.AcutePain+amount, 0, 1)
+}
+
+// AddUniformPain applies a non-directional systemic pain signal (such as toxic decay gas)
+// evenly across all four body quadrants.
+func (o *Organism) AddUniformPain(amount float64) {
+	if amount <= 0 {
+		return
+	}
+	perQuad := amount * uniformPainQuadShare
+	for q := range o.Pain {
+		o.Pain[q] = clamp(o.Pain[q]+perQuad, 0, 1)
+	}
+	o.AcutePain = clamp(o.AcutePain+amount, 0, 1)
+}
+
+// ApplyRockImpact registers a speed-scaled directional physical bruise (Pain + small kinetic
+// energy loss + inelastic slowdown) when an organism runs into a solid rock obstacle at
+// relative contact angle relAngle. Motionless organisms resting beside a rock incur zero impact.
+func (o *Organism) ApplyRockImpact(speedFrac, relAngle float64) {
+	v := clamp(speedFrac, 0, 1)
+	if v <= 0 || !o.Alive {
+		return
+	}
+	o.AddDirectionalPain(rockImpactPainMax*v, relAngle)
+	o.Speed *= rockImpactSpeedKeep
+	energyLoss := rockImpactEnergyMax * v * v * o.bodySize()
+	o.Energy = math.Max(0, o.Energy-energyLoss)
+	o.BioAge += energyLoss
+	if o.Energy <= 0 {
+		o.Alive = false
+		o.DeathCause = DeathStarvation
+	}
 }
 
 // --- Combat, Feeding & Reproduction ---
 
 // TakeBiteDamage removes energy from an attacked organism (mitigated by physical Armor),
-// registers pain, and returns (killed, actualDrained).
-func (o *Organism) TakeBiteDamage(damage float64) (killed bool, drained float64) {
+// registers directional pain from relAngle, and returns (killed, actualDrained).
+func (o *Organism) TakeBiteDamage(damage, relAngle float64) (killed bool, drained float64) {
 	if damage <= 0 || !o.Alive {
 		return false, 0
 	}
@@ -401,7 +495,7 @@ func (o *Organism) TakeBiteDamage(damage float64) (killed bool, drained float64)
 	if effectiveDamage <= 0 {
 		return false, 0
 	}
-	o.Pain = clamp(o.Pain+effectiveDamage/painDamageScale, 0, 1)
+	o.AddDirectionalPain(effectiveDamage/painDamageScale, relAngle)
 	if effectiveDamage >= o.Energy {
 		drained = o.Energy
 		o.Energy = 0

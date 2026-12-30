@@ -8,7 +8,8 @@
     "food_regrowth_rate": 0.0030,
     "food_zone_count": 6,
     "safe_zone_count": 28,
-    "obstacle_count": 40
+    "obstacle_count": 40,
+    "ridge_share": 0.65
   },
   "population": {
     "initial_size": 800
@@ -17,7 +18,7 @@
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 26,
+    "initial_neurons": 29,
     "recurrent_connections": true,
     "plasticity_enabled": true
   },

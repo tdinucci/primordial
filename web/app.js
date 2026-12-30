@@ -189,7 +189,8 @@
   const lineageDataByKey = new Map();
   let recentForksCache = [];
   let brainFilter = "all";
-  let brainSpotlightRecurrent = false;
+  const LEARNED_HIGHLIGHT_MIN_DELTA = 0.01;
+  const LEARNED_HABIT_LIST_MIN_DELTA = 0.005;
   let brainViewFrozen = false;
   let frozenBrainDetail = null;
   let frozenBrainTick = null;
@@ -1523,6 +1524,19 @@
     const traceZonePath = (z, cx, cy, scale = 1.0) => {
       const rx = z.radius * sx * scale;
       const ry = z.radius * sy * scale;
+      if (z.half_len && z.half_len > 0) {
+        const hl = z.half_len * sx * scale;
+        const r = Math.max(0.5, (rx + ry) * 0.5);
+        wctx.save();
+        wctx.translate(cx, cy);
+        wctx.rotate(z.angle || 0);
+        wctx.beginPath();
+        wctx.arc(-hl, 0, r, Math.PI * 0.5, Math.PI * 1.5);
+        wctx.arc(hl, 0, r, -Math.PI * 0.5, Math.PI * 0.5);
+        wctx.closePath();
+        wctx.restore();
+        return;
+      }
       wctx.beginPath();
       wctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
     };
@@ -1544,11 +1558,13 @@
       for (const z of zones) {
         const rx = z.radius * sx;
         const ry = z.radius * sy;
+        const boundX = (z.radius + (z.half_len || 0)) * sx;
+        const boundY = (z.radius + (z.half_len || 0)) * sy;
         for (let ox = -1; ox <= 1; ox++) {
           for (let oy = -1; oy <= 1; oy++) {
             const cx = (z.x + ox * snap.width) * sx;
             const cy = (z.y + oy * snap.height) * sy;
-            if (cx + rx < 0 || cx - rx > cw || cy + ry < 0 || cy - ry > ch) continue;
+            if (cx + boundX < 0 || cx - boundX > cw || cy + boundY < 0 || cy - boundY > ch) continue;
             fn(z, cx, cy, rx, ry);
           }
         }
@@ -2214,7 +2230,10 @@
     el.insMeals.textContent = String(detail.food_eaten);
     el.insKids.textContent = String(detail.offspring);
     const pDelta = detail.plastic_delta || 0;
-    el.insLearn.textContent = `Δ${pDelta.toFixed(2)}`;
+    const lr = detail.genome.learning_rate || 0;
+    const fr = detail.genome.forget_rate || 0;
+    el.insLearn.textContent = `Δ${pDelta.toFixed(3)} · LR ${lr.toFixed(3)}`;
+    el.insLearn.title = `Mean lifetime weight shift |w − w_base| = ${pDelta.toFixed(4)} · LearningRate = ${lr.toFixed(4)} · ForgetRate = ${fr.toFixed(5)}`;
     const hiddenTopo = computeHiddenLayers(detail);
     const hiddenSummary = hiddenTopo.numLayers > 1
       ? `${detail.hidden}H · ${hiddenTopo.numLayers}L`
@@ -2230,7 +2249,6 @@
     el.insShelter.textContent = `${covPctIns > 0 ? `Cover ${covPctIns}%` : "Exposed"}${clusterText}`;
 
     if (!brainViewFrozen) {
-      updateRecurrentToggleUI(recCount);
       if (el.brainModalMeta) {
         el.brainModalMeta.innerHTML = `#${detail.id} ${escHtml(meta.label)} · ${detail.neurons}N (${hiddenSummary}) · ${detail.connections}E${recHtml}`;
       }
@@ -2243,7 +2261,8 @@
     { key: "eye-g", title: "EYES · GREEN (L / R)", accent: "#4ade80", indices: [4, 5, 6, 7] },
     { key: "eye-b", title: "EYES · BLUE (L / R)", accent: "#60a5fa", indices: [8, 9, 10, 11] },
     { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [12, 13, 14, 15, 16, 17, 18, 19] },
-    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [20, 21, 22] },
+    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [20, 21] },
+    { key: "pain", title: "PAIN (F/R · L/R)", accent: "#fb7185", indices: [22, 23, 24, 25] },
   ];
 
   const BRAIN_INPUT_META = {
@@ -2269,7 +2288,10 @@
     19: { short: "R Phero 2 (D)", full: "Ant R · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at right antenna — ratio with Phero 1 encodes lineage identity" },
     20: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
     21: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
-    22: { short: "Pain", full: "Pain", desc: "Recent tissue damage from bites or hazards" },
+    22: { short: "Front-L", full: "Pain · Front-Left", desc: "Directional nociception on the front-left body quadrant (rock hits, bites, or carcass toxins)" },
+    23: { short: "Front-R", full: "Pain · Front-Right", desc: "Directional nociception on the front-right body quadrant (rock hits, bites, or carcass toxins)" },
+    24: { short: "Rear-L", full: "Pain · Rear-Left", desc: "Directional nociception on the rear-left body quadrant (rear/flank bites or carcass toxins)" },
+    25: { short: "Rear-R", full: "Pain · Rear-Right", desc: "Directional nociception on the rear-right body quadrant (rear/flank bites or carcass toxins)" },
   };
 
   const BRAIN_OUTPUT_DESC_BY_KIND = {
@@ -2340,7 +2362,7 @@
   function isTemperatureInput(detail, idx) {
     const name = detail && detail.input_names && detail.input_names[idx];
     if (name) return name === "Temperature";
-    return idx === 18;
+    return idx === 21;
   }
 
   function neuronBriefName(detail, idx) {
@@ -2349,17 +2371,18 @@
     const hiddenStart = numInputs + numOutputs;
     if (idx < numInputs) {
       if (isTemperatureInput(detail, idx)) return "Temp";
-      if (idx <= 2) return `Eye R · ${BRAIN_INPUT_META[idx].short}`;
-      if (idx <= 5) return `Eye G · ${BRAIN_INPUT_META[idx].short}`;
-      if (idx <= 8) return `Eye B · ${BRAIN_INPUT_META[idx].short}`;
-      if (idx === 9) return "Ant L · Plant";
-      if (idx === 10) return "Ant R · Plant";
-      if (idx === 11) return "Ant L · Decay";
-      if (idx === 12) return "Ant R · Decay";
-      if (idx === 13) return "Ant L · Phero 1";
-      if (idx === 14) return "Ant R · Phero 1";
-      if (idx === 15) return "Ant L · Phero 2";
-      if (idx === 16) return "Ant R · Phero 2";
+      if (idx <= 3) return `Eye R · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx <= 7) return `Eye G · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx <= 11) return `Eye B · ${BRAIN_INPUT_META[idx].short}`;
+      if (idx === 12) return "Ant L · Plant";
+      if (idx === 13) return "Ant R · Plant";
+      if (idx === 14) return "Ant L · Decay";
+      if (idx === 15) return "Ant R · Decay";
+      if (idx === 16) return "Ant L · Phero 1";
+      if (idx === 17) return "Ant R · Phero 1";
+      if (idx === 18) return "Ant L · Phero 2";
+      if (idx === 19) return "Ant R · Phero 2";
+      if (idx >= 22 && idx <= 25) return `Pain · ${BRAIN_INPUT_META[idx].short}`;
       return (BRAIN_INPUT_META[idx] && BRAIN_INPUT_META[idx].short) || `In ${idx}`;
     }
     if (idx < hiddenStart) {
@@ -2431,19 +2454,175 @@
     return { label: formatSigned(val), short: formatSigned(val), cls: "", color: activationTextColor(val) };
   }
 
-  function describeInputState(idx, val) {
-    if (idx === 18) {
+  function describeOutputMappingRule(kind) {
+    if (kind === "move" || kind === "thrust") {
+      return "Body map: (tanh + 1) / 2 → 0–100% speed (tanh 0.00 = 50% speed; ≤ −0.88 = stopped)";
+    }
+    if (kind === "turn") {
+      return "Body map: −1.00 = full left · 0.00 = straight · +1.00 = full right";
+    }
+    if (kind === "bite") {
+      return "Body map: tanh ≥ +0.05 bites (5–100% effort) · below +0.05 = jaw idle";
+    }
+    return "Body map: raw tanh activation in [−1.00, +1.00]";
+  }
+
+  function renderTanhStep(netSum, liveState) {
+    const expected = Math.tanh(netSum);
+    const satNote = Math.abs(netSum) >= 2.2
+      ? (netSum > 0 ? " (saturated near +1)" : " (saturated near −1)")
+      : "";
+    const delayDiff = Math.abs(expected - liveState) >= 0.015
+      ? `<div class="brain-calc-note">Live activation is <span class="mono">${escHtml(formatSigned(liveState, 2))}</span> because internal/memory wires read the previous tick (1-tick delay).</div>`
+      : "";
+    return `
+      <div class="brain-calc-step">
+        <div class="brain-detail-label">Step 2 · Squash Σ into [−1, +1] with tanh</div>
+        <div class="brain-calc-eq mono">
+          <span>tanh(${escHtml(formatSigned(netSum, 2))})</span>
+          <span class="brain-calc-eq-val" style="color:${activationTextColor(liveState)}">= ${escHtml(formatSigned(expected, 2))}</span>
+          ${satNote ? `<span class="muted">${escHtml(satNote)}</span>` : ""}
+        </div>
+        ${delayDiff}
+      </div>
+    `;
+  }
+
+  function renderBodyActionStep(kind, liveState, action) {
+    let eqText;
+    if (kind === "move" || kind === "thrust") {
+      if (liveState <= -0.88) {
+        eqText = `${formatSigned(liveState, 2)} ≤ −0.88  →  Stopped`;
+      } else {
+        const pct = Math.max(0, Math.min(100, Math.round(((liveState + 1) * 0.5) * 100)));
+        eqText = `(${formatSigned(liveState, 2)} + 1) / 2  =  ${pct}%`;
+      }
+    } else if (kind === "turn") {
+      if (Math.abs(liveState) < 0.08) {
+        eqText = `|${formatSigned(liveState, 2)}| < 0.08  →  Straight`;
+      } else {
+        const pct = Math.round(Math.abs(liveState) * 100);
+        eqText = liveState < 0 ? `${formatSigned(liveState, 2)}  →  ← Left ${pct}%` : `${formatSigned(liveState, 2)}  →  Right ${pct}% →`;
+      }
+    } else if (kind === "bite") {
+      if (liveState >= 0.05) {
+        const pct = Math.round(Math.min(1, liveState) * 100);
+        eqText = `${formatSigned(liveState, 2)} ≥ +0.05  →  Biting ${pct}%`;
+      } else {
+        eqText = `${formatSigned(liveState, 2)} < +0.05  →  Jaw idle`;
+      }
+    } else {
+      eqText = `tanh = ${formatSigned(liveState, 2)}`;
+    }
+    return `
+      <div class="brain-calc-step">
+        <div class="brain-detail-label">Step 3 · Convert tanh to body action</div>
+        <div class="brain-calc-eq mono">
+          <span style="color:${action.color};font-weight:700">${escHtml(eqText)}</span>
+        </div>
+        <div class="brain-calc-note">${escHtml(describeOutputMappingRule(kind))}</div>
+      </div>
+    `;
+  }
+
+  function graphOrderCompare(idxA, idxB, layout) {
+    const posByIdx = layout && layout.posByIdx;
+    const pA = posByIdx && posByIdx.get(idxA);
+    const pB = posByIdx && posByIdx.get(idxB);
+    if (pA && pB) {
+      const colDiff = Math.round(pA.x / 20) - Math.round(pB.x / 20);
+      if (colDiff !== 0) return colDiff;
+      if (Math.abs(pA.y - pB.y) > 0.5) return pA.y - pB.y;
+    }
+    return idxA - idxB;
+  }
+
+  function renderIncomingLedger(detail, focusIdx, drivers, netSum, layout) {
+    const numInputs = detail.num_inputs || 0;
+    const wireDrivers = drivers
+      .filter((d) => !d.isBias)
+      .sort((a, b) => graphOrderCompare(a.fromIdx, b.fromIdx, layout));
+    const biasDriver = drivers.find((d) => d.isBias);
+    const ordered = biasDriver ? [...wireDrivers, biasDriver] : wireDrivers;
+
+    let rowsHtml;
+    if (ordered.length === 0) {
+      rowsHtml = `<div class="muted">No incoming wires or bias.</div>`;
+    } else {
+      rowsHtml = ordered
+        .map((d) => {
+          const effectVal = d.idle ? (d.weight || 0) : d.signal;
+          const verb = describeEffectVerb(detail, focusIdx, effectVal);
+          const sigColor = d.idle
+            ? "#64748b"
+            : Math.abs(d.deltaW) >= LEARNED_HIGHLIGHT_MIN_DELTA
+              ? "#facc15"
+              : d.signal >= 0
+                ? "#38bdf8"
+                : "#f87171";
+          const isSignedPre = d.fromIdx >= numInputs || isTemperatureInput(detail, d.fromIdx);
+          const preStr = isSignedPre ? formatSigned(d.pre, 2) : d.pre.toFixed(2);
+          const learnTag = !d.isBias && Math.abs(d.deltaW) >= LEARNED_HABIT_LIST_MIN_DELTA
+            ? `<span class="brain-ledger-delta">Δ${escHtml(formatSigned(d.deltaW, 2))}</span>`
+            : "";
+          const recTag = d.isRecurrent ? " ↻" : (d.fromIdx >= numInputs ? " (1t)" : "");
+          const rowTip = driverTooltip(detail, focusIdx, d, layout);
+          const lhs = d.isBias
+            ? `<span class="muted">resting bias</span>`
+            : `<span>${escHtml(preStr)}</span> <span class="muted">×</span> <span>${escHtml(formatSigned(d.weight, 2))}</span>${learnTag}`;
+          return `
+            <div class="brain-ledger-row ${d.idle ? "is-idle" : ""}"${tipAttrs(rowTip)}>
+              <div class="brain-ledger-top">
+                <span class="brain-ledger-name">${escHtml(d.name)}${escHtml(recTag)}</span>
+                <span class="brain-ledger-verb">${escHtml(verb)}</span>
+              </div>
+              <div class="brain-ledger-math mono">
+                <span class="brain-ledger-lhs">${lhs}</span>
+                <span class="brain-ledger-res" style="color:${sigColor}">= ${escHtml(formatSigned(d.signal, 2))}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    return `
+      <div class="brain-calc-step">
+        <div class="brain-detail-label">Step 1 · Multiply each input by its weight, then add bias</div>
+        <div class="brain-ledger">
+          ${rowsHtml}
+          <div class="brain-ledger-total mono">
+            <span>Total sum (Σ)</span>
+            <span>= ${escHtml(formatSigned(netSum, 2))}</span>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function describeInputState(detail, idx, val) {
+    if (isTemperatureInput(detail, idx)) {
       const word = val >= 0.30 ? "Warm" : val <= -0.30 ? "Freezing" : "Cool";
-      return { text: `${word} (${formatSigned(val)})`, color: val >= 0 ? "#7dd3fc" : "#fca5a5" };
+      return { text: `${word} (${formatSigned(val)})`, range: "[−1..+1]", color: val >= 0 ? "#7dd3fc" : "#fca5a5" };
     }
     const pct = Math.max(0, Math.min(100, Math.round(val * 100)));
-    if (idx === 17) {
-      return { text: `${pct}% full`, color: pct >= 35 ? "#7dd3fc" : "#fca5a5" };
+    const name = detail && detail.input_names && detail.input_names[idx];
+    if (name === "Energy" || idx === 20) {
+      return { text: `${pct}% full (${val.toFixed(2)})`, range: "[0..1]", color: pct >= 35 ? "#7dd3fc" : "#fca5a5" };
+    }
+    if ((name && name.startsWith("Pain")) || (idx >= 22 && idx <= 25)) {
+      if (val < 0.02) return { text: "No pain (0.00)", range: "[0..1]", color: "#64748b" };
+      return { text: `Pain ${pct}% (${val.toFixed(2)})`, range: "[0..1]", color: "#fb7185" };
     }
     if (val < 0.02) {
-      return { text: "Idle (0%)", color: "#64748b" };
+      return { text: "Idle (0.00)", range: "[0..1]", color: "#64748b" };
     }
-    return { text: `Active (${pct}%)`, color: "#7dd3fc" };
+    return { text: `Active ${pct}% (${val.toFixed(2)})`, range: "[0..1]", color: "#7dd3fc" };
+  }
+
+  function fmtTermMath(pre, weight, signal, isSignedPre) {
+    const preStr = isSignedPre ? formatSigned(pre, 2) : pre.toFixed(2);
+    return `${preStr} × ${formatSigned(weight, 2)} = ${formatSigned(signal, 2)}`;
   }
 
   function describeEffectVerb(detail, targetIdx, signedVal) {
@@ -2473,21 +2652,19 @@
 
     if (targetIdx >= numInputs && targetIdx < biases.length) {
       const b = biases[targetIdx];
-      if (Math.abs(b) >= 0.02) {
-        drivers.push({
-          fromIdx: -1,
-          name: "Resting bias",
-          briefName: "Bias",
-          pre: 1,
-          signal: b,
-          weight: null,
-          deltaW: 0,
-          isBias: true,
-          isSelf: false,
-          isRecurrent: false,
-          idle: false,
-        });
-      }
+      drivers.push({
+        fromIdx: -1,
+        name: "Resting bias",
+        briefName: "Bias",
+        pre: 1,
+        signal: b,
+        weight: null,
+        deltaW: 0,
+        isBias: true,
+        isSelf: false,
+        isRecurrent: false,
+        idle: Math.abs(b) < 0.015,
+      });
     }
 
     for (let ci = 0; ci < conns.length; ci++) {
@@ -2556,8 +2733,8 @@
     const hiddenStart = numInputs + numOutputs;
     const targetName = neuronDisplayName(detail, targetIdx, false);
     const verb = describeEffectVerb(detail, targetIdx, d.idle ? (d.weight || 0) : d.signal);
-    const learnedNote = Math.abs(d.deltaW) > 0.03
-      ? ` Shifted Δ${formatSigned(d.deltaW)} by lifetime Hebbian learning.`
+    const learnedNote = Math.abs(d.deltaW) >= LEARNED_HABIT_LIST_MIN_DELTA
+      ? ` Shifted Δ${formatSigned(d.deltaW, 3)} by lifetime Hebbian learning.`
       : "";
 
     if (d.isBias) {
@@ -2659,12 +2836,15 @@
         const act = states[outIdx] || 0;
         const action = describeOutputAction(detail, outIdx, act);
         const outTip = outputTooltip(detail, outIdx, act);
-        const drivers = collectIncomingDrivers(detail, outIdx, layout && layout.recurrentEdges).filter((d) => !d.idle);
+        const allDrivers = collectIncomingDrivers(detail, outIdx, layout && layout.recurrentEdges);
+        const netSum = allDrivers.reduce((acc, d) => acc + d.signal, 0);
+        const drivers = allDrivers.filter((d) => !d.idle);
+        const stageLine = `<div class="brain-summary-stage mono">Σ ${escHtml(formatSigned(netSum, 2))} → tanh ${escHtml(formatSigned(act, 2))} → <span style="color:${action.color}">${escHtml(action.label)}</span></div>`;
         let bodyHtml;
         if (drivers.length === 0) {
           const idleTip = {
             title: `${name}: No Active Drivers`,
-            desc: `All incoming sensory signals and resting bias on ${name} are near zero right now, leaving it neutral (0.00).`,
+            desc: `All incoming sensory signals and resting bias on ${name} are near zero right now (Σ ≈ 0.00 → tanh 0.00).`,
           };
           bodyHtml = `<div class="brain-summary-idle"${tipAttrs(idleTip)}>Neutral (no active drivers)</div>`;
         } else {
@@ -2672,19 +2852,32 @@
             .slice(0, maxDrivers)
             .map((d) => {
               const verb = describeEffectVerb(detail, outIdx, d.signal);
-              const sigColor = Math.abs(d.deltaW) > 0.03 ? "#facc15" : d.signal >= 0 ? "#7dd3fc" : "#fca5a5";
+              const sigColor = Math.abs(d.deltaW) >= LEARNED_HIGHLIGHT_MIN_DELTA ? "#facc15" : d.signal >= 0 ? "#7dd3fc" : "#fca5a5";
               const recTag = d.isRecurrent ? " ↻" : "";
               const rowTip = driverTooltip(detail, outIdx, d, layout);
+              const isSignedPre = d.fromIdx >= numInputs || isTemperatureInput(detail, d.fromIdx);
+              const preStr = isSignedPre ? formatSigned(d.pre, 2) : d.pre.toFixed(2);
+              const lhs = d.isBias
+                ? `<span class="muted">resting bias</span>`
+                : `<span>${escHtml(preStr)}</span> <span class="muted">×</span> <span>${escHtml(formatSigned(d.weight, 2))}</span>`;
               return `
-                <div class="brain-summary-row"${tipAttrs(rowTip)}>
-                  <span class="brain-summary-src">${escHtml(d.briefName || d.name)}${recTag}</span>
-                  <span class="brain-summary-verb">${escHtml(verb)}</span>
-                  <span class="brain-summary-val mono" style="color:${sigColor}">${escHtml(formatSigned(d.signal))}</span>
+                <div class="brain-ledger-row"${tipAttrs(rowTip)}>
+                  <div class="brain-ledger-top">
+                    <span class="brain-ledger-name">${escHtml(d.briefName || d.name)}${escHtml(recTag)}</span>
+                    <span class="brain-ledger-verb">${escHtml(verb)}</span>
+                  </div>
+                  <div class="brain-ledger-math mono">
+                    <span class="brain-ledger-lhs">${lhs}</span>
+                    <span class="brain-ledger-res" style="color:${sigColor}">= ${escHtml(formatSigned(d.signal, 2))}</span>
+                  </div>
                 </div>
               `;
             })
             .join("");
-          bodyHtml = `<div class="brain-summary-rows">${rows}</div>`;
+          const moreNote = drivers.length > maxDrivers
+            ? `<div class="brain-calc-note">+${drivers.length - maxDrivers} more — click ${escHtml(name)} for full sum</div>`
+            : "";
+          bodyHtml = `<div class="brain-ledger">${rows}${moreNote}</div>`;
         }
         blocks.push(`
           <div class="brain-summary-item">
@@ -2692,6 +2885,7 @@
               <strong>${escHtml(name)}</strong>
               <span class="mono" style="color:${action.color};font-weight:700">${escHtml(action.label)}</span>
             </div>
+            ${stageLine}
             ${bodyHtml}
           </div>
         `);
@@ -2728,7 +2922,7 @@
             const idle = Math.abs(r.signal) < 0.015;
             const sigColor = idle
               ? "#c084fc"
-              : Math.abs(r.deltaW) > 0.03
+              : Math.abs(r.deltaW) >= LEARNED_HIGHLIGHT_MIN_DELTA
                 ? "#facc15"
                 : r.signal >= 0
                   ? "#7dd3fc"
@@ -2744,8 +2938,8 @@
               <div class="brain-rec-row" data-pin-neuron="${r.c.to}"${tipAttrs(tip)}>
                 <span class="brain-rec-edge">${escHtml(r.edgeLabel)}</span>
                 <span class="brain-rec-meta mono">
-                  <span class="muted">w ${escHtml(formatSigned(r.liveW, 1))}</span>
-                  <span style="color:${sigColor};font-weight:700">${idle ? "idle" : escHtml(formatSigned(r.signal, 2))}</span>
+                  <span class="muted">w ${escHtml(formatSigned(r.liveW, 2))}</span>
+                  <span style="color:${sigColor};font-weight:700">${idle ? "idle" : `sig ${escHtml(formatSigned(r.signal, 2))}`}</span>
                 </span>
               </div>
             `;
@@ -2764,12 +2958,58 @@
           </div>
         `;
       }
+
+      // Learned Habits section: ranks synapses shifted most by lifetime Hebbian plasticity.
+      const learnedEntries = collectLearnedHabits(detail);
+      let learnedSectionHtml = "";
+      if (learnedEntries.length > 0) {
+        const lr = detail.genome.learning_rate || 0;
+        const fr = detail.genome.forget_rate || 0;
+        const maxLearnedRows = view.wide ? 8 : 5;
+        const lRows = learnedEntries
+          .slice(0, maxLearnedRows)
+          .map((item) => {
+            const verb = describeEffectVerb(detail, item.c.to, item.liveW);
+            const changeVerb = item.flipped ? "reversed" : item.strengthened ? "strengthened" : "weakened";
+            const tagCls = item.flipped ? "flip" : item.strengthened ? "up" : "down";
+            const tagText = item.flipped ? "⇄ flip" : item.strengthened ? "↑" : "↓";
+            const tip = {
+              title: `${item.edgeLabel} (${changeVerb})`,
+              desc: `Lifetime Hebbian learning ${changeVerb} this synapse (${verb}) from inherited w ${formatSigned(item.baseW, 2)} to live w ${formatSigned(item.liveW, 2)} (Δ${formatSigned(item.deltaW, 3)}). Click to pin target neuron.`,
+            };
+            return `
+              <div class="brain-rec-row" data-pin-neuron="${item.c.to}"${tipAttrs(tip)}>
+                <span class="brain-rec-edge">${escHtml(item.edgeLabel)}</span>
+                <span class="brain-rec-meta mono">
+                  <span class="brain-learned-tag ${tagCls}">${tagText}</span>
+                  <span class="muted">${escHtml(formatSigned(item.baseW, 2))}→${escHtml(formatSigned(item.liveW, 2))}</span>
+                  <span style="color:#facc15;font-weight:700">Δ${escHtml(formatSigned(item.deltaW, 2))}</span>
+                </span>
+              </div>
+            `;
+          })
+          .join("");
+        const moreLearned = learnedEntries.length > maxLearnedRows
+          ? `<div class="muted" style="font-size:0.65rem;padding:0.12rem 0.28rem">+${learnedEntries.length - maxLearnedRows} more learned shifts</div>`
+          : "";
+        learnedSectionHtml = `
+          <div class="brain-learned-section">
+            <div class="brain-learned-head">
+              <span class="brain-detail-label">Learned habits (${learnedEntries.length}Δ)</span>
+              <span class="muted mono" style="font-size:0.64rem">LR ${lr.toFixed(3)} · FR ${fr.toFixed(4)}</span>
+            </div>
+            ${lRows}${moreLearned}
+          </div>
+        `;
+      }
+
       card.innerHTML = `
         <div class="brain-detail-head">
           <span class="brain-detail-label brain-tip-label" style="margin-bottom:0"${tipAttrs(headerTip)}>Action drivers</span>
           <span class="brain-detail-badge mono" style="color:${brainViewFrozen ? "#7dd3fc" : "#64748b"}">${escHtml(modeBadge)}</span>
         </div>
         <div class="brain-summary-block" style="margin-top:0.32rem">${blocks.join("")}</div>
+        ${learnedSectionHtml}
         ${recSectionHtml}
       `;
       return;
@@ -2783,9 +3023,11 @@
       ? `<div class="brain-detail-footer"><span>Pinned</span></div>`
       : "";
 
-    // Case 1: Input neuron — show plain-English instinct + whether it's firing right now.
+    // Case 1: Input neuron — show sensor value -> multiplied by each outgoing synapse weight.
     if (focusIdx < numInputs) {
-      const inpState = describeInputState(focusIdx, state);
+      const inpState = describeInputState(detail, focusIdx, state);
+      const isSignedInp = isTemperatureInput(detail, focusIdx);
+      const valStr = isSignedInp ? formatSigned(state, 2) : state.toFixed(2);
       const outgoing = [];
       for (let ci = 0; ci < conns.length; ci++) {
         const c = conns[ci];
@@ -2802,39 +3044,33 @@
           idle: Math.abs(signal) < 0.01,
         });
       }
-      outgoing.sort((a, b) => {
-        if (a.idle !== b.idle) return a.idle ? 1 : -1;
-        return Math.abs(b.liveW) - Math.abs(a.liveW);
-      });
+      outgoing.sort((a, b) => graphOrderCompare(a.toIdx, b.toIdx, layout));
 
       let rowsHtml;
       if (outgoing.length === 0) {
         rowsHtml = `<div class="muted">Not wired to any neuron — this organism ignores this sense.</div>`;
       } else {
         rowsHtml = outgoing
-          .slice(0, 8)
           .map((o) => {
-            const verb = describeEffectVerb(detail, o.toIdx, o.liveW);
-            const sigColor = o.idle ? "#64748b" : Math.abs(o.deltaW) > 0.03 ? "#facc15" : o.signal >= 0 ? "#38bdf8" : "#f87171";
-            const sigLabel = o.idle ? "idle now" : `now ${formatSigned(o.signal)}`;
-            const learnTag = Math.abs(o.deltaW) > 0.03 ? ` Δ${formatSigned(o.deltaW)}` : "";
+            const verb = describeEffectVerb(detail, o.toIdx, o.idle ? o.liveW : o.signal);
+            const sigColor = o.idle ? "#64748b" : Math.abs(o.deltaW) >= LEARNED_HIGHLIGHT_MIN_DELTA ? "#facc15" : o.signal >= 0 ? "#38bdf8" : "#f87171";
+            const learnTag = Math.abs(o.deltaW) >= LEARNED_HABIT_LIST_MIN_DELTA
+              ? `<span class="brain-ledger-delta">Δ${escHtml(formatSigned(o.deltaW, 2))}</span>`
+              : "";
             return `
-              <div class="brain-driver-row ${o.idle ? "is-idle" : ""}">
-                <div class="brain-driver-left">
-                  <span class="brain-driver-name">→ ${escHtml(o.toName)}</span>
-                  <span class="brain-driver-effect">When active: ${escHtml(verb)}</span>
+              <div class="brain-ledger-row ${o.idle ? "is-idle" : ""}">
+                <div class="brain-ledger-top">
+                  <span class="brain-ledger-name">→ ${escHtml(o.toName)}</span>
+                  <span class="brain-ledger-verb">${o.idle ? `when active: ${escHtml(verb)}` : escHtml(verb)}</span>
                 </div>
-                <div class="brain-driver-right mono">
-                  <span class="brain-driver-sig" style="color:${sigColor}">${escHtml(sigLabel)}</span>
-                  <span class="brain-driver-w">(w ${escHtml(formatSigned(o.liveW))}${escHtml(learnTag)})</span>
+                <div class="brain-ledger-math mono">
+                  <span class="brain-ledger-lhs"><span>${escHtml(valStr)}</span> <span class="muted">×</span> <span>${escHtml(formatSigned(o.liveW, 2))}</span>${learnTag}</span>
+                  <span class="brain-ledger-res" style="color:${sigColor}">= ${escHtml(formatSigned(o.signal, 2))}</span>
                 </div>
               </div>
             `;
           })
           .join("");
-        if (outgoing.length > 8) {
-          rowsHtml += `<div class="muted">+${outgoing.length - 8} more wires</div>`;
-        }
       }
 
       card.innerHTML = `
@@ -2843,53 +3079,28 @@
           <span class="brain-detail-badge mono" style="color:${inpState.color}">${escHtml(inpState.text)}</span>
         </div>
         <div class="brain-detail-desc">${escHtml(desc)}</div>
-        <div class="brain-detail-section">
-          <div class="brain-detail-label">Wired instinct (${outgoing.length} ${outgoing.length === 1 ? "wire" : "wires"})</div>
-          <div class="brain-driver-list">${rowsHtml}</div>
+        <div class="brain-calc-step">
+          <div class="brain-detail-label">Step 1 · Raw sensory reading (${escHtml(inpState.range)})</div>
+          <div class="brain-calc-eq mono">
+            <span>value</span>
+            <span class="brain-calc-eq-val" style="color:${inpState.color}">= ${escHtml(valStr)}</span>
+          </div>
+        </div>
+        <div class="brain-calc-step">
+          <div class="brain-detail-label">Step 2 · Multiply by each wire's weight (value × weight)</div>
+          <div class="brain-ledger">${rowsHtml}</div>
         </div>
         ${pinFooterHtml}
       `;
       return;
     }
 
-    // Case 2: Output neuron — show live action & ranked breakdown of what's pushing it right now.
+    // Case 2: Output neuron — complete Step 1 (full sum ledger) -> Step 2 (tanh) -> Step 3 (body action).
     if (focusIdx < hiddenStart) {
       const action = describeOutputAction(detail, focusIdx, state);
+      const kind = outputKindForIdx(detail, focusIdx);
       const drivers = collectIncomingDrivers(detail, focusIdx, layout && layout.recurrentEdges);
       const netPush = drivers.reduce((acc, d) => acc + d.signal, 0);
-
-      let rowsHtml;
-      if (drivers.length === 0) {
-        rowsHtml = `<div class="muted">No incoming wires or bias — stays neutral (0.00).</div>`;
-      } else {
-        rowsHtml = drivers
-          .slice(0, 8)
-          .map((d) => {
-            const effectVal = d.idle ? (d.weight || 0) : d.signal;
-            const verb = describeEffectVerb(detail, focusIdx, effectVal);
-            const sigColor = d.idle ? "#64748b" : Math.abs(d.deltaW) > 0.03 ? "#facc15" : d.signal >= 0 ? "#38bdf8" : "#f87171";
-            const sigLabel = d.idle ? "idle" : formatSigned(d.signal);
-            const wPart = d.isBias ? "" : `(w ${formatSigned(d.weight)})`;
-            const recTag = d.isRecurrent ? " ↻" : "";
-            const rowTip = driverTooltip(detail, focusIdx, d, layout);
-            return `
-              <div class="brain-driver-row ${d.idle ? "is-idle" : ""}"${tipAttrs(rowTip)}>
-                <div class="brain-driver-left">
-                  <span class="brain-driver-name">${escHtml(d.name)}${recTag}</span>
-                  <span class="brain-driver-effect">${d.idle ? `when active: ${escHtml(verb)}` : escHtml(verb)}</span>
-                </div>
-                <div class="brain-driver-right mono">
-                  <span class="brain-driver-sig" style="color:${sigColor}">${escHtml(sigLabel)}</span>
-                  ${wPart ? `<span class="brain-driver-w">${escHtml(wPart)}</span>` : ""}
-                </div>
-              </div>
-            `;
-          })
-          .join("");
-        if (drivers.length > 8) {
-          rowsHtml += `<div class="muted">+${drivers.length - 8} more inputs</div>`;
-        }
-      }
 
       card.innerHTML = `
         <div class="brain-detail-head">
@@ -2897,20 +3108,17 @@
           <span class="brain-detail-badge mono" style="color:${action.color}">${escHtml(action.label)}</span>
         </div>
         <div class="brain-detail-desc">${escHtml(desc)}</div>
-        <div class="brain-detail-section">
-          <div class="brain-detail-label">Driven right now by</div>
-          <div class="brain-driver-list">${rowsHtml}</div>
-        </div>
-        <div class="brain-detail-footer mono">
-          <span>Net push ${escHtml(formatSigned(netPush))} → ${escHtml(formatSigned(state))}</span>
-          ${isPinned ? "<span>Pinned</span>" : ""}
-        </div>
+        ${renderIncomingLedger(detail, focusIdx, drivers, netPush, layout)}
+        ${renderTanhStep(netPush, state)}
+        ${renderBodyActionStep(kind, state, action)}
+        ${pinFooterHtml}
       `;
       return;
     }
 
-    // Case 3: Hidden neuron — show incoming drivers AND outgoing effects.
+    // Case 3: Hidden neuron — complete Step 1 (full sum ledger) -> Step 2 (tanh) -> Step 3 (outgoing push).
     const incoming = collectIncomingDrivers(detail, focusIdx, layout && layout.recurrentEdges);
+    const netSum = incoming.reduce((acc, d) => acc + d.signal, 0);
     const outgoing = [];
     for (let ci = 0; ci < conns.length; ci++) {
       const c = conns[ci];
@@ -2927,40 +3135,26 @@
         idle: Math.abs(signal) < 0.01,
       });
     }
-    outgoing.sort((a, b) => Math.abs(b.signal) - Math.abs(a.signal) || Math.abs(b.liveW) - Math.abs(a.liveW));
-
-    const inHtml = incoming.length === 0
-      ? `<div class="muted">No incoming wires.</div>`
-      : incoming.slice(0, 5).map((d) => {
-          const sigColor = d.idle ? "#64748b" : d.signal >= 0 ? "#38bdf8" : "#f87171";
-          const wPart = d.isBias ? "" : `(w ${formatSigned(d.weight)})`;
-          const rowTip = driverTooltip(detail, focusIdx, d, layout);
-          return `
-            <div class="brain-driver-row ${d.idle ? "is-idle" : ""}"${tipAttrs(rowTip)}>
-              <span class="brain-driver-name">← ${escHtml(d.name)}</span>
-              <span class="brain-driver-right mono">
-                <span class="brain-driver-sig" style="color:${sigColor}">${d.idle ? "idle" : escHtml(formatSigned(d.signal))}</span>
-                ${wPart ? `<span class="brain-driver-w">${escHtml(wPart)}</span>` : ""}
-              </span>
-            </div>
-          `;
-        }).join("");
+    outgoing.sort((a, b) => graphOrderCompare(a.toIdx, b.toIdx, layout));
 
     const outHtml = outgoing.length === 0
       ? `<div class="muted">Not connected to any downstream neuron.</div>`
-      : outgoing.slice(0, 5).map((o) => {
+      : outgoing.map((o) => {
           const verb = describeEffectVerb(detail, o.toIdx, o.idle ? o.liveW : o.signal);
-          const sigColor = o.idle ? "#64748b" : o.signal >= 0 ? "#38bdf8" : "#f87171";
+          const sigColor = o.idle ? "#64748b" : Math.abs(o.deltaW) >= LEARNED_HIGHLIGHT_MIN_DELTA ? "#facc15" : o.signal >= 0 ? "#38bdf8" : "#f87171";
+          const learnTag = Math.abs(o.deltaW) >= LEARNED_HABIT_LIST_MIN_DELTA
+            ? `<span class="brain-ledger-delta">Δ${escHtml(formatSigned(o.deltaW, 2))}</span>`
+            : "";
           return `
-            <div class="brain-driver-row ${o.idle ? "is-idle" : ""}">
-              <div class="brain-driver-left">
-                <span class="brain-driver-name">→ ${escHtml(o.toName)}</span>
-                <span class="brain-driver-effect">${escHtml(verb)}</span>
+            <div class="brain-ledger-row ${o.idle ? "is-idle" : ""}">
+              <div class="brain-ledger-top">
+                <span class="brain-ledger-name">→ ${escHtml(o.toName)}</span>
+                <span class="brain-ledger-verb">${escHtml(verb)}</span>
               </div>
-              <span class="brain-driver-right mono">
-                <span class="brain-driver-sig" style="color:${sigColor}">${o.idle ? "idle" : escHtml(formatSigned(o.signal))}</span>
-                <span class="brain-driver-w">(w ${escHtml(formatSigned(o.liveW))})</span>
-              </span>
+              <div class="brain-ledger-math mono">
+                <span class="brain-ledger-lhs"><span>${escHtml(formatSigned(state, 2))}</span> <span class="muted">×</span> <span>${escHtml(formatSigned(o.liveW, 2))}</span>${learnTag}</span>
+                <span class="brain-ledger-res" style="color:${sigColor}">= ${escHtml(formatSigned(o.signal, 2))}</span>
+              </div>
             </div>
           `;
         }).join("");
@@ -2973,16 +3167,14 @@
     card.innerHTML = `
       <div class="brain-detail-head">
         <span class="brain-detail-title">${escHtml(title)}</span>
-        <span class="brain-detail-badge mono" style="color:${activationTextColor(state)}">${escHtml(layerTag)}state ${escHtml(formatSigned(state))}</span>
+        <span class="brain-detail-badge mono" style="color:${activationTextColor(state)}">${escHtml(layerTag)}tanh ${escHtml(formatSigned(state))}</span>
       </div>
       <div class="brain-detail-desc">${escHtml(desc)}</div>
-      <div class="brain-detail-section">
-        <div class="brain-detail-label">Driven right now by</div>
-        <div class="brain-driver-list">${inHtml}</div>
-      </div>
-      <div class="brain-detail-section">
-        <div class="brain-detail-label">Pushes</div>
-        <div class="brain-driver-list">${outHtml}</div>
+      ${renderIncomingLedger(detail, focusIdx, incoming, netSum, layout)}
+      ${renderTanhStep(netSum, state)}
+      <div class="brain-calc-step">
+        <div class="brain-detail-label">Step 3 · Send tanh to next neurons (1-tick delay)</div>
+        <div class="brain-ledger">${outHtml}</div>
       </div>
       ${pinFooterHtml}
     `;
@@ -3232,8 +3424,8 @@
     const rowStep = wide ? 22 : 18;
     const groupHeaderH = wide ? 21 : 17;
     const groupGap = wide ? 10 : 7;
-    const topPad = hidden.length > 0 ? (wide ? 24 : 20) : 10;
-    const botPad = 12;
+    const topPad = wide ? 26 : 22;
+    const botPad = 14;
 
     let totalRows = 0;
     for (const g of activeGroups) totalRows += g.indices.length;
@@ -3263,8 +3455,19 @@
     ctx.fillStyle = "#080c11";
     ctx.fillRect(0, 0, cw, ch);
 
-    const inputX = wide ? Math.min(365, Math.max(295, Math.round(cw * 0.40))) : Math.min(156, Math.max(134, Math.round(cw * 0.41)));
-    const outputX = wide ? cw - 122 : cw - 66;
+    const inputX = wide ? Math.min(340, Math.max(270, Math.round(cw * 0.37))) : Math.min(144, Math.max(122, Math.round(cw * 0.39)));
+    const outputX = wide ? cw - 150 : cw - 78;
+    const biases = detail.genome.biases || [];
+    const netSumByIdx = new Float64Array(neuronCount);
+    for (let idx = numInputs; idx < neuronCount; idx++) {
+      netSumByIdx[idx] = idx < biases.length ? biases[idx] : 0;
+    }
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      if (c.to < numInputs || c.to >= neuronCount) continue;
+      const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
+      netSumByIdx[c.to] += (states[c.from] || 0) * liveW;
+    }
     const posByIdx = new Map();
     const groupBoxes = [];
 
@@ -3391,7 +3594,6 @@
 
     const focusIdx = view.hoverIdx !== null ? view.hoverIdx : view.pinnedIdx;
     const hasFocus = focusIdx !== null && posByIdx.has(focusIdx);
-    const hasRecSpotlight = !hasFocus && brainSpotlightRecurrent && hiddenTopo.recurrentEdges.size > 0;
     const selfLoopNodes = new Set();
     const recurrentNodes = new Set();
     for (const ci of hiddenTopo.recurrentEdges) {
@@ -3408,13 +3610,34 @@
         if (c.from === focusIdx) neighborSet.add(c.to);
         if (c.to === focusIdx) neighborSet.add(c.from);
       }
-    } else if (hasRecSpotlight) {
-      for (const idx of recurrentNodes) neighborSet.add(idx);
+    }
+
+    // Column headers so every numeric column on the graph is explicitly labeled.
+    const railX = wide ? 10 : 6;
+    const labelX = wide ? 19 : 13;
+    const valX = inputX - (wide ? 14 : 11);
+    {
+      const colHeadY = topPad * 0.5;
+      ctx.save();
+      ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+      ctx.textAlign = "left";
+      ctx.fillText(wide ? "SENSORY INPUT" : "INPUT", labelX, colHeadY);
+      ctx.textAlign = "right";
+      ctx.fillText("VAL", valX, colHeadY);
+      ctx.textAlign = "left";
+      ctx.fillText(wide ? "MOTOR OUTPUT" : "OUTPUT", outputX + (wide ? 14 : 12), colHeadY);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(railX, topPad - 2);
+      ctx.lineTo(cw - 6, topPad - 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Group headers, subtle left color rail, and hover/pin row highlight.
-    const railX = wide ? 10 : 6;
-    const labelX = wide ? 19 : 13;
     for (const gb of groupBoxes) {
       ctx.font = `700 ${wide ? 10 : 9}px ui-monospace, monospace`;
       ctx.textAlign = "left";
@@ -3494,8 +3717,9 @@
       if (!from || !to) return;
 
       const liveW = ci < learnedWeights.length ? learnedWeights[ci] : c.weight;
-      const deltaW = Math.abs(liveW - c.weight);
-      const isLearned = deltaW > 0.03;
+      const signedDeltaW = liveW - c.weight;
+      const deltaW = Math.abs(signedDeltaW);
+      const isLearned = deltaW >= LEARNED_HIGHLIGHT_MIN_DELTA;
       const srcVal = states[c.from] || 0;
       const signal = srcVal * liveW;
       const isDelayed = hiddenTopo.recurrentEdges.has(ci);
@@ -3514,14 +3738,6 @@
           alpha = isDelayed ? 0.14 : 0.045;
           width = isDelayed ? 1.0 : 0.7;
         }
-      } else if (hasRecSpotlight) {
-        if (isDelayed) {
-          alpha = isIdleSig ? 0.85 : 0.98;
-          width = isIdleSig ? 1.9 : 2.2 + sigMag * 2.0;
-        } else {
-          alpha = 0.05;
-          width = 0.7;
-        }
       } else if (isDelayed) {
         alpha = isIdleSig ? 0.62 : 0.72 + sigMag * 0.28;
         width = isIdleSig ? 1.45 : 1.7 + sigMag * 2.1;
@@ -3534,9 +3750,9 @@
       if (isDelayed && isIdleSig) {
         coreStroke = `rgba(216, 180, 254, ${alpha.toFixed(3)})`;
       } else if (isIdleSig && !isFocusedEdge) {
-        coreStroke = `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
+        coreStroke = isLearned ? `rgba(250, 204, 21, ${Math.max(alpha, 0.38).toFixed(3)})` : `rgba(148, 163, 184, ${alpha.toFixed(3)})`;
       } else if (isLearned) {
-        const goldAlpha = isIdleSig ? Math.min(alpha, 0.50) : alpha;
+        const goldAlpha = isIdleSig ? Math.min(alpha, 0.55) : alpha;
         coreStroke = `rgba(250, 204, 21, ${goldAlpha.toFixed(3)})`;
       } else if (colorSign >= 0) {
         coreStroke = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
@@ -3569,8 +3785,10 @@
         return { x, y, angle: Math.atan2(ty, tx) };
       };
 
-      let midX = (from.x + to.x) * 0.5;
-      let midY = (from.y + to.y) * 0.5;
+      let samplePoint = (t) => ({
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t,
+      });
       let arrow = null;
 
       const traceEdgePath = () => {
@@ -3580,8 +3798,7 @@
           const loopR = wide ? 12 : 9;
           const cy = from.y - nodeR - loopR + 2;
           ctx.arc(from.x, cy, loopR, 0, Math.PI * 2);
-          midX = from.x;
-          midY = cy - loopR - 2;
+          samplePoint = () => ({ x: from.x, y: cy - loopR - 5 });
           arrow = { x: from.x + 2, y: cy - loopR, angle: 0 };
         } else if (Math.abs(to.x - from.x) < 12) {
           const bend = (to.y >= from.y ? 1 : -1) * (wide ? 36 : 24);
@@ -3589,8 +3806,13 @@
           const cy1 = (from.y + to.y) * 0.5;
           ctx.moveTo(from.x, from.y);
           ctx.quadraticCurveTo(cx1, cy1, to.x, to.y);
-          midX = 0.25 * from.x + 0.5 * cx1 + 0.25 * to.x;
-          midY = cy1;
+          samplePoint = (t) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * from.x + 2 * mt * t * cx1 + t * t * to.x,
+              y: mt * mt * from.y + 2 * mt * t * cy1 + t * t * to.y,
+            };
+          };
           if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cx1, cy1, to.x, to.y, 0.72);
         } else if (from.x > to.x) {
           const dy = to.y - from.y;
@@ -3599,8 +3821,13 @@
           const cpy = (from.y + to.y) * 0.5 + arch;
           ctx.moveTo(from.x, from.y);
           ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
-          midX = cpx;
-          midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
+          samplePoint = (t) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * from.x + 2 * mt * t * cpx + t * t * to.x,
+              y: mt * mt * from.y + 2 * mt * t * cpy + t * t * to.y,
+            };
+          };
           arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.72);
         } else if (
           from.kind === "hidden" &&
@@ -3614,8 +3841,13 @@
           const cpy = (from.y + to.y) * 0.5 + arch;
           ctx.moveTo(from.x, from.y);
           ctx.quadraticCurveTo(cpx, cpy, to.x, to.y);
-          midX = cpx;
-          midY = 0.25 * from.y + 0.5 * cpy + 0.25 * to.y;
+          samplePoint = (t) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * from.x + 2 * mt * t * cpx + t * t * to.x,
+              y: mt * mt * from.y + 2 * mt * t * cpy + t * t * to.y,
+            };
+          };
           if (isDelayed) arrow = quadPointAndTangent(from.x, from.y, cpx, cpy, to.x, to.y, 0.72);
         } else {
           const dx = to.x - from.x;
@@ -3623,21 +3855,27 @@
           const c2x = to.x - dx * 0.42;
           ctx.moveTo(from.x, from.y);
           ctx.bezierCurveTo(c1x, from.y, c2x, to.y, to.x, to.y);
-          const t = c.from === focusIdx ? 0.38 : 0.62;
-          const mt = 1 - t;
-          midX = mt * mt * mt * from.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * to.x;
-          midY = mt * mt * mt * from.y + 3 * mt * mt * t * from.y + 3 * mt * t * t * to.y + t * t * t * to.y;
+          samplePoint = (t) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * mt * from.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * to.x,
+              y: mt * mt * mt * from.y + 3 * mt * mt * t * from.y + 3 * mt * t * t * to.y + t * t * t * to.y,
+            };
+          };
           if (isDelayed) {
+            const t = 0.52;
+            const mt = 1 - t;
+            const mid = samplePoint(t);
             const tx = 3 * mt * mt * (c1x - from.x) + 6 * mt * t * (c2x - c1x) + 3 * t * t * (to.x - c2x);
             const ty = 6 * mt * t * (to.y - from.y);
-            arrow = { x: midX, y: midY, angle: Math.atan2(ty, tx) };
+            arrow = { x: mid.x, y: mid.y, angle: Math.atan2(ty, tx) };
           }
         }
       };
 
       // Soft violet under-glow behind every recurrent feedback/memory edge so it stands out immediately.
       if (isDelayed && (!hasFocus || isFocusedEdge)) {
-        const glowAlpha = hasRecSpotlight || isFocusedEdge ? 0.42 : 0.28;
+        const glowAlpha = isFocusedEdge ? 0.42 : 0.28;
         ctx.save();
         ctx.setLineDash([]);
         ctx.strokeStyle = `rgba(192, 132, 252, ${glowAlpha})`;
@@ -3661,20 +3899,48 @@
         drawArrowHead(arrow.x, arrow.y, arrow.angle, arrowSize, coreStroke);
       }
 
-      const showPill = (isFocusedEdge || (hasRecSpotlight && isDelayed)) && edgeLabelsToDraw.length < 12;
-      if (showPill) {
+      const showDetailed = isFocusedEdge;
+      const showWeightOnly = !hasFocus;
+      if (showDetailed || showWeightOnly) {
         const recPrefix = isDelayed ? "↻ " : "";
-        const pillText = isIdleSig
-          ? `${recPrefix}idle · w ${formatSigned(liveW, 1)}`
-          : `${recPrefix}${formatSigned(signal, 2)}${isLearned ? " Δ" : ""}`;
+        const learnSuffix = isLearned ? ` Δ${formatSigned(signedDeltaW, 2)}` : "";
+        const shortText = `${recPrefix}w ${formatSigned(liveW, 2)}${isLearned ? " Δ" : ""}`;
+        let pillText = shortText;
+        if (showDetailed && wide) {
+          pillText = isIdleSig
+            ? `${recPrefix}w ${formatSigned(liveW, 2)}${learnSuffix} · idle`
+            : `${recPrefix}w ${formatSigned(liveW, 2)}${learnSuffix} · sig ${formatSigned(signal, 2)}`;
+        }
         const pillColor = isIdleSig
-          ? (isDelayed ? "#d8b4fe" : "#94a3b8")
+          ? (isDelayed ? "#d8b4fe" : isLearned ? "#fde047" : "#94a3b8")
           : isLearned
             ? "#facc15"
             : colorSign >= 0
               ? "#7dd3fc"
               : "#fca5a5";
-        edgeLabelsToDraw.push({ x: midX, y: midY, text: pillText, color: pillColor, isDelayed });
+        const candidateTs = c.from === c.to
+          ? [0.5]
+          : showDetailed && c.from === focusIdx
+            ? [0.38, 0.52, 0.65, 0.26]
+            : showDetailed
+              ? [0.62, 0.48, 0.35, 0.74]
+              : [0.50, 0.38, 0.62, 0.28, 0.72];
+        const priority =
+          (showDetailed ? 1000 : 0) +
+          (isDelayed ? 200 : 0) +
+          (isIdleSig ? 0 : 100) +
+          Math.abs(signal) * 40 +
+          Math.abs(liveW) * 10;
+        edgeLabelsToDraw.push({
+          candidates: candidateTs.map((t) => samplePoint(t)),
+          text: pillText,
+          shortText,
+          color: pillColor,
+          isDelayed,
+          isLearned,
+          detailed: showDetailed,
+          priority,
+        });
       }
     };
 
@@ -3701,16 +3967,15 @@
     }
     ctx.setLineDash([]);
 
-    // Draw neurons + crisp labels + live numeric values.
-    const valX = inputX - (wide ? 14 : 11);
+    // Draw neurons + crisp labels + explicitly labeled live numeric values.
     const barRightX = valX - 44;
     const barW = wide && barRightX - labelX > 205 ? 52 : 0;
 
     for (const [idx, p] of posByIdx.entries()) {
       const act = Math.max(-1, Math.min(1, p.state));
       const isFocused = hasFocus && idx === focusIdx;
-      const isNeighbor = (hasFocus || hasRecSpotlight) && neighborSet.has(idx);
-      const dimmedNode = (hasFocus || hasRecSpotlight) && !isNeighbor;
+      const isNeighbor = hasFocus && neighborSet.has(idx);
+      const dimmedNode = hasFocus && !isNeighbor;
       const isRecNode = recurrentNodes.has(idx);
 
       const r = p.kind === "output" ? (wide ? 7.5 : 6.2) : p.kind === "hidden" ? (wide ? 6.8 : 5.5) : (wide ? 5.6 : 4.8);
@@ -3725,7 +3990,7 @@
 
       if (isRecNode) {
         ctx.save();
-        ctx.strokeStyle = hasRecSpotlight ? "rgba(216, 180, 254, 0.92)" : "rgba(192, 132, 252, 0.72)";
+        ctx.strokeStyle = "rgba(192, 132, 252, 0.72)";
         ctx.lineWidth = wide ? 1.6 : 1.3;
         ctx.setLineDash([3, 2]);
         ctx.beginPath();
@@ -3778,45 +4043,116 @@
       } else if (p.kind === "output") {
         const label = neuronDisplayName(detail, idx, false);
         const action = describeOutputAction(detail, idx, act);
+        const netSum = idx < netSumByIdx.length ? netSumByIdx[idx] : 0;
+        const outMeta = wide
+          ? `Σ ${formatSigned(netSum, 2)} → tanh ${formatSigned(act, 2)}`
+          : `tanh ${formatSigned(act, 2)}`;
         ctx.font = `700 ${wide ? 12 : 11}px ui-monospace, monospace`;
         ctx.fillStyle = isFocused ? "#ffffff" : "#e6edf3";
         ctx.textAlign = "left";
-        ctx.fillText(label, p.x + r + 7, p.y - 6);
+        ctx.fillText(label, p.x + r + 7, p.y - 10);
 
         ctx.font = `600 ${wide ? 10.5 : 9.5}px ui-monospace, monospace`;
         ctx.fillStyle = action.color;
-        ctx.fillText(wide ? action.label : action.short, p.x + r + 7, p.y + 7);
+        ctx.fillText(wide ? action.label : action.short, p.x + r + 7, p.y + 2);
+
+        ctx.font = `500 ${wide ? 9 : 8.5}px ui-monospace, monospace`;
+        ctx.fillStyle = "#94a3b8";
+        ctx.fillText(outMeta, p.x + r + 7, p.y + 13);
       } else {
-        // Hidden neuron label H1, H2... placed below the node when a self-loop sits above it.
+        // Hidden neuron label H1, H2... plus explicit tanh activation readout.
         const hNum = idx - hiddenStart + 1;
         const hasSelf = selfLoopNodes.has(idx);
+        const netSum = idx < netSumByIdx.length ? netSumByIdx[idx] : 0;
         ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
-        ctx.fillStyle = isFocused ? "#ffffff" : isRecNode ? "#e9d5ff" : "#94a3b8";
+        ctx.fillStyle = isFocused ? "#ffffff" : isRecNode ? "#e9d5ff" : "#cbd5e1";
         ctx.textAlign = "center";
-        const labelY = hasSelf ? p.y + r + (wide ? 10 : 8.5) : p.y - r - 6;
-        ctx.fillText(hasSelf ? `H${hNum}↻` : `H${hNum}`, p.x, labelY);
+        const nameY = hasSelf ? p.y + r + (wide ? 10 : 8.5) : p.y - r - 6;
+        ctx.fillText(hasSelf ? `H${hNum}↻` : `H${hNum}`, p.x, nameY);
+
+        ctx.font = `500 ${wide ? 8.5 : 7.5}px ui-monospace, monospace`;
+        ctx.fillStyle = isFocused ? "#e0f2fe" : activationTextColor(act);
+        const actY = hasSelf ? nameY + (wide ? 10 : 9) : p.y + r + (wide ? 10 : 8.5);
+        const actText = wide
+          ? `Σ ${formatSigned(netSum, 2)} → ${formatSigned(act, 2)}`
+          : `tanh ${formatSigned(act, 2)}`;
+        ctx.fillText(actText, p.x, actY);
       }
       ctx.restore();
     }
 
-    // Draw focused edge weight pills on top of nodes so they remain crisp and readable.
+    // Draw collision-free edge weight pills on top of wires & nodes so weights stay crisp and legible.
     if (edgeLabelsToDraw.length > 0) {
-      ctx.font = `700 ${wide ? 10 : 9}px ui-monospace, monospace`;
+      edgeLabelsToDraw.sort((a, b) => b.priority - a.priority);
+      const placedBoxes = [];
+      const padMargin = 3;
+      const maxPills = hasFocus ? 18 : (wide ? 28 : 14);
+      const ph = wide ? 14 : 13;
+      const minX = inputX + 4;
+      const maxX = outputX - 4;
+      const spanW = maxX - minX;
+
+      const overlapsAny = (x, y, pw) => {
+        const l = x - pw * 0.5 - padMargin;
+        const r = x + pw * 0.5 + padMargin;
+        const t = y - ph * 0.5 - padMargin;
+        const b = y + ph * 0.5 + padMargin;
+        if (l < minX || r > maxX || t < topPad + 2 || b > ch - 4) return true;
+        for (const box of placedBoxes) {
+          if (!(r < box.l || l > box.r || b < box.t || t > box.b)) return true;
+        }
+        return false;
+      };
+
+      ctx.font = `700 ${wide ? 9.5 : 8.5}px ui-monospace, monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      let drawn = 0;
       for (const lbl of edgeLabelsToDraw) {
-        const tw = ctx.measureText(lbl.text).width;
-        const pw = tw + 8;
-        const ph = 14;
-        ctx.fillStyle = "rgba(8, 12, 17, 0.92)";
-        ctx.strokeStyle = lbl.isDelayed ? "rgba(192, 132, 252, 0.85)" : "rgba(71, 85, 105, 0.8)";
+        if (drawn >= maxPills) break;
+        const textsToTry = lbl.shortText && lbl.shortText !== lbl.text ? [lbl.text, lbl.shortText] : [lbl.text];
+        let chosen = null;
+        let chosenText = lbl.text;
+        let chosenPw = 0;
+        for (const candidateText of textsToTry) {
+          const tw = ctx.measureText(candidateText).width;
+          const pw = tw + (wide ? 8 : 6);
+          if (pw + padMargin * 2 > spanW) continue;
+          const clampMinX = minX + pw * 0.5 + padMargin;
+          const clampMaxX = maxX - pw * 0.5 - padMargin;
+          for (const pt of lbl.candidates) {
+            const cx = Math.max(clampMinX, Math.min(clampMaxX, pt.x));
+            if (!overlapsAny(cx, pt.y, pw)) {
+              chosen = { x: cx, y: pt.y };
+              chosenText = candidateText;
+              chosenPw = pw;
+              break;
+            }
+          }
+          if (chosen) break;
+        }
+        if (!chosen) continue;
+        const pw = chosenPw;
+        placedBoxes.push({
+          l: chosen.x - pw * 0.5,
+          r: chosen.x + pw * 0.5,
+          t: chosen.y - ph * 0.5,
+          b: chosen.y + ph * 0.5,
+        });
+        ctx.fillStyle = lbl.detailed ? "rgba(8, 12, 17, 0.94)" : "rgba(8, 12, 17, 0.84)";
+        ctx.strokeStyle = lbl.isDelayed
+          ? "rgba(192, 132, 252, 0.85)"
+          : lbl.detailed
+            ? "rgba(100, 116, 139, 0.85)"
+            : "rgba(51, 65, 85, 0.72)";
         ctx.lineWidth = lbl.isDelayed ? 1.0 : 0.8;
         ctx.beginPath();
-        ctx.roundRect(lbl.x - pw * 0.5, lbl.y - ph * 0.5, pw, ph, 3);
+        ctx.roundRect(chosen.x - pw * 0.5, chosen.y - ph * 0.5, pw, ph, 3);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = lbl.color;
-        ctx.fillText(lbl.text, lbl.x, lbl.y + 0.5);
+        ctx.fillText(chosenText, chosen.x, chosen.y + 0.5);
+        drawn++;
       }
     }
 
@@ -3908,7 +4244,6 @@
     frozenBrainTick = null;
     frozenOrgDied = false;
     updateBrainFreezeUI();
-    updateRecurrentToggleUI();
     if (latestOrgDetail) {
       renderAllBrainViews(latestOrgDetail);
     } else if (wasDead) {
@@ -3967,30 +4302,35 @@
   bindBrainCanvasInteractions(brainViews.sidebar);
   bindBrainCanvasInteractions(brainViews.modal);
 
-  function updateRecurrentToggleUI(recCount = null) {
-    let count = recCount;
-    if (count === null) {
-      const detail = activeBrainDetail();
-      count = detail ? computeHiddenLayers(detail).recurrentEdges.size : 0;
+  function collectLearnedHabits(detail) {
+    if (!detail || !detail.genome) return [];
+    const conns = detail.genome.connections || [];
+    const learnedWeights = detail.learned_weights || [];
+    const entries = [];
+    for (let ci = 0; ci < conns.length; ci++) {
+      const c = conns[ci];
+      const baseW = c.weight;
+      const liveW = ci < learnedWeights.length ? learnedWeights[ci] : baseW;
+      const deltaW = liveW - baseW;
+      if (Math.abs(deltaW) < LEARNED_HABIT_LIST_MIN_DELTA) continue;
+      const isSelf = c.from === c.to;
+      const edgeLabel = isSelf
+        ? `${neuronDisplayName(detail, c.from, true)} ↻ (self)`
+        : `${neuronDisplayName(detail, c.from, true)} → ${neuronDisplayName(detail, c.to, true)}`;
+      entries.push({
+        ci,
+        c,
+        baseW,
+        liveW,
+        deltaW,
+        absDelta: Math.abs(deltaW),
+        strengthened: Math.abs(liveW) > Math.abs(baseW),
+        flipped: baseW * liveW < 0,
+        edgeLabel,
+      });
     }
-    for (const btn of document.querySelectorAll("[data-brain-rec-toggle]")) {
-      btn.classList.toggle("active", brainSpotlightRecurrent);
-      btn.setAttribute("aria-pressed", brainSpotlightRecurrent ? "true" : "false");
-      btn.innerHTML = `<i class="brain-key-swatch mem"></i>Recurrent (${count}↻)`;
-    }
-  }
-
-  for (const btn of document.querySelectorAll("[data-brain-rec-toggle]")) {
-    btn.addEventListener("click", () => {
-      brainSpotlightRecurrent = !brainSpotlightRecurrent;
-      if (brainSpotlightRecurrent) {
-        brainViews.sidebar.pinnedIdx = null;
-        brainViews.modal.pinnedIdx = null;
-      }
-      updateRecurrentToggleUI();
-      const detail = activeBrainDetail();
-      if (detail) renderAllBrainViews(detail);
-    });
+    entries.sort((a, b) => b.absDelta - a.absDelta);
+    return entries;
   }
 
   for (const view of [brainViews.sidebar, brainViews.modal]) {

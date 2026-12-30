@@ -9,6 +9,7 @@
     "food_zone_count": 8,
     "safe_zone_count": 44,
     "obstacle_count": 22,
+    "ridge_share": 0.50,
     "ambient_light_scale": 0.30
   },
   "population": {
@@ -18,7 +19,7 @@
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 26,
+    "initial_neurons": 29,
     "recurrent_connections": true,
     "plasticity_enabled": true
   },

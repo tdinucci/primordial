@@ -54,6 +54,9 @@ func TestLineOfSightAndScent(t *testing.T) {
 		t.Fatal("expected clear LOS from (30,20) to (70,20)")
 	}
 
+	// Clear the obstacle before testing open-air scent deposit, sensing, and diffusion at (50, 50).
+	w.Obstacles = nil
+	w.RebuildObstacleCache()
 	for c := 0; c < NumChemicals; c++ {
 		clear(w.Chemicals[c])
 	}
@@ -288,5 +291,75 @@ func TestWorldOptionsAndThermalGradient(t *testing.T) {
 	}
 	if len(w.Foods) != 2 || w.Foods[0].Age <= w.Foods[1].Age*2 {
 		t.Fatalf("expected equatorial carcass age (%d) >> polar carcass age (%d)", w.Foods[0].Age, w.Foods[1].Age)
+	}
+}
+
+// Verifies elongated capsule rock ridges: collision push on sides & end-caps, line-of-sight blocking,
+// impermeable scent diffusion across the wall, and antenna occlusion preventing smelling through rock.
+func TestCapsuleRidgesAndScentBlocking(t *testing.T) {
+	rng := rand.New(rand.NewPCG(77, 88))
+	w := New(520, 320, 0.0, 12, 0.0, rng)
+	w.SafeZones = nil
+
+	// Place a vertical capsule ridge centered at (260, 160), half-length=40 (y in [120..200]), radius=8.
+	ridge := Zone{X: 260, Y: 160, Radius: 8, HalfLen: 40, Angle: math.Pi * 0.5}
+	w.Obstacles = []Zone{ridge}
+	w.RebuildObstacleCache()
+
+	// 1. Contains and ResolveObstacles work along the full ridge length and rounded ends.
+	if !w.InObstacle(260, 195) || !w.InObstacle(265, 130) {
+		t.Fatalf("expected points inside capsule ridge to report InObstacle=true")
+	}
+	if w.InObstacle(260, 212) || w.InObstacle(272, 160) {
+		t.Fatalf("expected points outside capsule ridge to report InObstacle=false")
+	}
+	px, py := w.ResolveObstacles(264, 185, 1.5)
+	if px < 269.4 || math.Abs(py-185) > 1e-6 {
+		t.Fatalf("expected body overlapping east side of vertical ridge to be pushed to x>=269.5, got (%.2f, %.2f)", px, py)
+	}
+
+	// 2. Line of sight is blocked across the entire ridge body & end-caps, but clear beyond the ends.
+	if w.HasLineOfSight(240, 125, 280, 125) || w.HasLineOfSight(240, 195, 280, 195) {
+		t.Fatalf("expected capsule ridge to block sightlines crossing near either end")
+	}
+	if !w.HasLineOfSight(240, 215, 280, 215) {
+		t.Fatalf("expected sightline past the rounded end-cap to be clear")
+	}
+
+	// 3. Scent deposited on the west face of the ridge does NOT leak straight through to the east face,
+	//    while remaining strong on the west face (cells at x=248 and x=272 sit just outside the 252..268 wall).
+	for c := 0; c < NumChemicals; c++ {
+		clear(w.Chemicals[c])
+	}
+	for tick := 0; tick < 60; tick++ {
+		w.DepositChemical(ChemCuticle1, 248, 160, 0.5)
+		w.DecayChemicals()
+	}
+	westVal := w.ChemicalAt(ChemCuticle1, 248, 160)
+	insideWall := w.ChemicalAt(ChemCuticle1, 260, 160)
+	eastVal := w.ChemicalAt(ChemCuticle1, 272, 160)
+	if westVal <= 0.10 || insideWall != 0 || eastVal != 0 {
+		t.Fatalf("expected scent blocked by solid ridge: west=%.4f inside=%.4f east=%.4f", westVal, insideWall, eastVal)
+	}
+
+	// 4. Antennae cannot poke through the ridge to smell the opposite side.
+	// Organism standing on east face at (270, 160) facing west (heading=Pi) has antennaReach=9 which reaches
+	// inside/across the wall; ObstacleBlocksSegment must prevent reading west-side scent.
+	left, right := w.SenseAntennae(270, 160, math.Pi)
+	if left[ChemCuticle1] > 0 || right[ChemCuticle1] > 0 {
+		t.Fatalf("expected antennae blocked by rock ridge not to smell opposite side: L=%.4f R=%.4f",
+			left[ChemCuticle1], right[ChemCuticle1])
+	}
+
+	// 5. Default world generation with RidgeShare produces both capsule ridges and round boulders.
+	wGen := NewWithOptions(520, 320, 0.0, 12, 0.0, WorldOptions{ObstacleCount: 10, RidgeShare: 0.40}, rand.New(rand.NewPCG(5, 6)))
+	ridges := 0
+	for _, ob := range wGen.Obstacles {
+		if ob.IsCapsule() {
+			ridges++
+		}
+	}
+	if ridges != 4 {
+		t.Fatalf("expected 4 capsule ridges at RidgeShare=0.40 of 10 obstacles, got %d", ridges)
 	}
 }

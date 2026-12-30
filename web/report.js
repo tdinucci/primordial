@@ -311,6 +311,7 @@
         <th>Pop (H / S / P / O)</th>
         <th>Plants / Corpses</th>
         <th>Cov%</th>
+        <th>Brain (Hid · Syn · ↻ · Δ)</th>
         <th>Herbivore (${hasNicheBrain ? "Size · Arm · Hid/↻ · Δ · Cov" : "Size · Arm · Hid · Cov"})</th>
         <th>Predator (${hasNicheBrain ? "Size · Arm · FOV · Hid/↻ · Δ · Cov" : "Size · Arm · FOV · Hid · Cov"})</th>
         <th>Pred Kills${hasPredBreakdown ? " (P→P)" : ""}</th>
@@ -323,10 +324,33 @@
         <th>Cov%</th>
         <th>Avg Size</th>
         <th>Avg Armor</th>
-        <th>Avg Hidden</th>
+        <th>Brain (Hid · Syn · ↻ · Δ)</th>
         <th>Pred Kills</th>
       </tr>`;
     }
+
+    const fmtEraBrainCell = (era) => {
+      const hid = Number(era.hidden || 0);
+      const maxH = Number(era.max_hidden || 0);
+      const conns = Number(era.conns || 0);
+      const rec = Number(era.recurrent || 0);
+      const recPct = Number(era.recurrent_share || 0) * 100;
+      const plast = Number(era.plastic_delta || 0);
+      const lr = Number(era.learning_rate || 0);
+      const topParts = [`<strong>${hid.toFixed(2)}h</strong>${maxH > 0 ? ` <span class="muted">(≤${maxH})</span>` : ""}`];
+      if (conns > 0) topParts.push(`<strong>${conns.toFixed(1)}</strong> syn`);
+      const subParts = [];
+      if (rec > 0 || recPct > 0) subParts.push(`${rec.toFixed(2)}↻ (${recPct.toFixed(0)}%)`);
+      if (plast > 0 || lr > 0) subParts.push(`Δ${plast.toFixed(3)}`);
+      const tip = [
+        `Avg Hidden: ${hid.toFixed(2)}${maxH > 0 ? ` (max ${maxH})` : ""}`,
+        conns > 0 ? `Avg Synapses: ${conns.toFixed(1)}` : null,
+        `Recurrent: ${rec.toFixed(2)} edges (${recPct.toFixed(1)}% of brains)`,
+        `Plastic Δ: ${plast.toFixed(4)} · LR: ${lr.toFixed(5)}`,
+      ].filter(Boolean).join(" · ");
+      const subLine = subParts.length > 0 ? `<div class="era-brain-sub muted">${subParts.join(" · ")}</div>` : "";
+      return `<div class="era-brain-cell mono" title="${escapeHTML(tip)}"><div>${topParts.join(" · ")}</div>${subLine}</div>`;
+    };
 
     el.eraTbody.innerHTML = "";
     for (const era of eras) {
@@ -335,6 +359,7 @@
       const popCell = `<strong class="mono">${Math.round(era.pop)}</strong> <span class="muted mono">(${Math.round(era.herbivores)}/${era.scavengers.toFixed(0)}/${Math.round(era.predators)}/${Math.round(era.omnivores)})</span>`;
       const resCell = `<span class="mono">${Math.round(era.food)} / ${Math.round(era.corpses)}</span>`;
       const covCell = `<span class="mono">${(era.cover_share * 100).toFixed(1)}%</span>`;
+      const brainCell = fmtEraBrainCell(era);
       const predShare = era.pred_deaths > 0 && era.pred_on_pred > 0
         ? ` <span class="muted">(${Math.round((era.pred_on_pred / era.pred_deaths) * 100)}%)</span>`
         : "";
@@ -346,10 +371,16 @@
           hasNicheBrain
             ? `${n.hidden.toFixed(1)}h/${(n.recurrent || 0).toFixed(1)}↻ · Δ${(n.plastic_delta || 0).toFixed(3)}`
             : `${n.hidden.toFixed(1)}h`;
-        const brainTip = (n) =>
-          hasNicheBrain && (n.learning_rate || 0) > 0
-            ? ` title="LR ${(n.learning_rate || 0).toFixed(4)} · Recurrent ${(n.recurrent || 0).toFixed(2)} · Plastic Δ ${(n.plastic_delta || 0).toFixed(4)}"`
-            : "";
+        const brainTip = (n) => {
+          const bits = [];
+          if ((n.conns || 0) > 0) bits.push(`Synapses ${(n.conns || 0).toFixed(1)}`);
+          if (hasNicheBrain) {
+            bits.push(`Recurrent ${(n.recurrent || 0).toFixed(2)}`);
+            bits.push(`Plastic Δ ${(n.plastic_delta || 0).toFixed(4)}`);
+            if ((n.learning_rate || 0) > 0) bits.push(`LR ${(n.learning_rate || 0).toFixed(4)}`);
+          }
+          return bits.length > 0 ? ` title="${escapeHTML(bits.join(" · "))}"` : "";
+        };
         const hCell = h
           ? `${h.has_color ? swatchHTML(h.color_r, h.color_g, h.color_b) : ""}<span class="mono"${brainTip(h)}>${h.body_size.toFixed(2)}× · ${(h.armor * 100).toFixed(0)}% · ${brainPart(h)} · ${(h.cover_share * 100).toFixed(0)}%</span>`
           : `<span class="muted">—</span>`;
@@ -361,6 +392,7 @@
           <td>${popCell}</td>
           <td>${resCell}</td>
           <td>${covCell}</td>
+          <td>${brainCell}</td>
           <td>${hCell}</td>
           <td>${pCell}</td>
           <td class="mono">${fmtInt(era.pred_deaths)}${predShare}</td>
@@ -373,7 +405,7 @@
           <td>${covCell}</td>
           <td class="mono">${era.body_size.toFixed(2)}×</td>
           <td class="mono">${(era.armor * 100).toFixed(1)}%</td>
-          <td class="mono">${era.hidden.toFixed(2)}</td>
+          <td>${brainCell}</td>
           <td class="mono">${fmtInt(era.pred_deaths)}</td>
         `;
       }
@@ -410,12 +442,39 @@
       return `<span class="compare-delta ${cls} mono">${s}${digits === 0 ? fmtInt(Math.round(d)) : d.toFixed(digits)}${suffix}</span>`;
     };
 
+    const brainOf = (d, era) => {
+      const b = (d.analysis && d.analysis.brain) || {};
+      const hasEra = era && (era.hidden > 0 || era.conns > 0 || era.recurrent > 0 || era.plastic_delta > 0);
+      return {
+        finalHidden: hasEra ? Number(era.hidden || 0) : Number(b.final_hidden || 0),
+        peakHidden: Number(b.peak_hidden || d.analysis.peak_hidden || 0),
+        maxHidden: Number(b.max_hidden || (era && era.max_hidden) || 0),
+        finalConns: hasEra ? Number(era.conns || 0) : Number(b.final_conns || 0),
+        peakConns: Number(b.peak_conns || 0),
+        finalRec: hasEra ? Number(era.recurrent || 0) : Number(b.final_recurrent || 0),
+        peakRec: Number(b.peak_recurrent || 0),
+        finalRecShare: hasEra ? Number(era.recurrent_share || 0) : Number(b.final_recurrent_share || 0),
+        finalPlastic: hasEra ? Number(era.plastic_delta || 0) : Number(b.final_plastic_delta || 0),
+        peakPlastic: Number(b.peak_plastic_delta || 0),
+        finalLR: hasEra ? Number(era.learning_rate || 0) : Number(b.final_learning_rate || 0),
+      };
+    };
+    const bA = brainOf(A, eA);
+    const bB = brainOf(B, eB);
+
     const fmtNicheEra = (era, key) => {
       const n = era && era.niches && era.niches[key];
       if (!n) return `<span class="muted">—</span>`;
       const hasBrain = (n.recurrent || 0) > 0 || (n.plastic_delta || 0) > 0 || (n.learning_rate || 0) > 0;
+      const synPart = (n.conns || 0) > 0 ? ` · ${n.conns.toFixed(1)}s` : "";
       const brainExtra = hasBrain ? `/${(n.recurrent || 0).toFixed(1)}↻ · Δ${(n.plastic_delta || 0).toFixed(3)}` : "";
-      return `${n.has_color ? swatchHTML(n.color_r, n.color_g, n.color_b) : ""}${n.body_size.toFixed(2)}× · ${(n.armor * 100).toFixed(0)}% arm · ${Math.round(n.vision_deg)}° · ${n.hidden.toFixed(1)}h${brainExtra}`;
+      return `${n.has_color ? swatchHTML(n.color_r, n.color_g, n.color_b) : ""}${n.body_size.toFixed(2)}× · ${(n.armor * 100).toFixed(0)}% arm · ${Math.round(n.vision_deg)}° · ${n.hidden.toFixed(1)}h${synPart}${brainExtra}`;
+    };
+    const nicheHiddenDelta = (key) => {
+      const na = eA && eA.niches && eA.niches[key];
+      const nb = eB && eB.niches && eB.niches[key];
+      if (!na || !nb) return `<span class="muted">—</span>`;
+      return fmtDelta(na.hidden, nb.hidden, "h", 2);
     };
 
     const rowsHTML = [
@@ -425,8 +484,12 @@
       ["Max Gen / Oldest", `${fmtInt(A.analysis.max_gen)} / ${fmtInt(A.analysis.oldest_age)}t`, `${fmtInt(B.analysis.max_gen)} / ${fmtInt(B.analysis.oldest_age)}t`, fmtDelta(A.analysis.max_gen, B.analysis.max_gen, " gen", 0)],
       ["Peak H / S / P / O", `${aNiche(A, "herbivore").peak_count} / ${aNiche(A, "scavenger").peak_count} / ${aNiche(A, "predator").peak_count} / ${aNiche(A, "omnivore").peak_count}`, `${aNiche(B, "herbivore").peak_count} / ${aNiche(B, "scavenger").peak_count} / ${aNiche(B, "predator").peak_count} / ${aNiche(B, "omnivore").peak_count}`, fmtDelta(aNiche(A, "predator").peak_count, aNiche(B, "predator").peak_count, " P", 0)],
       ["Deaths (Starve / Pred / Old)", `${fmtInt(A.analysis.deaths.starvation)} / ${fmtInt(A.analysis.deaths.predation)} / ${fmtInt(A.analysis.deaths.old_age)}`, `${fmtInt(B.analysis.deaths.starvation)} / ${fmtInt(B.analysis.deaths.predation)} / ${fmtInt(B.analysis.deaths.old_age)}`, fmtDelta(A.analysis.deaths.predation, B.analysis.deaths.predation, " pred", 0)],
-      ["Final-Era Herbivores", fmtNicheEra(eA, "herbivore"), fmtNicheEra(eB, "herbivore"), `<span class="muted">—</span>`],
-      ["Final-Era Predators", fmtNicheEra(eA, "predator"), fmtNicheEra(eB, "predator"), `<span class="muted">—</span>`],
+      ["Brain: Hidden (Final Era / Peak)", `${bA.finalHidden.toFixed(2)}h <span class="muted">(peak ${bA.peakHidden.toFixed(2)} · max ${bA.maxHidden})</span>`, `${bB.finalHidden.toFixed(2)}h <span class="muted">(peak ${bB.peakHidden.toFixed(2)} · max ${bB.maxHidden})</span>`, fmtDelta(bA.finalHidden, bB.finalHidden, "h", 2)],
+      ["Brain: Synapses (Final Era / Peak)", `${bA.finalConns.toFixed(1)} <span class="muted">(peak ${bA.peakConns.toFixed(1)})</span>`, `${bB.finalConns.toFixed(1)} <span class="muted">(peak ${bB.peakConns.toFixed(1)})</span>`, fmtDelta(bA.finalConns, bB.finalConns, " syn", 1)],
+      ["Brain: Recurrent (Final Era · %)", `${bA.finalRec.toFixed(2)}↻ · ${(bA.finalRecShare * 100).toFixed(0)}% <span class="muted">(peak ${bA.peakRec.toFixed(2)}↻)</span>`, `${bB.finalRec.toFixed(2)}↻ · ${(bB.finalRecShare * 100).toFixed(0)}% <span class="muted">(peak ${bB.peakRec.toFixed(2)}↻)</span>`, fmtDelta(bA.finalRec, bB.finalRec, "↻", 2)],
+      ["Brain: Plasticity (Final Era Δ · LR)", `Δ${bA.finalPlastic.toFixed(3)} <span class="muted">(peak ${bA.peakPlastic.toFixed(3)} · LR ${bA.finalLR.toFixed(4)})</span>`, `Δ${bB.finalPlastic.toFixed(3)} <span class="muted">(peak ${bB.peakPlastic.toFixed(3)} · LR ${bB.finalLR.toFixed(4)})</span>`, fmtDelta(bA.finalPlastic, bB.finalPlastic, " Δ", 3)],
+      ["Final-Era Herbivores", fmtNicheEra(eA, "herbivore"), fmtNicheEra(eB, "herbivore"), nicheHiddenDelta("herbivore")],
+      ["Final-Era Predators", fmtNicheEra(eA, "predator"), fmtNicheEra(eB, "predator"), nicheHiddenDelta("predator")],
     ].map(([label, va, vb, delta]) => `<tr><td><strong>${label}</strong></td><td class="mono">${va}</td><td class="mono">${vb}</td><td>${delta}</td></tr>`).join("");
 
     el.comparePanel.innerHTML = `

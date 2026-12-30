@@ -18,9 +18,16 @@ const (
 	defaultFoodRegrowthRate          = 0.0030
 	defaultDayCycleTicks             = 400
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
+	defaultSummerGrowthBonus         = 0.45  // Peak Summer regrowth = 1.45x
+	defaultWinterGrowthDrop          = 0.70  // Deep Winter regrowth = 0.30x
+	defaultCorpseFullRotTicks        = 600   // Decay units for fresh kill -> full carrion
+	defaultCorpseDecayTicks          = 5400  // Decay units before uneaten carcass decomposes into soil
+	maxSummerGrowthBonus             = 2.0
+	maxWinterGrowthDrop              = 0.95
 	defaultFoodZoneCount             = 8
 	defaultSafeZoneCount             = 36
 	defaultObstacleCount             = 10
+	defaultRidgeShare                = 0.40
 	defaultAmbientLightScale         = 1.0
 	defaultInitialPopSize            = 800
 	defaultInitialEnergy             = 220.0
@@ -29,7 +36,7 @@ const (
 	defaultVisionRange               = 28.0
 	defaultMaxSpeed                  = 2.0
 	defaultMutationRate              = 0.02
-	defaultInitialNeurons            = 26
+	defaultInitialNeurons            = 29
 	defaultCheckpointIntervalSeconds = 300
 )
 
@@ -46,18 +53,23 @@ type Config struct {
 
 // WorldConfig defines 2D environment dimensions and resource dynamics.
 type WorldConfig struct {
-	Width             float64 `json:"width"`
-	Height            float64 `json:"height"`
-	FoodDensity       float64 `json:"food_density"`
-	FoodEnergy        float64 `json:"food_energy,omitempty"`
-	FoodRegrowthRate  float64 `json:"food_regrowth_rate,omitempty"`
-	DayCycleTicks     uint64  `json:"day_cycle_ticks,omitempty"`
-	SeasonCycleTicks  uint64  `json:"season_cycle_ticks,omitempty"`
-	FoodZoneCount     int     `json:"food_zone_count,omitempty"`
-	SafeZoneCount     int     `json:"safe_zone_count,omitempty"`
-	ObstacleCount     int     `json:"obstacle_count,omitempty"`
-	ThermalGradient   float64 `json:"thermal_gradient,omitempty"`
-	AmbientLightScale float64 `json:"ambient_light_scale,omitempty"`
+	Width              float64 `json:"width"`
+	Height             float64 `json:"height"`
+	FoodDensity        float64 `json:"food_density"`
+	FoodEnergy         float64 `json:"food_energy,omitempty"`
+	FoodRegrowthRate   float64 `json:"food_regrowth_rate,omitempty"`
+	DayCycleTicks      uint64  `json:"day_cycle_ticks,omitempty"`
+	SeasonCycleTicks   uint64  `json:"season_cycle_ticks,omitempty"`
+	SummerGrowthBonus  float64 `json:"summer_growth_bonus,omitempty"`
+	WinterGrowthDrop   float64 `json:"winter_growth_drop,omitempty"`
+	CorpseFullRotTicks uint16  `json:"corpse_full_rot_ticks,omitempty"`
+	CorpseDecayTicks   uint16  `json:"corpse_decay_ticks,omitempty"`
+	FoodZoneCount      int     `json:"food_zone_count,omitempty"`
+	SafeZoneCount      int     `json:"safe_zone_count,omitempty"`
+	ObstacleCount      int     `json:"obstacle_count,omitempty"`
+	RidgeShare         float64 `json:"ridge_share,omitempty"`
+	ThermalGradient    float64 `json:"thermal_gradient,omitempty"`
+	AmbientLightScale  float64 `json:"ambient_light_scale,omitempty"`
 }
 
 // PopulationConfig defines organism counts and lifecycle bounds.
@@ -136,6 +148,18 @@ func (c *Config) ApplyDefaults() {
 	if c.World.SeasonCycleTicks == 0 {
 		c.World.SeasonCycleTicks = defaultSeasonCycleTicks
 	}
+	if c.World.SummerGrowthBonus == 0 {
+		c.World.SummerGrowthBonus = defaultSummerGrowthBonus
+	}
+	if c.World.WinterGrowthDrop == 0 {
+		c.World.WinterGrowthDrop = defaultWinterGrowthDrop
+	}
+	if c.World.CorpseFullRotTicks == 0 {
+		c.World.CorpseFullRotTicks = defaultCorpseFullRotTicks
+	}
+	if c.World.CorpseDecayTicks == 0 {
+		c.World.CorpseDecayTicks = defaultCorpseDecayTicks
+	}
 	if c.World.FoodZoneCount == 0 {
 		c.World.FoodZoneCount = defaultFoodZoneCount
 	}
@@ -144,6 +168,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.World.ObstacleCount == 0 {
 		c.World.ObstacleCount = defaultObstacleCount
+	}
+	if c.World.RidgeShare == 0 {
+		c.World.RidgeShare = defaultRidgeShare
 	}
 	if c.World.AmbientLightScale == 0 {
 		c.World.AmbientLightScale = defaultAmbientLightScale
@@ -178,6 +205,21 @@ func (c Config) Validate() error {
 	}
 	if c.World.FoodZoneCount < 0 || c.World.SafeZoneCount < 0 || c.World.ObstacleCount < 0 {
 		return errors.New("world zone and obstacle counts must be >= 0")
+	}
+	if c.World.RidgeShare < 0 || c.World.RidgeShare > 1 {
+		return errors.New("world ridge_share must be in [0, 1]")
+	}
+	if c.World.SummerGrowthBonus < 0 || c.World.SummerGrowthBonus > maxSummerGrowthBonus {
+		return fmt.Errorf("world summer_growth_bonus must be in [0, %.2f]", maxSummerGrowthBonus)
+	}
+	if c.World.WinterGrowthDrop < 0 || c.World.WinterGrowthDrop > maxWinterGrowthDrop {
+		return fmt.Errorf("world winter_growth_drop must be in [0, %.2f]", maxWinterGrowthDrop)
+	}
+	if c.World.CorpseFullRotTicks == 0 {
+		return errors.New("world corpse_full_rot_ticks must be > 0")
+	}
+	if c.World.CorpseDecayTicks < c.World.CorpseFullRotTicks {
+		return errors.New("world corpse_decay_ticks must be >= corpse_full_rot_ticks")
 	}
 	if c.World.ThermalGradient < 0 || c.World.ThermalGradient > 1 {
 		return errors.New("world thermal_gradient must be in [0, 1]")

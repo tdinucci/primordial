@@ -12,6 +12,7 @@ const (
 	DefaultFoodZoneCount = 8
 	DefaultSafeZoneCount = 36
 	DefaultObstacleCount = 10
+	DefaultRidgeShare    = 0.40 // Share of solid obstacles shaped as elongated capsule ridges (rest are round boulders)
 
 	// NumVisionSectors is the total number of angular visual slices across both eyes
 	// (2 per eye: left-outer, left-inner, right-inner, right-outer).
@@ -49,6 +50,10 @@ const (
 	smallSafeRadiusSpanFrac  = 0.010
 	obstacleRadiusMinFrac    = 0.024
 	obstacleRadiusSpanFrac   = 0.028
+	ridgeRadiusMinFrac       = 0.014 // Half-thickness of elongated capsule rock ridges (~11-18u thick on 520x320)
+	ridgeRadiusSpanFrac      = 0.008
+	ridgeHalfLenMinFrac      = 0.040 // Half-length of capsule centerline (~44-88u total ridge span on 520x320)
+	ridgeHalfLenSpanFrac     = 0.045
 
 	// Oasis fertility dynamics: seasonal bloom waves rotate across oases and overgrazed patches
 	// dry down before recovering, rewarding migration across open ground.
@@ -123,24 +128,29 @@ func (f Food) HasColor() bool {
 	return f.ColorR > 0 || f.ColorG > 0 || f.ColorB > 0
 }
 
-// WorldOptions configures optional terrain counts and spatial climate gradients.
-// Zero values fall back to the original baseline defaults for bit-for-bit compatibility.
+// WorldOptions configures optional terrain counts, ridge share, carcass decay timing, and spatial climate gradients.
+// Zero values fall back to the original baseline defaults.
 type WorldOptions struct {
-	FoodZoneCount   int
-	SafeZoneCount   int
-	ObstacleCount   int
-	ThermalGradient float64
+	FoodZoneCount      int
+	SafeZoneCount      int
+	ObstacleCount      int
+	RidgeShare         float64
+	ThermalGradient    float64
+	CorpseFullRotTicks uint16
+	CorpseDecayTicks   uint16
 }
 
 // World holds the continuous 2D toroidal environment, circular zones, food resources, and spatial index.
 type World struct {
-	Width           float64
-	Height          float64
-	FoodDensity     float64
-	FoodEnergy      float64
-	RegrowthRate    float64
-	MaxFood         int
-	ThermalGradient float64
+	Width              float64
+	Height             float64
+	FoodDensity        float64
+	FoodEnergy         float64
+	RegrowthRate       float64
+	MaxFood            int
+	ThermalGradient    float64
+	CorpseFullRotTicks uint16
+	CorpseDecayTicks   uint16
 
 	FoodZones []Zone
 	SafeZones []Zone
@@ -148,6 +158,7 @@ type World struct {
 
 	Chemicals     [NumChemicals][]float32
 	scentScratch  []float32
+	solidScent    []bool
 	Foods         []Food
 	NextFoodID    uint64
 	RegrowthAccum float64
@@ -167,17 +178,31 @@ func NewWithOptions(width, height, foodDensity, foodEnergy, regrowthRate float64
 		maxFood = 1
 	}
 
+	fullRot := opts.CorpseFullRotTicks
+	if fullRot == 0 {
+		fullRot = CorpseFullRotTicks
+	}
+	decayTicks := opts.CorpseDecayTicks
+	if decayTicks == 0 {
+		decayTicks = CorpseDecayTicks
+	}
+	if decayTicks < fullRot {
+		decayTicks = fullRot
+	}
+
 	w := &World{
-		Width:           width,
-		Height:          height,
-		FoodDensity:     foodDensity,
-		FoodEnergy:      foodEnergy,
-		RegrowthRate:    regrowthRate,
-		MaxFood:         maxFood,
-		ThermalGradient: clamp(opts.ThermalGradient, 0, 1),
-		Foods:           make([]Food, 0, maxFood),
-		NextFoodID:      1,
-		foodGrid:        NewSpatialGrid(width, height, defaultGridCellSize),
+		Width:              width,
+		Height:             height,
+		FoodDensity:        foodDensity,
+		FoodEnergy:         foodEnergy,
+		RegrowthRate:       regrowthRate,
+		MaxFood:            maxFood,
+		ThermalGradient:    clamp(opts.ThermalGradient, 0, 1),
+		CorpseFullRotTicks: fullRot,
+		CorpseDecayTicks:   decayTicks,
+		Foods:              make([]Food, 0, maxFood),
+		NextFoodID:         1,
+		foodGrid:           NewSpatialGrid(width, height, defaultGridCellSize),
 	}
 	for c := 0; c < NumChemicals; c++ {
 		w.Chemicals[c] = make([]float32, ScentCols*ScentRows)
@@ -258,12 +283,26 @@ func (w *World) initTerrainAndZones(rng *rand.Rand, opts WorldOptions) {
 		w.SafeZones = append(w.SafeZones, w.placeOneZone(r, w.SafeZones, nil, rng))
 	}
 
-	// Solid rock barriers blocking movement and line of sight.
+	// Solid rock barriers (mix of elongated capsule ridges and round boulders) blocking movement,
+	// line of sight, and chemical scent diffusion.
+	ridgeShare := opts.RidgeShare
+	if ridgeShare <= 0 {
+		ridgeShare = DefaultRidgeShare
+	}
+	ridgeCount := int(math.Round(float64(obstacleCount) * clamp(ridgeShare, 0, 1)))
 	w.Obstacles = make([]Zone, 0, obstacleCount)
 	for i := 0; i < obstacleCount; i++ {
-		r := worldScale * (obstacleRadiusMinFrac + rng.Float64()*obstacleRadiusSpanFrac)
-		w.Obstacles = append(w.Obstacles, w.placeOneZone(r, w.Obstacles, w.SafeZones, rng))
+		if i < ridgeCount {
+			r := worldScale * (ridgeRadiusMinFrac + rng.Float64()*ridgeRadiusSpanFrac)
+			halfLen := worldScale * (ridgeHalfLenMinFrac + rng.Float64()*ridgeHalfLenSpanFrac)
+			angle := rng.Float64() * math.Pi
+			w.Obstacles = append(w.Obstacles, w.placeOneCapsuleZone(r, halfLen, angle, w.Obstacles, w.SafeZones, rng))
+		} else {
+			r := worldScale * (obstacleRadiusMinFrac + rng.Float64()*obstacleRadiusSpanFrac)
+			w.Obstacles = append(w.Obstacles, w.placeOneZone(r, w.Obstacles, w.SafeZones, rng))
+		}
 	}
+	w.RebuildObstacleCache()
 
 	// Large cover zones and rock barriers act as keep-out anchors for oases.
 	keepOut := make([]Zone, 0, len(w.Obstacles)+largeCount)
@@ -471,14 +510,22 @@ func (w *World) ageAndDecomposeFood(rng *rand.Rand, daylight, ambientCold float6
 				warmth = 1.0 - localCold
 			}
 			f.Age += corpseAgeStep
-			f.Decay = clamp(float64(f.Age)/float64(CorpseFullRotTicks), 0, 1)
+			fullRot := w.CorpseFullRotTicks
+			if fullRot == 0 {
+				fullRot = CorpseFullRotTicks
+			}
+			decayLimit := w.CorpseDecayTicks
+			if decayLimit == 0 {
+				decayLimit = CorpseDecayTicks
+			}
+			f.Decay = clamp(float64(f.Age)/float64(fullRot), 0, 1)
 			if f.Decay > 0 {
 				// Decay volatiles and microbial energy loss ramp smoothly with continuous rot progress
 				// (0 at fresh death -> full strength at Decay=1), faster in warmth and slower when frozen.
 				w.DepositChemical(ChemDecay, f.X, f.Y, f.Decay*(corpseScentMin+corpseScentWarmAdd*warmth))
 				f.Energy *= math.Max(0, 1.0-corpseRotEnergyDecay*f.Decay*float64(corpseAgeStep))
 			}
-			if f.Age >= CorpseDecayTicks || f.Energy <= foodMinRemainingEnergy {
+			if f.Age >= decayLimit || f.Energy <= foodMinRemainingEnergy {
 				w.enrichNearbyFoodZones(f.X, f.Y, corpseFertilityRadiusScale, corpseFertilityBonus)
 				if rng.Float64() < corpseSproutChance && !w.InObstacle(f.X, f.Y) && (!w.InSafeZone(f.X, f.Y) || rng.Float64() < CoverPlantSpawnChance) {
 					sprouts = append(sprouts, sproutPoint{f.X, f.Y})

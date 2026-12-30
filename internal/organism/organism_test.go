@@ -495,10 +495,10 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 	mid := New(7, 0, 7, 0, 50, 50, 0, 200, 280, midG)
 	armored := New(2, 0, 2, 0, 50, 50, 0, 200, 280, armG)
 	full := New(8, 0, 8, 0, 50, 50, 0, 200, 280, fullG)
-	_, drainedSoft := soft.TakeBiteDamage(60)
-	_, drainedMid := mid.TakeBiteDamage(60)
-	_, drainedArm := armored.TakeBiteDamage(60)
-	_, drainedFull := full.TakeBiteDamage(60)
+	_, drainedSoft := soft.TakeBiteDamage(60, 0)
+	_, drainedMid := mid.TakeBiteDamage(60, 0)
+	_, drainedArm := armored.TakeBiteDamage(60, 0)
+	_, drainedFull := full.TakeBiteDamage(60, 0)
 	if drainedArm >= drainedSoft*0.55 {
 		t.Fatalf("expected heavily armored damage (%.2f) << soft damage (%.2f)", drainedArm, drainedSoft)
 	}
@@ -604,6 +604,92 @@ func TestUnifiedTraitsJawInsulationSmell(t *testing.T) {
 	if bitingOrg.Speed >= idleOrg.Speed*0.80 {
 		t.Fatalf("expected full-effort biting speed (%.3f) significantly slower than closed-mouth speed (%.3f)",
 			bitingOrg.Speed, idleOrg.Speed)
+	}
+}
+
+// Verifies stateless ChemDecay toxicity (non-scavengers pay toxin burn + pain in dense rot plumes,
+// scavengers are immune, faint distant odor is harmless) and speed-scaled rock collision impacts.
+func TestDecayToxicityAndRockImpact(t *testing.T) {
+	herbG := testGenome()
+	herbG.Herbivory, herbG.Carrion, herbG.Carnivory = 1.0, 0.0, 0.0
+	protoG := testGenome()
+	protoG.Herbivory, protoG.Carrion, protoG.Carnivory = 0.75, 0.25, 0.0
+	scavG := testGenome()
+	scavG.Herbivory, scavG.Carrion, scavG.Carnivory = 0.0, 1.0, 0.0
+
+	herbClean := New(1, 0, 1, 0, 50, 50, 0, 200, 280, herbG)
+	herbFaint := New(2, 0, 2, 0, 50, 50, 0, 200, 280, herbG)
+	herbToxic := New(3, 0, 3, 0, 50, 50, 0, 200, 280, herbG)
+	protoToxic := New(8, 0, 8, 0, 50, 50, 0, 200, 280, protoG)
+	scavToxic := New(4, 0, 4, 0, 50, 50, 0, 200, 280, scavG)
+
+	var zeroInp [NumInputs]float64
+	herbClean.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0, DecayScent: 0.0})
+	herbFaint.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0, DecayScent: 0.20})
+	herbToxic.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0, DecayScent: 0.90})
+	protoToxic.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0, DecayScent: 0.90})
+	scavToxic.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0, DecayScent: 0.90})
+
+	// Faint distant rot smell (<= decayToxinStart) is harmless.
+	if math.Abs(herbFaint.Energy-herbClean.Energy) > 1e-12 || herbFaint.TotalPain() != 0 {
+		t.Fatalf("expected faint ChemDecay=0.20 to be harmless, got dE=%v pain=%v", herbClean.Energy-herbFaint.Energy, herbFaint.Pain)
+	}
+	// Dense rot plume hurts non-scavengers (energy drain + uniform 4-quadrant pain) while pure scavengers are immune
+	// and proto-scavengers (Carrion=0.25) enjoy concave partial resistance (< half full toxin pain).
+	if herbToxic.Energy >= herbClean.Energy-0.02 || herbToxic.TotalPain() <= 0 {
+		t.Fatalf("expected dense ChemDecay=0.90 to drain herbivore energy & cause pain, dE=%.4f pain=%v",
+			herbClean.Energy-herbToxic.Energy, herbToxic.Pain)
+	}
+	if protoToxic.TotalPain() >= herbToxic.TotalPain()*0.55 {
+		t.Fatalf("expected concave proto-scavenger toxin resistance (<55%% of herbivore pain), got proto=%.4f herb=%.4f",
+			protoToxic.TotalPain(), herbToxic.TotalPain())
+	}
+	for q := 1; q < NumPainQuadrants; q++ {
+		if math.Abs(herbToxic.Pain[q]-herbToxic.Pain[0]) > 1e-12 {
+			t.Fatalf("expected systemic carcass toxin pain to be uniform across all 4 quadrants, got %v", herbToxic.Pain)
+		}
+	}
+	if math.Abs(scavToxic.Energy-herbClean.Energy) > 1e-12 || scavToxic.TotalPain() != 0 {
+		t.Fatalf("expected pure scavenger to be immune to rot toxicity, dE=%.5f pain=%v",
+			herbClean.Energy-scavToxic.Energy, scavToxic.Pain)
+	}
+
+	// Rock collision impact: motionless beside rock = zero pain; ramming at speed = directional pain + bruise + slowdown.
+	resting := New(5, 0, 5, 0, 50, 50, 0, 200, 280, herbG)
+	resting.ApplyRockImpact(0.0, 0.0)
+	if resting.TotalPain() != 0 || resting.Energy != 200 {
+		t.Fatalf("expected zero-speed rock contact to cause no pain/loss, got pain=%v E=%v", resting.Pain, resting.Energy)
+	}
+	ramming := New(6, 0, 6, 0, 50, 50, 0, 200, 280, herbG)
+	ramming.Speed = 2.0
+	ramming.ApplyRockImpact(1.0, math.Pi/4) // Front-right diagonal impact (+45 deg)
+	if ramming.TotalPain() <= 0.30 || ramming.Energy >= 199.9 || ramming.Speed >= 1.0 {
+		t.Fatalf("expected full-speed rock impact to register pain, energy bruise, and slowdown: pain=%v E=%.3f spd=%.3f",
+			ramming.Pain, ramming.Energy, ramming.Speed)
+	}
+	if !(ramming.Pain[PainQuadFrontRight] > ramming.Pain[PainQuadFrontLeft] &&
+		ramming.Pain[PainQuadFrontRight] > ramming.Pain[PainQuadRearRight] &&
+		ramming.Pain[PainQuadFrontRight] > ramming.Pain[PainQuadRearLeft]) {
+		t.Fatalf("expected +45 deg impact to peak in Front-Right quadrant, got %v", ramming.Pain)
+	}
+	if ramming.AcutePain <= 0.30 {
+		t.Fatalf("expected rock impact to accumulate AcutePain for plasticity, got %.3f", ramming.AcutePain)
+	}
+
+	// Bite from dead behind (pi): rear quadrants fire equally, front quadrants remain 0.
+	rearHit := New(7, 0, 7, 0, 50, 50, 0, 200, 280, herbG)
+	rearHit.TakeBiteDamage(15.0, math.Pi)
+	if rearHit.Pain[PainQuadFrontLeft] > 1e-9 || rearHit.Pain[PainQuadFrontRight] > 1e-9 ||
+		rearHit.Pain[PainQuadRearLeft] < 0.45 || math.Abs(rearHit.Pain[PainQuadRearLeft]-rearHit.Pain[PainQuadRearRight]) > 1e-9 {
+		t.Fatalf("expected rear bite to fire RL & RR equally with 0 front pain, got %v", rearHit.Pain)
+	}
+
+	// Slower pain decay (0.85/tick): after 10 ticks, pain is still felt (> 0.05) so turns can complete.
+	for i := 0; i < 10; i++ {
+		rearHit.Step(zeroInp, Environment{MaxSpeed: 2.0, Daylight: 1.0})
+	}
+	if rearHit.Pain[PainQuadRearLeft] <= 0.05 {
+		t.Fatalf("expected slower pain decay (0.85) to persist >0.05 after 10 ticks, got %.4f", rearHit.Pain[PainQuadRearLeft])
 	}
 }
 

@@ -43,6 +43,36 @@ func (w *World) scentCell(x, y float64) int {
 	return cy*ScentCols + cx
 }
 
+// RebuildObstacleCache precomputes capsule unit axes and the solid-obstacle scent mask
+// so chemical diffusion flows around rock walls instead of leaking through them.
+func (w *World) RebuildObstacleCache() {
+	for i := range w.Obstacles {
+		w.Obstacles[i].axisX = math.Cos(w.Obstacles[i].Angle)
+		w.Obstacles[i].axisY = math.Sin(w.Obstacles[i].Angle)
+	}
+	const n = ScentCols * ScentRows
+	if len(w.solidScent) != n {
+		w.solidScent = make([]bool, n)
+	} else {
+		clear(w.solidScent)
+	}
+	if len(w.Obstacles) == 0 || w.Width <= 0 || w.Height <= 0 {
+		return
+	}
+	cellW := w.Width / float64(ScentCols)
+	cellH := w.Height / float64(ScentRows)
+	for row := 0; row < ScentRows; row++ {
+		cy := (float64(row) + 0.5) * cellH
+		rowOff := row * ScentCols
+		for col := 0; col < ScentCols; col++ {
+			cx := (float64(col) + 0.5) * cellW
+			if w.InObstacle(cx, cy) {
+				w.solidScent[rowOff+col] = true
+			}
+		}
+	}
+}
+
 // DepositChemical adds amount to one chemical plume grid at (x, y), capped at 1.0.
 func (w *World) DepositChemical(chem int, x, y, amount float64) {
 	if chem < 0 || chem >= NumChemicals || amount <= 0 {
@@ -53,15 +83,21 @@ func (w *World) DepositChemical(chem int, x, y, amount float64) {
 		return
 	}
 	idx := w.scentCell(x, y)
+	if len(w.solidScent) == len(grid) && w.solidScent[idx] {
+		return
+	}
 	grid[idx] = float32(math.Min(1.0, float64(grid[idx])+amount))
 }
 
 // DecayChemicals diffuses and evaporates all chemical plumes smoothly across the toroidal grid.
+// Solid obstacle cells act as impermeable reflecting walls so scents flow around ridges rather than through them.
 func (w *World) DecayChemicals() {
 	const n = ScentCols * ScentRows
 	if len(w.scentScratch) != n {
 		w.scentScratch = make([]float32, n)
 	}
+	solid := w.solidScent
+	hasSolid := len(solid) == n
 	const floor = float32(scentDecayFloor)
 	for c := 0; c < NumChemicals; c++ {
 		src := w.Chemicals[c]
@@ -82,6 +118,11 @@ func (w *World) DecayChemicals() {
 			upOff := ((row + ScentRows - 1) % ScentRows) * ScentCols
 			downOff := ((row + 1) % ScentRows) * ScentCols
 			for col := 0; col < ScentCols; col++ {
+				idx := rowOff + col
+				if hasSolid && solid[idx] {
+					dst[idx] = 0
+					continue
+				}
 				left := col - 1
 				if left < 0 {
 					left = ScentCols - 1
@@ -90,9 +131,27 @@ func (w *World) DecayChemicals() {
 				if right == ScentCols {
 					right = 0
 				}
-				idx := rowOff + col
-				v := src[idx]*selfWeight +
-					(src[rowOff+left]+src[rowOff+right]+src[upOff+col]+src[downOff+col])*neighborWeight
+				selfVal := src[idx]
+				lIdx := rowOff + left
+				rIdx := rowOff + right
+				uIdx := upOff + col
+				dIdx := downOff + col
+				lVal, rVal, uVal, dVal := src[lIdx], src[rIdx], src[uIdx], src[dIdx]
+				if hasSolid {
+					if solid[lIdx] {
+						lVal = selfVal
+					}
+					if solid[rIdx] {
+						rVal = selfVal
+					}
+					if solid[uIdx] {
+						uVal = selfVal
+					}
+					if solid[dIdx] {
+						dVal = selfVal
+					}
+				}
+				v := selfVal*selfWeight + (lVal+rVal+uVal+dVal)*neighborWeight
 				if v <= floor {
 					dst[idx] = 0
 				} else {
@@ -105,10 +164,18 @@ func (w *World) DecayChemicals() {
 }
 
 // SenseAntennae samples raw chemical concentrations [0, 1] at the organism's left and right antenna tips.
+// If a solid rock wall lies between the organism's head and an antenna tip, that antenna falls back
+// to sampling the organism's own head cell so smell cannot pass through solid rock walls.
 func (w *World) SenseAntennae(x, y, heading float64) (left, right [NumChemicals]float64) {
 	n := ScentCols * ScentRows
 	lx, ly := w.Wrap(x+math.Cos(heading-antennaAngleRad)*antennaReach, y+math.Sin(heading-antennaAngleRad)*antennaReach)
 	rx, ry := w.Wrap(x+math.Cos(heading+antennaAngleRad)*antennaReach, y+math.Sin(heading+antennaAngleRad)*antennaReach)
+	if w.ObstacleBlocksSegment(x, y, lx, ly) {
+		lx, ly = x, y
+	}
+	if w.ObstacleBlocksSegment(x, y, rx, ry) {
+		rx, ry = x, y
+	}
 	li := w.scentCell(lx, ly)
 	ri := w.scentCell(rx, ry)
 

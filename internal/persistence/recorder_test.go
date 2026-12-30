@@ -377,25 +377,33 @@ func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
 		}
 		rows = append(rows, TelemetryRow{
 			TelemetrySample: simulation.TelemetrySample{
-				Tick:       tick,
-				IsNight:    isNight,
-				Season:     "Summer",
-				Pop:        120,
-				Herbivores: 100,
-				Predators:  20,
-				Food:       200,
-				Corpses:    40,
-				InCover:    10,
+				Tick:            tick,
+				IsNight:         isNight,
+				Season:          "Summer",
+				Pop:             120,
+				Herbivores:      100,
+				Predators:       20,
+				Food:            200,
+				Corpses:         40,
+				InCover:         10,
+				AvgHidden:       3.5,
+				MaxHidden:       7,
+				AvgConnections:  24.5,
+				AvgRecurrent:    3.2,
+				RecurrentShare:  0.80,
+				AvgPlasticDelta: 0.035,
+				AvgLearningRate: 0.0085,
+				AvgForgetRate:   0.0012,
 				NicheTraits: map[string]simulation.NicheTraitStats{
 					"herbivore": {
 						AvgBodySize: 0.60, AvgArmor: 0.38, AvgVisionDeg: 84, AvgEyeAngleDeg: 48,
-						AvgHidden: 4.2, AvgRecurrent: 3.8, AvgPlasticDelta: 0.004, AvgLearningRate: 0.006,
+						AvgHidden: 4.2, AvgConnections: 26.0, AvgRecurrent: 3.8, AvgPlasticDelta: 0.004, AvgLearningRate: 0.006,
 						AvgSpeed: hSpd, CoverShare: 0.04,
 						AvgColorR: 0.65, AvgColorG: 0.45, AvgColorB: 0.54,
 					},
 					"predator": {
 						AvgBodySize: 3.00, AvgArmor: 0.48, AvgVisionDeg: 10, AvgEyeAngleDeg: 12,
-						AvgHidden: 0.1, AvgRecurrent: 0.3, AvgPlasticDelta: 0.19, AvgLearningRate: 0.020,
+						AvgHidden: 0.1, AvgConnections: 17.0, AvgRecurrent: 0.3, AvgPlasticDelta: 0.19, AvgLearningRate: 0.020,
 						AvgSpeed: 1.42, CoverShare: 0.20,
 						AvgColorR: 0.46, AvgColorG: 0.90, AvgColorB: 0.26,
 					},
@@ -415,8 +423,15 @@ func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected predator niche stats in era summary, got %+v", a.Eras[0])
 	}
-	if eraP.AvgRecurrent != 0.3 || eraP.AvgPlasticDelta != 0.19 || eraP.AvgLearningRate != 0.02 {
-		t.Fatalf("expected predator era brain/plasticity stats (0.3, 0.19, 0.02), got %+v", eraP)
+	if eraP.AvgConnections != 17.0 || eraP.AvgRecurrent != 0.3 || eraP.AvgPlasticDelta != 0.19 || eraP.AvgLearningRate != 0.02 {
+		t.Fatalf("expected predator era brain/plasticity stats (17.0 conns, 0.3 rec, 0.19 delta, 0.02 lr), got %+v", eraP)
+	}
+	era0 := a.Eras[0]
+	if era0.AvgHidden != 3.5 || era0.MaxHidden != 7 || era0.AvgConnections != 24.5 || era0.AvgRecurrent != 3.2 || era0.RecurrentShare != 0.8 || era0.AvgPlasticDelta != 0.035 || era0.AvgLearningRate != 0.0085 {
+		t.Fatalf("expected era-level brain complexity aggregates, got %+v", era0)
+	}
+	if a.Brain.MaxHidden != 7 || a.Brain.PeakAvgHidden != 3.5 || a.Brain.FinalAvgHidden != 3.5 || a.Brain.PeakAvgConnections != 24.5 || a.Brain.FinalAvgConnections != 24.5 || a.Brain.PeakAvgRecurrent != 3.2 || a.Brain.FinalRecurrentShare != 0.8 || a.Brain.PeakPlasticDelta != 0.035 || a.Brain.FinalLearningRate != 0.0085 || a.Brain.FinalForgetRate != 0.0012 {
+		t.Fatalf("expected run-level brain analysis aggregates, got %+v", a.Brain)
 	}
 
 	wantTitles := []string{

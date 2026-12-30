@@ -556,16 +556,17 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Brain Architecture &amp; Signal Flow</h3>
-            <span class="muted mono">23 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 3 Motor Outputs</span>
+            <span class="muted mono">26 Raw Physical Inputs → Evolvable Hidden Layer (tanh) → 3 Motor Outputs</span>
           </div>
           <div class="brain-arch">
             <div class="brain-col">
-              <div class="brain-col-title">23 Raw Sensory Inputs <span class="mono muted">[0..22]</span></div>
+              <div class="brain-col-title">26 Raw Sensory Inputs <span class="mono muted">[0..25]</span></div>
               <div class="channel-card"><span class="ch-idx mono">0–3</span><div><strong>Two Eyes — Red</strong><span>4 sectors (L-outer, L-inner, R-inner, R-outer); red light × proximity × local brightness</span></div></div>
               <div class="channel-card"><span class="ch-idx mono">4–7</span><div><strong>Two Eyes — Green</strong><span>4 sectors (2 per eye); green light × proximity × local brightness</span></div></div>
               <div class="channel-card"><span class="ch-idx mono">8–11</span><div><strong>Two Eyes — Blue</strong><span>4 sectors (2 per eye); blue light × proximity × local brightness</span></div></div>
               <div class="channel-card"><span class="ch-idx mono">12–19</span><div><strong>Left &amp; Right Antennae — 4 Scents</strong><span>Plant (A), Decay (B), and Phero 1 &amp; 2 (C/D passive body odors blended by ScentProfile)</span></div></div>
-              <div class="channel-card"><span class="ch-idx mono">20–22</span><div><strong>Energy, Temperature, Pain</strong><span>Internal energy reserve, felt temperature, and recent tissue damage</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">20–21</span><div><strong>Energy &amp; Temperature</strong><span>Internal energy reserve and felt ambient temperature (warmer inside burrows &amp; huddles)</span></div></div>
+              <div class="channel-card"><span class="ch-idx mono">22–25</span><div><strong>4-Quadrant Directional Pain</strong><span>Front-L, Front-R, Rear-L, Rear-R acute nociception from rock impacts, bites, and rotting-carcass toxins; also feeds aversive Hebbian reinforcement</span></div></div>
             </div>
 
             <div class="brain-arrow">→</div>

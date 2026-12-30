@@ -28,10 +28,22 @@ const (
 	InputChemDLeft  = 18 // Left antenna: chemical D (passive body odor 2)
 	InputChemDRight = 19 // Right antenna: chemical D
 
-	InputEnergy      = 20 // Internal energy reserve [0..1]
-	InputTemperature = 21 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
-	InputPain        = 22 // Recent tissue damage [0..1] from bites
-	NumInputs        = 23
+	InputEnergy         = 20 // Internal energy reserve [0..1]
+	InputTemperature    = 21 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
+	InputPainFrontLeft  = 22 // Acute nociception [0..1]: front-left body quadrant
+	InputPainFrontRight = 23 // Acute nociception [0..1]: front-right body quadrant
+	InputPainRearLeft   = 24 // Acute nociception [0..1]: rear-left body quadrant
+	InputPainRearRight  = 25 // Acute nociception [0..1]: rear-right body quadrant
+	NumInputs           = 26
+)
+
+// Body quadrant indices for directional nociception (matching InputPainFrontLeft..InputPainRearRight).
+const (
+	PainQuadFrontLeft  = 0
+	PainQuadFrontRight = 1
+	PainQuadRearLeft   = 2
+	PainQuadRearRight  = 3
+	NumPainQuadrants   = 4
 )
 
 // Motor output channel indices (3 total).
@@ -51,7 +63,8 @@ var InputNames = [NumInputs]string{
 	"Antenna L Chem B", "Antenna R Chem B",
 	"Antenna L Chem C", "Antenna R Chem C",
 	"Antenna L Chem D", "Antenna R Chem D",
-	"Energy", "Temperature", "Pain",
+	"Energy", "Temperature",
+	"Pain Front-L", "Pain Front-R", "Pain Rear-L", "Pain Rear-R",
 }
 
 // OutputNames gives plain-English labels for the 3 motor/action channels in order.
@@ -156,6 +169,7 @@ type Environment struct {
 	AmbientCold   float64 // [0..1] 0 = hot Summer noon, ~0.65 = freezing Winter noon, 1 = Winter midnight
 	CoverFactor   float64 // [0..1] 0 = exposed, ramping to 1 inside cover
 	ClusterWarmth float64 // [0..ClusterWarmthMax] exposed-cold savings from close neighbors
+	DecayScent    float64 // [0..1] local ChemDecay concentration from nearby rotting carcasses
 }
 
 // Organism represents a minimal evolving agent with continuous genes and a recurrent neural brain.
@@ -172,10 +186,11 @@ type Organism struct {
 
 	Energy         float64
 	MaxEnergy      float64
-	PrevEnergy     float64 // Energy at end of previous turn (after reproduction), so delta captures meals, burn, AND incoming bites
-	AvgEnergyDelta float64 // Slow EMA baseline of per-tick energy delta; subtracted from delta to form dopamine-like reward prediction error (RPE)
-	Pain           float64 // [0..1] recent tissue damage signal (decays over a few ticks)
-	BiteEffort     float64 // Continuous mandible bite intensity in [0, 1] from motor output 2
+	PrevEnergy     float64                   // Energy at end of previous turn (after reproduction), so delta captures meals, burn, AND incoming bites
+	AvgEnergyDelta float64                   // Slow EMA baseline of per-tick energy delta; subtracted from delta to form dopamine-like reward prediction error (RPE)
+	Pain           [NumPainQuadrants]float64 // [0..1] directional nociception (FL, FR, RL, RR; decays smoothly)
+	AcutePain      float64                   // New nociceptive injury accumulated since last plasticity tick (cleared on read)
+	BiteEffort     float64                   // Continuous mandible bite intensity in [0, 1] from motor output 2
 	Age            uint64
 	BioAge         float64 // Cumulative metabolic energy wear (rate-of-living aging)
 	MaxBioAge      float64 // Lifetime metabolic wear budget scaled by BodySize
@@ -228,17 +243,22 @@ func (o *Organism) Step(inputs [NumInputs]float64, env Environment) (dx, dy floa
 	turn := clamp(outputs[OutputTurn], -1, 1)
 	o.BiteEffort = clamp(outputs[OutputBite], 0, 1)
 
-	// Fade previous tick's pain sensation so the brain feels acute damage for a few ticks.
-	o.Pain *= painDecayFactor
-	if o.Pain < painClearFloor {
-		o.Pain = 0
+	// Fade previous tick's directional pain sensations (~12-15 ticks so turns/escapes can finish).
+	for q := range o.Pain {
+		o.Pain[q] *= painDecayFactor
+		if o.Pain[q] < painClearFloor {
+			o.Pain[q] = 0
+		}
 	}
 
 	// 2. Move smoothly with convex energy trade-off (no separate sprint/stamina state).
 	dx, dy, speedRatio := o.move(move, turn, env)
 
-	// 3. Apply metabolic energy cost and rate-of-living aging.
+	// 3. Apply metabolic energy cost (including local decay toxicity) and rate-of-living aging.
 	cost := o.tickEnergyCost(speedRatio, env)
+	if toxinPain := o.decayToxinPain(env.DecayScent); toxinPain > 0 {
+		o.AddUniformPain(toxinPain)
+	}
 	o.Energy -= cost
 	o.BioAge += cost
 	o.Age++

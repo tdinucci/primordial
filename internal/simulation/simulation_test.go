@@ -179,15 +179,18 @@ func TestRawPhysicalCompoundEyeAndPain(t *testing.T) {
 			inpCover[organism.InputEyeRedStart+1], inpCover[organism.InputTemperature])
 	}
 
-	// 4. Bite damage registers acute Pain, which fades on subsequent ticks.
-	o.TakeBiteDamage(6.0)
+	// 4. Directional bite damage registers acute Pain on the struck quadrant(s), which fades on subsequent ticks.
+	o.TakeBiteDamage(15.0, -math.Pi/4) // Front-left bite
 	inpPain := eng.buildInputs(0, o, 30, 1.0, summerPhase, 0.0, 0.0, 0.0)
-	if inpPain[organism.InputPain] <= 0.3 {
-		t.Fatalf("expected acute Pain after bite damage, got %.2f", inpPain[organism.InputPain])
+	if inpPain[organism.InputPainFrontLeft] <= 0.5 || inpPain[organism.InputPainFrontLeft] <= inpPain[organism.InputPainRearRight] {
+		t.Fatalf("expected acute Front-Left pain after front-left bite, got FL=%.2f FR=%.2f RL=%.2f RR=%.2f",
+			inpPain[organism.InputPainFrontLeft], inpPain[organism.InputPainFrontRight],
+			inpPain[organism.InputPainRearLeft], inpPain[organism.InputPainRearRight])
 	}
 	o.Step(inpPain, organism.Environment{MaxSpeed: 2.0, Daylight: 1.0})
-	if o.Pain >= inpPain[organism.InputPain] {
-		t.Fatalf("expected Pain to decay after Step: before=%.2f after=%.2f", inpPain[organism.InputPain], o.Pain)
+	if o.Pain[organism.PainQuadFrontLeft] >= inpPain[organism.InputPainFrontLeft] {
+		t.Fatalf("expected Pain to decay after Step: before=%.2f after=%.2f",
+			inpPain[organism.InputPainFrontLeft], o.Pain[organism.PainQuadFrontLeft])
 	}
 
 	// 5. Wide-set eyes open a real frontal blind spot (seeing pure ambient ground) while preserving flank vision,
@@ -481,6 +484,7 @@ func TestForwardJawConeRearSpawnAndFreshCarcassFeeding(t *testing.T) {
 
 	pred := eng.organisms[0]
 	pred.Genome.Herbivory, pred.Genome.Carrion, pred.Genome.Carnivory = 0.05, 0.05, 0.90
+	pred.Genome.JawPower = 0.8
 	pred.Genome.BodySize = 1.0
 	pred.X, pred.Y, pred.Heading = 50, 50, 0
 	pred.Energy = 120
@@ -595,13 +599,13 @@ func TestBiteWhiffCostAndActiveCombat(t *testing.T) {
 	rival.X, rival.Y, rival.Heading = 52.0, 50.0, math.Pi
 	rival.Energy = 200
 	pred.Energy = 140
-	pred.Pain = 0
+	pred.Pain = [organism.NumPainQuadrants]float64{}
 	pred.AttackCooldown = 0
 	eng.rebuildOrganismGrid()
 
 	eng.handlePredation(0, pred)
-	if pred.Pain != 0 {
-		t.Fatalf("expected no free passive counter-damage when target does not bite, got pain=%.3f", pred.Pain)
+	if pred.TotalPain() != 0 {
+		t.Fatalf("expected no free passive counter-damage when target does not bite, got pain=%v", pred.Pain)
 	}
 	if pred.Energy <= 140 {
 		t.Fatalf("expected successful bite to yield net energy gain, got %.2f", pred.Energy)
@@ -952,13 +956,34 @@ func TestRPEPlasticityAndBitePunishment(t *testing.T) {
 
 	// 3. Bite taken between turns lowers o.Energy before next turn; next turn's Step captures it as -RPE.
 	wBeforeBite := o.Brain.Connections[0].Weight
-	o.TakeBiteDamage(30.0)
+	o.TakeBiteDamage(30.0, 0)
 	o.Brain.Step(inp[:])
 	eng.applyLifetimePlasticity(o)
 	o.PrevEnergy = o.Energy
 	if o.Brain.Connections[0].Weight >= wBeforeBite-0.01 {
 		t.Fatalf("expected incoming bite between turns to weaken active synapse via -RPE: before=%.5f after=%.5f",
 			wBeforeBite, o.Brain.Connections[0].Weight)
+	}
+
+	// 3b. Phasic nociceptive punishment: even with zero energy change, a rock bruise (AcutePain)
+	//     delivers a strong negative teaching signal once, and does NOT keep punishing on the next decaying tick.
+	o.AvgEnergyDelta = 0
+	o.PrevEnergy = o.Energy
+	o.Brain.Step(inp[:])
+	wBeforeRock := o.Brain.Connections[0].Weight
+	o.AddDirectionalPain(0.40, 0)
+	eng.applyLifetimePlasticity(o)
+	wAfterRock := o.Brain.Connections[0].Weight
+	if wAfterRock >= wBeforeRock-0.005 {
+		t.Fatalf("expected phasic AcutePain to weaken active synapse via nociceptive punishment: before=%.5f after=%.5f",
+			wBeforeRock, wAfterRock)
+	}
+	// Next tick (pain still decaying in quadrants, but AcutePain was consumed): no further punishment.
+	o.PrevEnergy = o.Energy
+	eng.applyLifetimePlasticity(o)
+	if math.Abs(o.Brain.Connections[0].Weight-wAfterRock) > 1e-4 {
+		t.Fatalf("expected consumed AcutePain not to punish subsequent decaying ticks: afterRock=%.5f nextTick=%.5f",
+			wAfterRock, o.Brain.Connections[0].Weight)
 	}
 
 	// 4. Reproducing inside Engine.Step snapshots PrevEnergy after division so giving birth
@@ -1156,13 +1181,16 @@ func TestActiveBiteGrazingAndAirSnapCost(t *testing.T) {
 	herb.Energy = 150
 	herb.AttackCooldown = 0
 	herb.BiteEffort = 1.0
-	omni.X, omni.Y = 52.0, 50.0
+	omni.X, omni.Y, omni.Heading = 52.0, 50.0, 0 // Facing away (+X) so herbivore bites omni from directly behind
 	omni.Energy = 150
-	omni.Pain = 0
+	omni.Pain = [organism.NumPainQuadrants]float64{}
 	eng.rebuildOrganismGrid()
 	eng.handleBite(0, herb)
-	if omni.Energy >= 150 || omni.Pain <= 0 {
-		t.Fatalf("expected herbivore defensive bite to inflict damage & Pain, got E=%.2f pain=%.3f", omni.Energy, omni.Pain)
+	if omni.Energy >= 150 || omni.TotalPain() <= 0 {
+		t.Fatalf("expected herbivore defensive bite to inflict damage & Pain, got E=%.2f pain=%v", omni.Energy, omni.Pain)
+	}
+	if omni.Pain[organism.PainQuadRearLeft] <= 0 || omni.Pain[organism.PainQuadFrontLeft] > 1e-9 {
+		t.Fatalf("expected rear bite to fire rear pain quadrants only, got %v", omni.Pain)
 	}
 	if herb.Energy > 150 {
 		t.Fatalf("expected pure herbivore (Carnivory=0) not to gain meat energy from defensive bite, got E=%.2f", herb.Energy)
@@ -1182,5 +1210,176 @@ func TestActiveBiteGrazingAndAirSnapCost(t *testing.T) {
 	omni.Energy = 100
 	if !eng.handleForaging(omni) || omni.Energy <= 100 {
 		t.Fatalf("expected pure scavenger to already digest half-rotted carcass (Decay=0.5), E=%.2f", omni.Energy)
+	}
+}
+
+// Verifies capsule ridges project across broadside compound-eye sectors and survive Save/Load intact.
+func TestCapsuleRidgeVisionAndSaveLoad(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 200
+	cfg.World.Height = 120
+	cfg.World.FoodDensity = 0
+	cfg.World.ObstacleCount = 10
+	cfg.World.RidgeShare = 0.50
+	cfg.Population.InitialSize = 1
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.SafeZones = nil
+	eng.world.Obstacles = []world.Zone{
+		{X: 112, Y: 60, Radius: 4, HalfLen: 20, Angle: math.Pi * 0.5},
+	}
+	eng.world.RebuildObstacleCache()
+
+	o := eng.organisms[0]
+	o.X, o.Y, o.Heading = 100, 60, 0 // facing directly broadside toward vertical ridge 8u ahead
+	o.Genome.VisionAngle = 90 * math.Pi / 180
+	o.Genome.EyeAngle = 20 * math.Pi / 180
+	eng.rebuildOrganismGrid()
+
+	summerPhase := 0.375
+	inp := eng.buildInputs(0, o, 28, 1.0, summerPhase, 0.0, 0.0, 0.0)
+	// Rock reflectance (0.58, 0.60, 0.63) is much bluer than Summer brown ground (0.48, 0.33, 0.20),
+	// and a broadside 40u-long ridge 8u away should illuminate both inner eye sectors (1 and 2).
+	bgR, bgG, bgB := GroundColor(summerPhase)
+	_ = bgR
+	_ = bgG
+	if inp[organism.InputEyeBlueStart+1] <= bgB+0.20 || inp[organism.InputEyeBlueStart+2] <= bgB+0.20 {
+		t.Fatalf("expected broadside capsule ridge to project clearly onto both inner eye sectors (bgB=%.2f), got B=(%.2f, %.2f)",
+			bgB, inp[organism.InputEyeBlueStart+1], inp[organism.InputEyeBlueStart+2])
+	}
+
+	// Save/Load preserves capsule HalfLen/Angle and rebuilds obstacle scent blocking.
+	savePath := filepath.Join(t.TempDir(), "capsule.json.gz")
+	if err := eng.Save(savePath); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	resumed, err := New(experiment.DefaultConfig())
+	if err != nil {
+		t.Fatalf("New resumed failed: %v", err)
+	}
+	if err := resumed.Load(savePath); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(resumed.world.Obstacles) != 1 || !resumed.world.Obstacles[0].IsCapsule() || resumed.world.Obstacles[0].HalfLen != 20 {
+		t.Fatalf("expected Save/Load to preserve capsule obstacle, got %+v", resumed.world.Obstacles)
+	}
+	// Verify scent blocking is active immediately after Load.
+	resumed.world.DepositChemical(world.ChemCuticle1, 112, 60, 1.0) // inside ridge -> blocked
+	if got := resumed.world.ChemicalAt(world.ChemCuticle1, 112, 60); got != 0 {
+		t.Fatalf("expected solid scent mask rebuilt on Load to block interior deposit, got %.4f", got)
+	}
+}
+
+// Verifies configurable ecological knobs (summer_growth_bonus, winter_growth_drop,
+// corpse_full_rot_ticks, corpse_decay_ticks) apply cleanly and survive Save/Load.
+func TestConfigurableClimateAndCarcassKnobs(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 120
+	cfg.World.Height = 80
+	cfg.World.FoodDensity = 0
+	cfg.World.SummerGrowthBonus = 0.90
+	cfg.World.WinterGrowthDrop = 0.85
+	cfg.World.CorpseFullRotTicks = 120
+	cfg.World.CorpseDecayTicks = 300
+	cfg.Population.InitialSize = 1
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	// Peak Summer (tick 12000 of 32000) -> 1.90x; deep Winter (tick 28000) -> 0.15x.
+	eng.tick = 12000
+	_, _, _, _, _, _, sumGrowth, _ := eng.dayAndSeason()
+	eng.tick = 28000
+	_, _, _, _, _, _, winGrowth, _ := eng.dayAndSeason()
+	if math.Abs(sumGrowth-1.90) > 1e-3 || math.Abs(winGrowth-0.15) > 1e-3 {
+		t.Fatalf("expected custom seasonal growth (1.90 / 0.15), got (%.3f / %.3f)", sumGrowth, winGrowth)
+	}
+
+	// Carcass reaches Decay=1 at CorpseFullRotTicks=120 and decomposes at CorpseDecayTicks=300.
+	eng.world.Foods = []world.Food{{ID: 1, X: 60, Y: 40, Energy: 50, Corpse: true}}
+	eng.world.RebuildFoodIndex()
+	for i := 0; i < 45; i++ {
+		eng.world.CompactAndRegrow(eng.rng, 0.0, true, 1.0, 0.0, 0.375)
+	}
+	if len(eng.world.Foods) != 1 || eng.world.Foods[0].DecayProgress() < 0.99 {
+		t.Fatalf("expected carcass to reach full rot (Decay=1) with custom CorpseFullRotTicks=120, got %+v", eng.world.Foods)
+	}
+	for i := 0; i < 70; i++ {
+		eng.world.CompactAndRegrow(eng.rng, 0.0, true, 1.0, 0.0, 0.375)
+	}
+	if len(eng.world.Foods) != 0 {
+		t.Fatalf("expected carcass to decompose after custom CorpseDecayTicks=300, got %+v", eng.world.Foods)
+	}
+
+	savePath := filepath.Join(t.TempDir(), "knobs.json.gz")
+	if err := eng.Save(savePath); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	resumed, err := New(experiment.DefaultConfig())
+	if err != nil {
+		t.Fatalf("New resumed failed: %v", err)
+	}
+	if err := resumed.Load(savePath); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if resumed.world.CorpseFullRotTicks != 120 || resumed.world.CorpseDecayTicks != 300 ||
+		resumed.cfg.World.SummerGrowthBonus != 0.90 || resumed.cfg.World.WinterGrowthDrop != 0.85 {
+		t.Fatalf("expected Save/Load to preserve climate & carcass knobs, got world=(%d,%d) cfg=(%.2f,%.2f)",
+			resumed.world.CorpseFullRotTicks, resumed.world.CorpseDecayTicks,
+			resumed.cfg.World.SummerGrowthBonus, resumed.cfg.World.WinterGrowthDrop)
+	}
+}
+
+// Verifies running into a solid rock obstacle inside Engine.Step registers Pain and slows the organism.
+func TestRockCollisionPainInSimulation(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 100
+	cfg.World.Height = 100
+	cfg.World.FoodDensity = 0
+	cfg.Population.InitialSize = 1
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.SafeZones = nil
+	eng.world.Obstacles = []world.Zone{{X: 60, Y: 50, Radius: 8}}
+	eng.world.RebuildObstacleCache()
+
+	o := eng.organisms[0]
+	o.Genome.Connections = nil
+	o.Genome.Biases = make([]float64, o.Genome.NeuronCount)
+	o.Genome.Biases[organism.NumInputs+organism.OutputMove] = 5.0 // full speed straight ahead
+	o.Brain = organism.New(o.ID, o.ParentID, o.LineageID, o.Generation, o.X, o.Y, 0, o.Energy, cfg.Population.MaxEnergy, o.Genome).Brain
+	o.X, o.Y, o.Heading = 50.8, 50.0, 0 // right outside rock edge (60 - 8 - 1 = 51)
+	o.Speed = 2.0
+	o.Pain = [organism.NumPainQuadrants]float64{}
+
+	eng.Step()
+	if o.TotalPain() <= 0 {
+		t.Fatalf("expected ramming into solid rock obstacle to register Pain > 0, got %v (pos=%.2f,%.2f)", o.Pain, o.X, o.Y)
+	}
+	if o.Pain[organism.PainQuadFrontLeft] <= 0 || o.Pain[organism.PainQuadFrontRight] <= 0 ||
+		o.Pain[organism.PainQuadRearLeft] > 1e-9 || o.Pain[organism.PainQuadRearRight] > 1e-9 {
+		t.Fatalf("expected head-on rock hit to fire front quadrants only, got %v", o.Pain)
+	}
+	if o.AcutePain != 0 {
+		t.Fatalf("expected AcutePain to be consumed during Step plasticity update, got %.4f", o.AcutePain)
+	}
+
+	// Glancing right-shoulder hit: rock is at (60, 50), organism moves east just north of rock center
+	// so the rock strikes its front-right (+Y = right when heading East / 0).
+	o.X, o.Y, o.Heading = 53.0, 44.0, 0
+	o.Speed = 2.0
+	o.Pain = [organism.NumPainQuadrants]float64{}
+	eng.Step()
+	if o.Pain[organism.PainQuadFrontRight] <= o.Pain[organism.PainQuadFrontLeft] {
+		t.Fatalf("expected glancing hit on right shoulder to peak in Front-Right over Front-Left, got %v", o.Pain)
 	}
 }

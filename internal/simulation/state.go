@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	stateFormatVersion    = 22
-	minSupportedFormatVer = 20
+	stateFormatVersion    = 23
+	minSupportedFormatVer = 23
 	loadTempPRNGSeed      = 1
 	stateFileMode         = 0o644
 )
@@ -44,29 +44,30 @@ type engineState struct {
 }
 
 type savedOrganism struct {
-	ID                uint64          `json:"id"`
-	ParentID          uint64          `json:"parent_id"`
-	LineageID         uint64          `json:"lineage_id"`
-	Generation        uint32          `json:"generation"`
-	X                 float64         `json:"x"`
-	Y                 float64         `json:"y"`
-	Heading           float64         `json:"heading"`
-	Speed             float64         `json:"speed"`
-	Energy            float64         `json:"energy"`
-	MaxEnergy         float64         `json:"max_energy"`
-	PrevEnergy        float64         `json:"prev_energy"`
-	AvgEnergyDelta    float64         `json:"avg_energy_delta,omitempty"`
-	Pain              float64         `json:"pain,omitempty"`
-	Age               uint64          `json:"age"`
-	BioAge            float64         `json:"bio_age,omitempty"`
-	MaxBioAge         float64         `json:"max_bio_age,omitempty"`
-	AttackCooldown    uint16          `json:"attack_cooldown,omitempty"`
-	FoodEaten         uint32          `json:"food_eaten"`
-	Offspring         uint32          `json:"offspring"`
-	Genome            genetics.Genome `json:"genome"`
-	BrainState        []float64       `json:"brain_state"`
-	LearnedWeights    []float64       `json:"learned_weights,omitempty"`
-	EligibilityTraces []float64       `json:"eligibility_traces,omitempty"`
+	ID                uint64                             `json:"id"`
+	ParentID          uint64                             `json:"parent_id"`
+	LineageID         uint64                             `json:"lineage_id"`
+	Generation        uint32                             `json:"generation"`
+	X                 float64                            `json:"x"`
+	Y                 float64                            `json:"y"`
+	Heading           float64                            `json:"heading"`
+	Speed             float64                            `json:"speed"`
+	Energy            float64                            `json:"energy"`
+	MaxEnergy         float64                            `json:"max_energy"`
+	PrevEnergy        float64                            `json:"prev_energy"`
+	AvgEnergyDelta    float64                            `json:"avg_energy_delta,omitempty"`
+	Pain              [organism.NumPainQuadrants]float64 `json:"pain,omitempty"`
+	AcutePain         float64                            `json:"acute_pain,omitempty"`
+	Age               uint64                             `json:"age"`
+	BioAge            float64                            `json:"bio_age,omitempty"`
+	MaxBioAge         float64                            `json:"max_bio_age,omitempty"`
+	AttackCooldown    uint16                             `json:"attack_cooldown,omitempty"`
+	FoodEaten         uint32                             `json:"food_eaten"`
+	Offspring         uint32                             `json:"offspring"`
+	Genome            genetics.Genome                    `json:"genome"`
+	BrainState        []float64                          `json:"brain_state"`
+	LearnedWeights    []float64                          `json:"learned_weights,omitempty"`
+	EligibilityTraces []float64                          `json:"eligibility_traces,omitempty"`
 }
 
 // Save writes the complete deterministic simulation state to path as JSON (.json or .json.gz).
@@ -100,6 +101,7 @@ func (e *Engine) Save(path string) error {
 			PrevEnergy:        o.PrevEnergy,
 			AvgEnergyDelta:    o.AvgEnergyDelta,
 			Pain:              o.Pain,
+			AcutePain:         o.AcutePain,
 			Age:               o.Age,
 			BioAge:            o.BioAge,
 			MaxBioAge:         o.MaxBioAge,
@@ -212,9 +214,12 @@ func (e *Engine) Load(path string) error {
 	}
 	w.MaxFood = maxFood
 	w.ThermalGradient = st.Config.World.ThermalGradient
+	w.CorpseFullRotTicks = st.Config.World.CorpseFullRotTicks
+	w.CorpseDecayTicks = st.Config.World.CorpseDecayTicks
 	w.FoodZones = st.FoodZones
 	w.SafeZones = st.SafeZones
 	w.Obstacles = st.Obstacles
+	w.RebuildObstacleCache()
 	nScent := world.ScentCols * world.ScentRows
 	for c := 0; c < world.NumChemicals; c++ {
 		if len(st.Chemicals[c]) == nScent {
@@ -267,6 +272,7 @@ func (e *Engine) Load(path string) error {
 		o.Brain.PlasticityEnabled = st.Config.Brain.PlasticityEnabled
 		o.Speed = so.Speed
 		o.Pain = so.Pain
+		o.AcutePain = so.AcutePain
 		o.Age = so.Age
 		o.AttackCooldown = so.AttackCooldown
 		o.FoodEaten = so.FoodEaten

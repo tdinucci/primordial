@@ -104,8 +104,8 @@ const (
 
 	jawPowerRateScale = 1.5
 	jawPowerStdDev    = 0.06
-	initJawPowerMin   = 0.05
-	initJawPowerMax   = 0.25
+	initJawPowerMin   = 0.00
+	initJawPowerMax   = 0.05
 
 	insulationRateScale = 1.5
 	insulationStdDev    = 0.06

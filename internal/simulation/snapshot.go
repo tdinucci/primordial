@@ -26,6 +26,7 @@ type NicheTraitStats struct {
 	AvgVisionDeg    float64 `json:"vision_deg"`
 	AvgEyeAngleDeg  float64 `json:"eye_angle_deg"`
 	AvgHidden       float64 `json:"hidden"`
+	AvgConnections  float64 `json:"conns,omitempty"`
 	AvgRecurrent    float64 `json:"recurrent"`
 	AvgPlasticDelta float64 `json:"plastic_delta"`
 	AvgLearningRate float64 `json:"learning_rate"`
@@ -212,8 +213,9 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			sample.MaxHidden = hidden
 		}
 		hiddenF := float64(hidden)
+		connsF := float64(len(o.Brain.Connections))
 		sumHidden += hiddenF
-		sumConns += float64(len(o.Brain.Connections))
+		sumConns += connsF
 		recConns := o.Brain.NumRecurrent()
 		if recConns > 0 {
 			recurrentOrgs++
@@ -239,6 +241,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 		nicheAccum[ni].AvgVisionDeg += visDeg
 		nicheAccum[ni].AvgEyeAngleDeg += eyeDeg
 		nicheAccum[ni].AvgHidden += hiddenF
+		nicheAccum[ni].AvgConnections += connsF
 		nicheAccum[ni].AvgRecurrent += recF
 		nicheAccum[ni].AvgPlasticDelta += plasticDelta
 		nicheAccum[ni].AvgLearningRate += o.Genome.LearningRate
@@ -302,6 +305,7 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 			AvgVisionDeg:    acc.AvgVisionDeg * inv,
 			AvgEyeAngleDeg:  acc.AvgEyeAngleDeg * inv,
 			AvgHidden:       acc.AvgHidden * inv,
+			AvgConnections:  acc.AvgConnections * inv,
 			AvgRecurrent:    acc.AvgRecurrent * inv,
 			AvgPlasticDelta: acc.AvgPlasticDelta * inv,
 			AvgLearningRate: acc.AvgLearningRate * inv,

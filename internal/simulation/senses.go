@@ -104,7 +104,10 @@ func (e *Engine) buildInputs(
 
 	inputs[organism.InputEnergy] = clamp01(o.Energy / o.MaxEnergy)
 	inputs[organism.InputTemperature] = 1.0 - 2.0*feltCold
-	inputs[organism.InputPain] = clamp01(o.Pain)
+	inputs[organism.InputPainFrontLeft] = clamp01(o.Pain[organism.PainQuadFrontLeft])
+	inputs[organism.InputPainFrontRight] = clamp01(o.Pain[organism.PainQuadFrontRight])
+	inputs[organism.InputPainRearLeft] = clamp01(o.Pain[organism.PainQuadRearLeft])
+	inputs[organism.InputPainRearRight] = clamp01(o.Pain[organism.PainQuadRearRight])
 
 	return inputs
 }
@@ -261,16 +264,49 @@ func (e *Engine) senseCompoundEye(
 	projectZones := func(zones []world.Zone, r, g, b float64) {
 		for _, z := range zones {
 			zdx, zdy := e.world.Delta(self.X, self.Y, z.X, z.Y)
-			centerDist := math.Hypot(zdx, zdy)
-			if centerDist < z.Radius*zoneInnerSkipFrac {
+			boundDist := math.Hypot(zdx, zdy) - z.BoundingRadius()
+			if boundDist > queryRange {
 				continue
 			}
-			edgeDist := math.Max(0, centerDist-z.Radius)
-			if edgeDist > queryRange {
-				continue
+
+			var edgeDist, rel, angSpan float64
+			if !z.IsCapsule() {
+				centerDist := math.Hypot(zdx, zdy)
+				if centerDist < z.Radius*zoneInnerSkipFrac {
+					continue
+				}
+				edgeDist = math.Max(0, centerDist-z.Radius)
+				if edgeDist > queryRange {
+					continue
+				}
+				rel = wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
+				angSpan = math.Asin(math.Min(1.0, z.Radius/centerDist))
+			} else {
+				// Capsule ridge: compute closest surface distance and angular silhouette spanning both rounded end-caps.
+				ax, ay := z.UnitAxis()
+				proj := max(-z.HalfLen, min(z.HalfLen, (-zdx)*ax+(-zdy)*ay))
+				px, py := zdx+ax*proj, zdy+ay*proj
+				distP := math.Hypot(px, py)
+				edgeDist = math.Max(0, distP-z.Radius)
+				if edgeDist > queryRange {
+					continue
+				}
+				relP := wrapAngle(math.Atan2(py, px) - self.Heading)
+				capSpan := func(vx, vy float64) (dAng, halfSpan float64) {
+					d := math.Hypot(vx, vy)
+					dAng = wrapAngle(math.Atan2(vy, vx) - self.Heading - relP)
+					halfSpan = math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, d)))
+					return dAng, halfSpan
+				}
+				dA, spanA := capSpan(zdx-ax*z.HalfLen, zdy-ay*z.HalfLen)
+				dB, spanB := capSpan(zdx+ax*z.HalfLen, zdy+ay*z.HalfLen)
+				spanP := math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, distP)))
+				lo := min(dA-spanA, min(dB-spanB, -spanP))
+				hi := max(dA+spanA, max(dB+spanB, spanP))
+				rel = wrapAngle(relP + 0.5*(lo+hi))
+				angSpan = math.Min(math.Pi, 0.5*(hi-lo))
 			}
-			rel := wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
-			angSpan := math.Asin(math.Min(1.0, z.Radius/centerDist))
+
 			zoneInBino := binoHalf > 0 && math.Abs(rel) <= angSpan+binoHalf
 			for sec := 0; sec < world.NumVisionSectors; sec++ {
 				if math.Abs(wrapAngle(secCenters[sec]-rel)) <= angSpan+secHalf {
