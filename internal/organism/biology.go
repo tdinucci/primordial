@@ -92,6 +92,7 @@ const (
 	// Locomotion, neural/eye upkeep, and exposed chill stress.
 	speedSmoothingPrev      = 0.60
 	speedSmoothingTarget    = 0.40
+	biteSpeedPenalty        = 0.25 // Engaging mouth/jaws (BiteEffort=1.0) slows top speed by 25%
 	movementCostFactor      = 0.035
 	movementCostExponent    = 2.5
 	hiddenNeuronCost        = 0.0002
@@ -308,7 +309,8 @@ func (o *Organism) move(move, turn float64, env Environment) (dx, dy, speedRatio
 	sizeSpeedScale := math.Pow(size, -bodySizeSpeedExponent)
 	chillScale := 1.0 - ColdSpeedPenalty*exposedColdStress(env)*(1.0-o.insulationColdShield())
 	armorSpeedScale := 1.0 - armorSpeedPenalty*armor
-	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * sizeSpeedScale * chillScale * armorSpeedScale
+	biteSpeedScale := 1.0 - biteSpeedPenalty*clamp(o.BiteEffort, 0, 1)
+	effectiveMaxSpeed := env.MaxSpeed * metabSpeed * sizeSpeedScale * chillScale * armorSpeedScale * biteSpeedScale
 
 	turnLimit := (MaxTurnRate / math.Pow(size, bodySizeTurnExponent)) * (1.0 - armorTurnPenalty*armor)
 	o.Heading = wrapAngle(o.Heading + turn*turnLimit)

@@ -2541,7 +2541,7 @@
     if (kind === "bite") {
       return {
         title: `${name} (Mouth / Mandibles)`,
-        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 actively bite to graze plants, feed on carcasses, or strike living prey inside the ±60° forward jaw cone (always spends a light jaw-muscle cost, plus heavy mandible cost & cooldown when armed); below +0.05 jaws stay closed.`,
+        desc: `Motor output in [−1, +1] (now ${valStr}). Values ≥ +0.05 actively bite to graze plants, feed on carcasses, or strike living prey inside the ±60° forward jaw cone (slows movement by up to 25% and spends jaw-muscle energy, plus heavy mandible cost & cooldown when striking); below +0.05 jaws stay closed.`,
       };
     }
     return {

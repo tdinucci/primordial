@@ -585,6 +585,26 @@ func TestUnifiedTraitsJawInsulationSmell(t *testing.T) {
 	if !(c1 > c0 && (c2-c1) > (c1-c0)*1.3) {
 		t.Fatalf("expected super-linear SmellGain upkeep: c0=%.5f c1=%.5f c2=%.5f", c0, c1, c2)
 	}
+
+	// 3. Active biting/grazing imposes smooth locomotion speed drag (penalizing running with mouth stuck open).
+	idleJawG := testGenome()
+	idleJawG.Armor = 0.0
+	bitingG := idleJawG.Clone(7)
+	bitingG.Biases = make([]float64, bitingG.NeuronCount)
+	bitingG.Biases[NumInputs+OutputBite] = 4.0 // forces BiteEffort -> ~1.0
+	idleOrg := New(6, 0, 6, 0, 50, 50, 0, 200, 280, idleJawG)
+	bitingOrg := New(7, 0, 7, 0, 50, 50, 0, 200, 280, bitingG)
+	var inp [NumInputs]float64
+	inp[InputEyeGreenStart] = 1.0
+	for i := 0; i < 30; i++ {
+		idleOrg.Energy, bitingOrg.Energy = 200, 200
+		idleOrg.Step(inp, hotEnv)
+		bitingOrg.Step(inp, hotEnv)
+	}
+	if bitingOrg.Speed >= idleOrg.Speed*0.80 {
+		t.Fatalf("expected full-effort biting speed (%.3f) significantly slower than closed-mouth speed (%.3f)",
+			bitingOrg.Speed, idleOrg.Speed)
+	}
 }
 
 // Verifies BodySize locomotion allometry (mass-scaled move cost and mild inertia speed drag)
