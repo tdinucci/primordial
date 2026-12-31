@@ -58,6 +58,7 @@ type TelemetrySample struct {
 	Lineages            int                        `json:"lineages"`
 	SeedLineages        int                        `json:"seed_lineages,omitempty"`
 	ForkedLineages      int                        `json:"forked_lineages,omitempty"`
+	MigrantLineages     int                        `json:"migrant_lineages,omitempty"`
 	MaxGen              uint32                     `json:"max_gen"`
 	OldestAge           uint64                     `json:"oldest_age"`
 	AvgAge              float64                    `json:"avg_age"`
@@ -259,8 +260,15 @@ func (e *Engine) TelemetrySample() TelemetrySample {
 	popF := float64(len(e.organisms))
 	sample.Lineages = len(lineages)
 	for id := range lineages {
-		if f, ok := e.lineageFounders[id]; ok && f.Origin == "fork" {
-			sample.ForkedLineages++
+		if f, ok := e.lineageFounders[id]; ok {
+			switch f.Origin {
+			case "fork":
+				sample.ForkedLineages++
+			case "migrant":
+				sample.MigrantLineages++
+			default:
+				sample.SeedLineages++
+			}
 		} else {
 			sample.SeedLineages++
 		}

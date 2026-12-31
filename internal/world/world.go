@@ -27,7 +27,7 @@ const (
 	CorpseFullRotTicks     = 600
 	corpseDecayStepWarm    = 3.0
 	corpseDecayStepColdSub = 2.0
-	corpseRotEnergyDecay   = 0.0006 // Fractional energy lost per decay-unit step at full rot (Decay=1)
+	corpseRotEnergyDecay   = 0.00012 // Fractional energy lost per decay-unit step at full rot (preserves ~55-75% of calories for scavengers)
 	foodMinRemainingEnergy = 0.1
 
 	// PlantMaxAgeTicks is how long a natural plant lasts before wilting.
@@ -71,8 +71,8 @@ const (
 	// Chemical emissions from plants and carcasses (volatile carrion odor carries much farther than foliage).
 	plantScentBase     = 0.004
 	plantScentDayAdd   = 0.008
-	corpseScentMin     = 0.060
-	corpseScentWarmAdd = 0.045
+	corpseScentMin     = 0.090
+	corpseScentWarmAdd = 0.055
 
 	// Food spawning, aging, decomposition, and logistic regrowth.
 	plantAgeStepNormal         = 1
@@ -157,13 +157,14 @@ type World struct {
 	Obstacles []Zone
 
 	Chemicals     [NumChemicals][]float32
-	scentScratch  []float32
+	scentScratch  [NumChemicals][]float32
 	solidScent    []bool
 	Foods         []Food
 	NextFoodID    uint64
 	RegrowthAccum float64
 
 	foodGrid *SpatialGrid
+	zIndex   zoneIndex
 }
 
 // New creates a World with baseline cover zones, terrain barriers, fertile oases, and staggered-age initial plants.
@@ -206,8 +207,8 @@ func NewWithOptions(width, height, foodDensity, foodEnergy, regrowthRate float64
 	}
 	for c := 0; c < NumChemicals; c++ {
 		w.Chemicals[c] = make([]float32, ScentCols*ScentRows)
+		w.scentScratch[c] = make([]float32, ScentCols*ScentRows)
 	}
-	w.scentScratch = make([]float32, ScentCols*ScentRows)
 
 	w.initTerrainAndZones(rng, opts)
 
@@ -477,6 +478,7 @@ type sproutPoint struct {
 // (slowing decay in cold/Winter), rotates seasonal oasis bloom waves, and grows new plants in daylight.
 func (w *World) CompactAndRegrow(rng *rand.Rand, daylight float64, isNight bool, seasonGrowth, ambientCold, seasonPhase float64) {
 	w.DecayChemicals()
+	w.EmitBurrowScent()
 
 	naturalCount, sprouts := w.ageAndDecomposeFood(rng, daylight, ambientCold)
 	for _, sp := range sprouts {

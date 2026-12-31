@@ -95,6 +95,7 @@
     btnTpsUp: document.getElementById("btn-tps-up"),
     tpsSlider: document.getElementById("tps-slider"),
     tpsInput: document.getElementById("tps-input"),
+    btnAutoTPS: document.getElementById("btn-auto-tps"),
     tick: document.getElementById("m-tick"),
     tps: document.getElementById("m-tps"),
     pop: document.getElementById("m-pop"),
@@ -454,6 +455,10 @@
     applyTPS(tps, { syncSlider: true, syncInput: true, immediate: true });
   });
 
+  if (el.btnAutoTPS) {
+    el.btnAutoTPS.addEventListener("click", () => sendControl({ action: "auto_tps" }));
+  }
+
   if (el.btnTpsDown) {
     el.btnTpsDown.addEventListener("click", (evt) => {
       const step = evt.shiftKey ? 10 : 1;
@@ -623,6 +628,15 @@
       el.btnAutoRestart.classList.toggle("active", enabled);
     }
 
+    if (el.btnAutoTPS) {
+      const autoOn = Boolean(snap.auto_tps);
+      const cpuStr = typeof snap.cpu_pct === "number" ? `${Math.round(snap.cpu_pct)}%` : "—";
+      const tempStr = snap.cpu_temp_c > 0 ? ` · ${snap.cpu_temp_c.toFixed(0)}°C` : "";
+      el.btnAutoTPS.classList.toggle("active", autoOn);
+      el.btnAutoTPS.textContent = autoOn ? `Auto ${cpuStr}` : "Auto";
+      el.btnAutoTPS.title = `Auto-TPS: ${autoOn ? "On" : "Off"} · CPU ${cpuStr}${tempStr} (target 55–75%, max 68°C). Click to toggle; dragging the slider switches to manual.`;
+    }
+
     if (document.activeElement !== el.tpsSlider && document.activeElement !== el.tpsInput) {
       currentTargetTPS = snap.target_tps;
       el.tpsSlider.value = String(tpsToSlider(snap.target_tps));
@@ -784,7 +798,7 @@
     },
     brain: {
       title: "Avg Brain",
-      desc: "Mean neurons (N), synapses/edges (E), and 1-tick recurrent feedback/self-memory synapses (↻) per brain in this niche. Baseline starts at 26N (23 inputs + 3 outputs + 0 hidden).",
+      desc: "Mean neurons (N), synapses/edges (E), and 1-tick recurrent feedback/self-memory synapses (↻) per brain in this niche. Baseline starts at 31N (28 inputs + 3 outputs + 0 hidden).",
     },
     births: {
       title: "Births",
@@ -1093,12 +1107,33 @@
     return tr;
   }
 
+  function formatShortTrail(path) {
+    if (!Array.isArray(path) || path.length === 0) return "";
+    return path.map((h) => h.device || h.environment || "?").join("→");
+  }
+
+  function formatFullTrail(path) {
+    if (!Array.isArray(path) || path.length === 0) return "";
+    return path
+      .map((h) => (h.environment && h.environment !== h.device ? `${h.device} (${h.environment})` : (h.device || "?")))
+      .join(" → ");
+  }
+
   function formatOriginTag(lin) {
+    const trail = formatShortTrail(lin.migration_path);
+    const hasJourney = Array.isArray(lin.migration_path) && lin.migration_path.length > 1;
+    if (lin.origin === "migrant") {
+      return {
+        cls: "lin-origin-tag migrant mono",
+        text: hasJourney ? `⇄ ${trail}` : (lin.reason || "Migrant"),
+      };
+    }
     if (lin.origin === "fork") {
       const cls = lin.trigger === "diet" ? "lin-origin-tag fork-diet mono" : "lin-origin-tag fork-traits mono";
       const parentPart = lin.parent_lineage_id ? `↳#${lin.parent_lineage_id}` : "Fork";
       const reasonPart = lin.reason ? ` · ${lin.reason}` : "";
-      return { cls, text: `${parentPart}${reasonPart}` };
+      const journeyPart = hasJourney ? ` · ⇄ ${trail}` : "";
+      return { cls, text: `${parentPart}${reasonPart}${journeyPart}` };
     }
     return { cls: "lin-origin-tag seed mono", text: "Starter" };
   }
@@ -2162,8 +2197,13 @@
     el.insDietText.textContent = `Herb ${hPct}% · Carrion ${cPct}% · Carn ${pPct}%`;
 
     const origin = detail.lineage_origin || { origin: "seed", reason: "Starter", detail: "Original primordial organism from simulation start" };
+    const fullTrail = formatFullTrail(origin.migration_path);
+    const hasJourney = Array.isArray(origin.migration_path) && origin.migration_path.length > 1;
     if (el.insOriginBadge) {
-      if (origin.origin === "fork") {
+      if (origin.origin === "migrant") {
+        el.insOriginBadge.className = "lin-origin-tag migrant mono";
+        el.insOriginBadge.textContent = `Migrant · t${Number(origin.founded_tick || 0).toLocaleString()}`;
+      } else if (origin.origin === "fork") {
         el.insOriginBadge.className = origin.trigger === "diet" ? "lin-origin-tag fork-diet mono" : "lin-origin-tag fork-traits mono";
         const parentStr = origin.parent_lineage_id ? `from #${origin.parent_lineage_id}` : "branch";
         el.insOriginBadge.textContent = `Forked ${parentStr} · t${Number(origin.founded_tick || 0).toLocaleString()}`;
@@ -2173,10 +2213,16 @@
       }
     }
     if (el.insOriginReason) {
-      el.insOriginReason.textContent = origin.origin === "fork" ? (origin.reason || "") : "";
+      el.insOriginReason.textContent = (origin.origin === "fork" || origin.origin === "migrant") ? (origin.reason || "") : "";
     }
     if (el.insOriginDetail) {
-      el.insOriginDetail.textContent = origin.detail || (origin.origin === "fork" ? "Diverged from parent founder." : "Original primordial organism from simulation start.");
+      let detText = origin.detail || (origin.origin === "fork" ? "Diverged from parent founder." : "Original primordial organism from simulation start.");
+      if (hasJourney && origin.origin !== "migrant") {
+        detText += ` | Journey: ${fullTrail}`;
+      } else if (hasJourney && origin.origin === "migrant" && !detText.includes("→")) {
+        detText = `Journey: ${fullTrail}`;
+      }
+      el.insOriginDetail.textContent = detText;
     }
     const drift = detail.lineage_drift;
     if (drift && el.insDriftDietFill && el.insDriftGenomeFill) {
@@ -2260,9 +2306,9 @@
     { key: "eye-r", title: "EYES · RED (L / R)", accent: "#f87171", indices: [0, 1, 2, 3] },
     { key: "eye-g", title: "EYES · GREEN (L / R)", accent: "#4ade80", indices: [4, 5, 6, 7] },
     { key: "eye-b", title: "EYES · BLUE (L / R)", accent: "#60a5fa", indices: [8, 9, 10, 11] },
-    { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [12, 13, 14, 15, 16, 17, 18, 19] },
-    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [20, 21] },
-    { key: "pain", title: "PAIN (F/R · L/R)", accent: "#fb7185", indices: [22, 23, 24, 25] },
+    { key: "antennae", title: "ANTENNAE (L / R)", accent: "#fbbf24", indices: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21] },
+    { key: "body", title: "BODY & INTERNAL", accent: "#c084fc", indices: [22, 23] },
+    { key: "pain", title: "PAIN (F/R · L/R)", accent: "#fb7185", indices: [24, 25, 26, 27] },
   ];
 
   const BRAIN_INPUT_META = {
@@ -2286,12 +2332,14 @@
     17: { short: "R Phero 1 (C)", full: "Ant R · Phero 1 (C)", desc: "Passive body odor 1 (teal trail, Chem C) at right antenna — ratio with Phero 2 encodes lineage identity" },
     18: { short: "L Phero 2 (D)", full: "Ant L · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at left antenna — ratio with Phero 1 encodes lineage identity" },
     19: { short: "R Phero 2 (D)", full: "Ant R · Phero 2 (D)", desc: "Passive body odor 2 (pink trail, Chem D) at right antenna — ratio with Phero 1 encodes lineage identity" },
-    20: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
-    21: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
-    22: { short: "Front-L", full: "Pain · Front-Left", desc: "Directional nociception on the front-left body quadrant (rock hits, bites, or carcass toxins)" },
-    23: { short: "Front-R", full: "Pain · Front-Right", desc: "Directional nociception on the front-right body quadrant (rock hits, bites, or carcass toxins)" },
-    24: { short: "Rear-L", full: "Pain · Rear-Left", desc: "Directional nociception on the rear-left body quadrant (rear/flank bites or carcass toxins)" },
-    25: { short: "Rear-R", full: "Pain · Rear-Right", desc: "Directional nociception on the rear-right body quadrant (rear/flank bites or carcass toxins)" },
+    20: { short: "L Earth (E)", full: "Ant L · Earth (E)", desc: "Damp subterranean earth/mineral burrow volatiles (Chem E) at left antenna" },
+    21: { short: "R Earth (E)", full: "Ant R · Earth (E)", desc: "Damp subterranean earth/mineral burrow volatiles (Chem E) at right antenna" },
+    22: { short: "Energy", full: "Energy", desc: "Internal energy reserve (0 = empty, 1 = full)" },
+    23: { short: "Temperature", full: "Temperature", desc: "Felt ambient temperature (−1 freezing .. +1 warm)" },
+    24: { short: "Front-L", full: "Pain · Front-Left", desc: "Directional nociception on the front-left body quadrant (rock hits, bites, or carcass toxins)" },
+    25: { short: "Front-R", full: "Pain · Front-Right", desc: "Directional nociception on the front-right body quadrant (rock hits, bites, or carcass toxins)" },
+    26: { short: "Rear-L", full: "Pain · Rear-Left", desc: "Directional nociception on the rear-left body quadrant (rear/flank bites or carcass toxins)" },
+    27: { short: "Rear-R", full: "Pain · Rear-Right", desc: "Directional nociception on the rear-right body quadrant (rear/flank bites or carcass toxins)" },
   };
 
   const BRAIN_OUTPUT_DESC_BY_KIND = {
@@ -4630,6 +4678,81 @@
     }
   }
 
+  const clusterPillEl = document.getElementById("cluster-pill");
+  const btnMigrateNowEl = document.getElementById("btn-migrate-now");
+
+  async function pollCluster() {
+    if (!clusterPillEl) return;
+    try {
+      const res = await fetch("/api/cluster");
+      if (!res.ok) return;
+      const st = await res.json();
+      if (!st || !st.enabled) {
+        clusterPillEl.classList.add("hidden");
+        if (btnMigrateNowEl) btnMigrateNowEl.classList.add("hidden");
+        return;
+      }
+      const peers = Array.isArray(st.peers) ? st.peers : [];
+      const h = (st.hardship && typeof st.hardship.hardship === "number") ? st.hardship.hardship : 0;
+      clusterPillEl.classList.remove("hidden");
+      clusterPillEl.textContent = `⇄ ${st.node_id || "node"} · ${peers.length} peer${peers.length === 1 ? "" : "s"} · ↑${st.total_sent || 0}/↓${st.total_received || 0}`;
+      const peerLines = peers.length > 0
+        ? peers.map((p) => `${p.node_id} (${p.environment || "?"}) @ ${p.addr} — pop ${p.pop}, stress ${(p.hardship || 0).toFixed(2)}`).join("\n")
+        : "No other peers discovered yet on LAN.";
+      clusterPillEl.title = `Click to open All Worlds cluster report\n\nNode: ${st.node_id} (${st.environment})\nLocal hardship: ${h.toFixed(2)} (hunger ${(st.hardship?.hunger || 0).toFixed(2)}, scarcity ${(st.hardship?.scarcity || 0).toFixed(2)}, chill ${(st.hardship?.chill || 0).toFixed(2)})\nSent: ${st.total_sent || 0} · Received: ${st.total_received || 0}\n\nLive peers:\n${peerLines}`;
+      if (clusterPillEl) {
+    clusterPillEl.style.cursor = "pointer";
+    clusterPillEl.addEventListener("click", () => {
+      window.open("/report.html?view=cluster", "_blank", "noopener");
+    });
+  }
+
+  if (btnMigrateNowEl) {
+        btnMigrateNowEl.classList.toggle("hidden", peers.length === 0);
+      }
+    } catch (_) {
+      // Ignore transient poll failures.
+    }
+  }
+
+  if (clusterPillEl) {
+    clusterPillEl.style.cursor = "pointer";
+    clusterPillEl.addEventListener("click", () => {
+      window.open("/report.html?view=cluster", "_blank", "noopener");
+    });
+  }
+
+  if (btnMigrateNowEl) {
+    btnMigrateNowEl.addEventListener("click", async () => {
+      btnMigrateNowEl.disabled = true;
+      const origText = btnMigrateNowEl.textContent;
+      btnMigrateNowEl.textContent = "Migrating…";
+      try {
+        const res = await fetch("/api/migrate/now", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          btnMigrateNowEl.textContent = `Sent ${data.sent} → ${data.target_device}`;
+          pollCluster();
+        } else {
+          btnMigrateNowEl.textContent = "Failed";
+        }
+      } catch (_) {
+        btnMigrateNowEl.textContent = "Error";
+      } finally {
+        setTimeout(() => {
+          btnMigrateNowEl.textContent = origText;
+          btnMigrateNowEl.disabled = false;
+        }, 2000);
+      }
+    });
+  }
+
   pollOnce();
+  pollCluster();
   setInterval(pollOnce, 65);
+  setInterval(pollCluster, 5000);
 })();

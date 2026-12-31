@@ -26,7 +26,7 @@
       baseMaxEnergy: p.max_energy || 280.0,
       visionRange: p.vision_range || 28.0,
       maxSpeed: p.max_speed || 2.0,
-      initialNeurons: b.initial_neurons || 26,
+      initialNeurons: b.initial_neurons || 31,
       fromRun: Boolean(cfg),
     };
   }
@@ -143,7 +143,7 @@
       const sp = i / steps;
       const tick = Math.round(sp * year);
       const wave = Math.sin((sp - 0.125) * 2 * Math.PI);
-      const seasonGrowth = wave >= 0 ? 1.0 + 0.45 * wave : 1.0 + 0.70 * wave;
+      const seasonGrowth = wave >= 0 ? 1.0 + 0.45 * wave : 1.0 + 0.85 * wave;
       const seasonChill = (1.0 - wave) * 0.5;
       const noonTemp = 1.0 - clamp(0.65 * seasonChill, 0, 1);
       const nightTemp = 1.0 - clamp(0.65 * seasonChill + 0.35, 0, 1);
@@ -331,13 +331,14 @@
 
     const restFrac = clamp(1.0 - speedRatio, 0, 1);
     const shelterFactor = 0.55 - restFrac * (0.55 - 0.20);
-    metab *= 1.0 - cover * (1.0 - shelterFactor);
+    const shelterScale = 1.0 - cover * (1.0 - shelterFactor);
+    metab *= shelterScale;
     const coldStress = clamp((ambientCold - 0.18) / 0.82, 0, 1);
     const sizeHeatLoss = Math.pow(size, -0.80);
     const clusterShield = 1.0 - clamp(clusterWarmth, 0, 0.65);
-    const coldExposure = 0.040 * sizeHeatLoss * coldStress * (1.0 - 0.85 * cover) * clusterShield;
+    const coldExposure = 0.060 * sizeHeatLoss * coldStress * (1.0 - 0.85 * cover) * clusterShield;
     const moveCost = 0.035 * Math.pow(speedRatio, 2.5);
-    const cost = metab + coldExposure + brainCost + eyeCost + moveCost;
+    const cost = metab + coldExposure + (brainCost + eyeCost) * shelterScale + moveCost;
     return { cost, bioAgePerTick: cost };
   }
 
@@ -683,7 +684,7 @@
       ["ForgetRate", "0.001", "10⁻⁵ – 0.50", "±15% log-normal", "Per-tick decay pulling live learned weights back toward inherited BaseWeights."],
       ["Synapse Weights", "±1.0 (init)", "Unbounded (tanh saturates)", "~48× rate / edges, σ = 0.30 (3% reset)", "Size-normalized brain mutation budget (~0.96 edges/birth at r=0.02) so larger networks avoid mutational meltdown."],
       ["Neuron Biases", "±0.35", "Unbounded (tanh saturates)", "~12× rate / neurons, σ = 0.20 (3% reset)", "Per-neuron threshold offsets on hidden & output neurons (size-normalized above 4 neurons)."],
-      ["Brain Topology", "26n (23 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
+      ["Brain Topology", "31n (28 in + 3 out)", "Uncapped (natural costs)", "Balanced add/prune + dead-hidden pruning", "Synchronous discrete-time RNN naturally bounded by super-linear upkeep, firing cost, and body-size allometry."],
     ];
 
     tbody.innerHTML = traits

@@ -3,6 +3,7 @@
     statusPill: document.getElementById("run-status-pill"),
     viewTabs: document.getElementById("report-view-tabs"),
     runView: document.getElementById("report-run-view"),
+    clusterView: document.getElementById("report-cluster-view"),
     refView: document.getElementById("report-reference"),
     runFilterTabs: document.getElementById("run-filter-tabs"),
     runSort: document.getElementById("run-sort"),
@@ -75,6 +76,8 @@
     niche_extinct: "#94a3b8",
     torpor_surge: "#38bdf8",
     new_year: "#34d399",
+    migration_in: "#10b981",
+    migration_out: "#a78bfa",
   };
 
   let runsList = [];
@@ -522,17 +525,31 @@
   }
 
   function setActiveView(view) {
-    activeView = view === "reference" ? "reference" : "report";
+    activeView = view === "reference" ? "reference" : view === "cluster" ? "cluster" : "report";
     for (const b of el.viewTabs.querySelectorAll(".tab-btn")) {
       b.classList.toggle("active", b.dataset.view === activeView);
     }
     el.runView.classList.toggle("hidden", activeView !== "report");
+    if (el.clusterView) el.clusterView.classList.toggle("hidden", activeView !== "cluster");
     el.refView.classList.toggle("hidden", activeView !== "reference");
+
+    const url = new URL(window.location.href);
+    if (activeView === "report") {
+      url.searchParams.delete("view");
+    } else {
+      url.searchParams.set("view", activeView);
+    }
+    window.history.replaceState({}, "", url);
 
     if (activeView === "reference") {
       if (window.PrimordialReference) {
         const cfg = currentDetail && currentDetail.meta ? currentDetail.meta.config : null;
         window.PrimordialReference.render(cfg);
+      }
+    } else if (activeView === "cluster") {
+      if (window.PrimordialClusterReport) {
+        window.PrimordialClusterReport.load(false);
+        setTimeout(() => window.PrimordialClusterReport.resize(), 40);
       }
     } else {
       if (currentDetail) {
@@ -727,6 +744,10 @@
       "Full seasonal cycle completed (80 days / 32,000 ticks across Spring, Summer, Autumn, and Winter).",
     stagnant:
       "Evolutionary plateau: a single niche stayed ≥98% dominant with flat brain, trait, and behavior metrics across consecutive years.",
+    migration_in:
+      "Cross-device immigration: a band of organisms arrived from a peer environment, founding migrant lineage(s) carrying their device/environment history.",
+    migration_out:
+      "Cross-device emigration: a band of organisms dispersed to a peer environment, driven by local ecological hardship (hunger, food scarcity, climate chill).",
   };
 
   let eventHoverTip = null;
@@ -795,6 +816,10 @@
         return `Year ${det.year} · gen ${det.max_gen} · hid ${(det.avg_hidden || 0).toFixed(2)}`;
       case "stagnant":
         return `${det.years} flat single-niche years (lineages=${det.lineages})`;
+      case "migration_in":
+        return `${det.imported ?? 0} arrived from ${det.source_device || "?"} (${det.source_environment || "?"})`;
+      case "migration_out":
+        return `${det.sent ?? 0} emigrated to ${det.target_device || "?"} (${det.target_environment || "?"}) · hardship ${(det.hardship || 0).toFixed(2)}`;
       default:
         return JSON.stringify(det);
     }
@@ -2389,12 +2414,19 @@
   });
 
   el.runSelect.addEventListener("change", () => loadRunDetail(el.runSelect.value));
-  el.btnRefresh.addEventListener("click", () => loadRuns(el.runSelect.value));
+  el.btnRefresh.addEventListener("click", () => {
+    if (activeView === "cluster" && window.PrimordialClusterReport) {
+      window.PrimordialClusterReport.refresh();
+    } else {
+      loadRuns(el.runSelect.value);
+    }
+  });
 
   const params = new URLSearchParams(window.location.search);
   const initialID = params.get("id");
-  if (params.get("view") === "reference") {
-    setActiveView("reference");
+  const initialView = params.get("view");
+  if (initialView === "reference" || initialView === "cluster") {
+    setActiveView(initialView);
   }
   loadRuns(initialID);
 })();

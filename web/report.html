@@ -15,6 +15,7 @@
       <span id="run-status-pill" class="pill running">—</span>
       <div class="tab-group view-tabs" id="report-view-tabs">
         <button class="tab-btn active" data-view="report">Run Report</button>
+        <button class="tab-btn" data-view="cluster">All Worlds</button>
         <button class="tab-btn" data-view="reference">World, Genomes &amp; Brains</button>
       </div>
     </div>
@@ -401,6 +402,164 @@
     </div>
 
     <!-- Static Simulation Reference: World, Genomes & Brains -->
+    <div id="report-cluster-view" class="hidden">
+      <div class="cluster-toolbar">
+        <div class="cluster-toolbar-left">
+          <span class="badge mono">Dynamic LAN Discovery</span>
+          <span id="cluster-sync-status" class="muted mono">Discovering worlds…</span>
+        </div>
+        <div class="cluster-toolbar-right">
+          <button id="btn-cluster-auto" class="btn small" type="button" title="Toggle 15-second live refresh across all discovered worlds">Auto 15s: Off</button>
+        </div>
+      </div>
+
+      <div id="cluster-cors-banner" class="panel cluster-cors-banner hidden"></div>
+
+      <section class="summary-grid" id="cluster-summary-cards"></section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>All Discovered Worlds</h2>
+            <span class="muted">Live telemetry, active run history, cross-world migrations &amp; Auto-TPS thermals</span>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table class="report-table cluster-worlds-table">
+            <thead>
+              <tr>
+                <th>World / Device</th>
+                <th>Age &amp; Season</th>
+                <th>Population &amp; Niches</th>
+                <th>Lifecycle</th>
+                <th>Mean Traits</th>
+                <th>Brains &amp; Gen</th>
+                <th>Stress &amp; Flow</th>
+                <th>TPS / CPU / Temp</th>
+              </tr>
+            </thead>
+            <tbody id="cluster-worlds-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="cluster-charts-2">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Population &amp; Niche Mix</h2>
+            <div class="tab-group track-tabs" id="cluster-niche-mode-tabs">
+              <button class="tab-btn active" data-mode="abs">Absolute</button>
+              <button class="tab-btn" data-mode="pct">Share %</button>
+            </div>
+          </div>
+          <div id="cluster-chart-niches" class="echart-track h-240"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>World Profile Comparison</h2>
+            <div class="tab-group track-tabs" id="cluster-trait-mode-tabs">
+              <button class="tab-btn active" data-mode="brain">Brains</button>
+              <button class="tab-btn" data-mode="combat">Armor/Jaws</button>
+              <button class="tab-btn" data-mode="phys">Size/Speed</button>
+              <button class="tab-btn" data-mode="hw">Compute</button>
+            </div>
+          </div>
+          <div id="cluster-chart-traits" class="echart-track h-240"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Multi-World Evolutionary Timeline</h2>
+            <span id="cluster-timeline-status" class="muted mono">Loading run histories…</span>
+          </div>
+          <div class="chart-toolbar">
+            <div class="tab-group track-tabs" id="cluster-tl-metric-tabs">
+              <button class="tab-btn active" data-metric="pop">Pop</button>
+              <button class="tab-btn" data-metric="predators">Predators</button>
+              <button class="tab-btn" data-metric="herbivores">Herbivores</button>
+              <button class="tab-btn" data-metric="avg_hidden">Hidden</button>
+              <button class="tab-btn" data-metric="avg_recurrent">Recurrent</button>
+              <button class="tab-btn" data-metric="avg_armor">Armor %</button>
+              <button class="tab-btn" data-metric="avg_body_size">Size</button>
+              <button class="tab-btn" data-metric="max_gen">Max Gen</button>
+            </div>
+            <div class="tab-group track-tabs" id="cluster-tl-x-tabs">
+              <button class="tab-btn active" data-x="years">Sim Years</button>
+              <button class="tab-btn" data-x="pct">Run %</button>
+            </div>
+            <div class="tab-group track-tabs" id="cluster-tl-scale-tabs">
+              <button class="tab-btn active" data-scale="lin">Lin</button>
+              <button class="tab-btn" data-scale="log">Log</button>
+            </div>
+          </div>
+        </div>
+        <div id="cluster-chart-timeline" class="echart-track h-280"></div>
+      </section>
+
+      <section class="two-col">
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Cross-World Migration Flow Matrix</h2>
+            <span id="cluster-mig-scope" class="badge mono">Active runs</span>
+          </div>
+          <div id="cluster-mig-matrix" class="table-scroll"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Recent Migration Waves</h2>
+            <span class="muted mono">All live nodes</span>
+          </div>
+          <div id="cluster-mig-feed" class="cluster-mig-feed"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Cross-World Lineage Dynasties &amp; Multi-Hop Journeys</h2>
+            <span class="muted">Shared ancestral roots and live lineages across every discovered environment</span>
+          </div>
+          <div class="chart-toolbar">
+            <div class="tab-group track-tabs" id="cluster-lineage-niche-tabs">
+              <button class="tab-btn active" data-niche="all">All</button>
+              <button class="tab-btn" data-niche="herbivore">Herb</button>
+              <button class="tab-btn" data-niche="predator">Pred</button>
+              <button class="tab-btn" data-niche="scavenger">Scav</button>
+              <button class="tab-btn" data-niche="omnivore">Omni</button>
+            </div>
+            <select id="cluster-lineage-sort" class="run-sort" title="Sort lineages">
+              <option value="hops">Sort: Most Hops</option>
+              <option value="pop">Sort: Population</option>
+              <option value="gen">Sort: Max Gen</option>
+              <option value="hidden">Sort: Brain Size</option>
+            </select>
+          </div>
+        </div>
+        <div id="cluster-dynasties" class="cluster-dynasty-cards"></div>
+        <div class="table-scroll" style="margin-top:0.75rem;">
+          <table class="report-table cluster-lineages-table">
+            <thead>
+              <tr>
+                <th>Host &amp; Lineage</th>
+                <th>Niche</th>
+                <th>Pop</th>
+                <th>Gen</th>
+                <th>Morphology</th>
+                <th>Brain</th>
+                <th>Hops</th>
+                <th>Inter-Device Migration Trail</th>
+              </tr>
+            </thead>
+            <tbody id="cluster-lineages-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
     <div id="report-reference" class="hidden">
       <div id="ref-config-banner" class="panel ref-banner"></div>
 
@@ -654,6 +813,7 @@
   </main>
 
   <script src="reference.js"></script>
+  <script src="cluster-report.js"></script>
   <script src="report.js"></script>
 </body>
 </html>

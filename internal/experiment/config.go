@@ -19,7 +19,7 @@ const (
 	defaultDayCycleTicks             = 400
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
 	defaultSummerGrowthBonus         = 0.45  // Peak Summer regrowth = 1.45x
-	defaultWinterGrowthDrop          = 0.70  // Deep Winter regrowth = 0.30x
+	defaultWinterGrowthDrop          = 0.85  // Deep Winter regrowth = 0.15x
 	defaultCorpseFullRotTicks        = 600   // Decay units for fresh kill -> full carrion
 	defaultCorpseDecayTicks          = 5400  // Decay units before uneaten carcass decomposes into soil
 	maxSummerGrowthBonus             = 2.0
@@ -36,7 +36,7 @@ const (
 	defaultVisionRange               = 28.0
 	defaultMaxSpeed                  = 2.0
 	defaultMutationRate              = 0.02
-	defaultInitialNeurons            = 29
+	defaultInitialNeurons            = 31
 	defaultCheckpointIntervalSeconds = 300
 )
 

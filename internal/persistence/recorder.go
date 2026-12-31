@@ -351,6 +351,22 @@ func (r *Recorder) DumpNow(eng *simulation.Engine) (string, error) {
 	return r.saveCheckpoint(eng, true)
 }
 
+// RecordEvent appends an immediate milestone event (such as migration_in / migration_out) to events.jsonl.
+func (r *Recorder) RecordEvent(eng *simulation.Engine, eventType string, details map[string]any) error {
+	if r == nil || r.stopped || r.eventsFile == nil || eng == nil {
+		return nil
+	}
+	s := eng.TelemetrySample()
+	return appendJSONLine(r.eventsFile, RunEvent{
+		Tick:    s.Tick,
+		Day:     s.Day,
+		Season:  s.Season,
+		Type:    eventType,
+		Pop:     s.Pop,
+		Details: details,
+	})
+}
+
 // Close flushes and closes the underlying log files.
 func (r *Recorder) Close() error {
 	if r == nil {

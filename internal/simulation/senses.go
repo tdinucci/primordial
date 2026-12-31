@@ -2,6 +2,7 @@ package simulation
 
 import (
 	"math"
+	"math/bits"
 
 	"github.com/tdinucci/primordial/internal/genetics"
 	"github.com/tdinucci/primordial/internal/organism"
@@ -60,9 +61,10 @@ func GroundColorAt(seasonPhase, thermalGradient, poleFrac float64) (r, g, b floa
 	return r, g, b
 }
 
-// buildInputs fills the 23 raw physical sensory channels for one organism:
+// buildInputs fills the 28 raw physical sensory channels for one organism:
 // 12 compound-eye RGB values (2 eyes x 2 sectors against sunlit seasonal ground, dimmed by
-// night and cave shade), 8 left/right antennae chemicals (4 plumes), and 3 body sensations.
+// night and cave shade), 10 left/right antennae chemicals (5 plumes), energy, temperature,
+// and 4-quadrant directional pain.
 func (e *Engine) buildInputs(
 	selfIdx int,
 	o *organism.Organism,
@@ -87,7 +89,7 @@ func (e *Engine) buildInputs(
 		inputs[organism.InputEyeBlueStart+s] = eyeB[s]
 	}
 
-	// 2. Left & right antennae: 4 raw chemical plumes scaled uniformly by evolvable SmellGain.
+	// 2. Left & right antennae: 5 raw chemical plumes scaled uniformly by evolvable SmellGain.
 	left, right := e.world.SenseAntennae(o.X, o.Y, o.Heading)
 	smellGain := o.SmellSensitivity()
 	inputs[organism.InputChemALeft] = clamp01(left[world.ChemPlant] * smellGain)
@@ -98,6 +100,8 @@ func (e *Engine) buildInputs(
 	inputs[organism.InputChemCRight] = clamp01(right[world.ChemCuticle1] * smellGain)
 	inputs[organism.InputChemDLeft] = clamp01(left[world.ChemCuticle2] * smellGain)
 	inputs[organism.InputChemDRight] = clamp01(right[world.ChemCuticle2] * smellGain)
+	inputs[organism.InputChemELeft] = clamp01(left[world.ChemEarth] * smellGain)
+	inputs[organism.InputChemERight] = clamp01(right[world.ChemEarth] * smellGain)
 
 	// 3. Internal & local body sensations.
 	feltCold := clamp01(ambientCold * (1.0 - clusterWarmth) * (1.0 - organism.CoverColdShieldMax*coverFactor))
@@ -146,6 +150,8 @@ func (e *Engine) senseCompoundEye(
 		eyeG[s] = clamp01(bgG * localLight)
 		eyeB[s] = clamp01(bgB * localLight)
 	}
+	maxBestDist := queryRange + 1.0
+	maxBestDistSq := maxBestDist * maxBestDist
 
 	recordHit := func(sec int, dist, effRange, r, g, b float64) {
 		if dist > effRange || dist >= bestDist[sec] {
@@ -156,6 +162,18 @@ func (e *Engine) senseCompoundEye(
 		eyeR[sec] = clamp01((bgR + prox*(r-bgR)) * localLight)
 		eyeG[sec] = clamp01((bgG + prox*(g-bgG)) * localLight)
 		eyeB[sec] = clamp01((bgB + prox*(b-bgB)) * localLight)
+		mb := bestDist[0]
+		if bestDist[1] > mb {
+			mb = bestDist[1]
+		}
+		if bestDist[2] > mb {
+			mb = bestDist[2]
+		}
+		if bestDist[3] > mb {
+			mb = bestDist[3]
+		}
+		maxBestDist = mb
+		maxBestDistSq = mb * mb
 	}
 
 	// classifyAngle maps a relative angle to left-eye sector (0/1 or -1), right-eye sector (2/3 or -1),
@@ -186,10 +204,129 @@ func (e *Engine) senseCompoundEye(
 		return secL, secR, effRange
 	}
 
-	// 1. Plants and corpses (line of sight blocked by rocks and cover boundaries).
-	e.world.VisitFoodInRange(self.X, self.Y, queryRange, func(f world.Food) {
-		dx, dy := e.world.Delta(self.X, self.Y, f.X, f.Y)
-		dist := math.Hypot(dx, dy)
+	// Fast dot-product FOV pre-cull avoids math.Sqrt and math.Atan2 for out-of-cone objects.
+	cosH, sinH := math.Cos(self.Heading), math.Sin(self.Heading)
+	maxFOV := eyeAngle + halfEyeCone
+	hasFOVCull := maxFOV < math.Pi-1e-6
+	var cosMaxFOV, cosMaxFOVSq float64
+	if hasFOVCull {
+		cosMaxFOV = math.Cos(maxFOV)
+		cosMaxFOVSq = cosMaxFOV * cosMaxFOV
+	}
+	inMaxFOV := func(dx, dy, d2 float64) bool {
+		if d2 <= 1e-18 {
+			return true
+		}
+		fwd := dx*cosH + dy*sinH
+		if cosMaxFOV >= 0 {
+			return fwd >= -1e-9 && fwd*fwd >= d2*cosMaxFOVSq-1e-12
+		}
+		return fwd >= 0 || fwd*fwd <= d2*cosMaxFOVSq+1e-12
+	}
+
+	// 1. Project large terrain features (rocks & cover canopies) first so closer walls tighten
+	//    bestDist[sec] early and prune line-of-sight checks for occluded food and organisms behind them.
+	secHalf := halfEyeCone * 0.5
+	secCenters := [world.NumVisionSectors]float64{
+		wrapAngle(-eyeAngle - secHalf),
+		wrapAngle(-eyeAngle + secHalf),
+		wrapAngle(eyeAngle - secHalf),
+		wrapAngle(eyeAngle + secHalf),
+	}
+	projectOneZone := func(z *world.Zone, r, g, b float64) {
+		zdx, zdy := e.world.Delta(self.X, self.Y, z.X, z.Y)
+		centerDistSq := zdx*zdx + zdy*zdy
+		maxBound := queryRange + z.BoundingRadius()
+		if centerDistSq > maxBound*maxBound {
+			return
+		}
+
+		var edgeDist, rel, angSpan float64
+		if !z.IsCapsule() {
+			centerDist := math.Sqrt(centerDistSq)
+			if centerDist < z.Radius*zoneInnerSkipFrac {
+				return
+			}
+			edgeDist = math.Max(0, centerDist-z.Radius)
+			if edgeDist > queryRange || edgeDist >= maxBestDist {
+				return
+			}
+			rel = wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
+			angSpan = math.Asin(math.Min(1.0, z.Radius/centerDist))
+		} else {
+			// Capsule ridge: compute closest surface distance and angular silhouette spanning both rounded end-caps.
+			ax, ay := z.UnitAxis()
+			proj := max(-z.HalfLen, min(z.HalfLen, (-zdx)*ax+(-zdy)*ay))
+			px, py := zdx+ax*proj, zdy+ay*proj
+			distP := math.Sqrt(px*px + py*py)
+			edgeDist = math.Max(0, distP-z.Radius)
+			if edgeDist > queryRange || edgeDist >= maxBestDist {
+				return
+			}
+			relP := wrapAngle(math.Atan2(py, px) - self.Heading)
+			capSpan := func(vx, vy float64) (dAng, halfSpan float64) {
+				d := math.Sqrt(vx*vx + vy*vy)
+				dAng = wrapAngle(math.Atan2(vy, vx) - self.Heading - relP)
+				halfSpan = math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, d)))
+				return dAng, halfSpan
+			}
+			dA, spanA := capSpan(zdx-ax*z.HalfLen, zdy-ay*z.HalfLen)
+			dB, spanB := capSpan(zdx+ax*z.HalfLen, zdy+ay*z.HalfLen)
+			spanP := math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, distP)))
+			lo := min(dA-spanA, min(dB-spanB, -spanP))
+			hi := max(dA+spanA, max(dB+spanB, spanP))
+			rel = wrapAngle(relP + 0.5*(lo+hi))
+			angSpan = math.Min(math.Pi, 0.5*(hi-lo))
+		}
+
+		zoneInBino := binoHalf > 0 && math.Abs(rel) <= angSpan+binoHalf
+		for sec := 0; sec < world.NumVisionSectors; sec++ {
+			if math.Abs(wrapAngle(secCenters[sec]-rel)) <= angSpan+secHalf {
+				secRange := maxRange
+				if zoneInBino && math.Abs(secCenters[sec]) <= secHalf+binoHalf {
+					secRange = binoRange
+				}
+				recordHit(sec, edgeDist, secRange, r, g, b)
+			}
+		}
+	}
+
+	if len(e.world.Obstacles) > 0 {
+		if mask, ok := e.world.QueryObstacleMaskInRange(self.X, self.Y, queryRange); ok {
+			for mask != 0 {
+				idx := bits.TrailingZeros64(mask)
+				mask &= mask - 1
+				projectOneZone(&e.world.Obstacles[idx], rockColorR, rockColorG, rockColorB)
+			}
+		} else {
+			for i := range e.world.Obstacles {
+				projectOneZone(&e.world.Obstacles[i], rockColorR, rockColorG, rockColorB)
+			}
+		}
+	}
+	if len(e.world.SafeZones) > 0 {
+		if mask, ok := e.world.QuerySafeZoneMaskInRange(self.X, self.Y, queryRange); ok {
+			for mask != 0 {
+				idx := bits.TrailingZeros64(mask)
+				mask &= mask - 1
+				projectOneZone(&e.world.SafeZones[idx], coverColorR, coverColorG, coverColorB)
+			}
+		} else {
+			for i := range e.world.SafeZones {
+				projectOneZone(&e.world.SafeZones[i], coverColorR, coverColorG, coverColorB)
+			}
+		}
+	}
+
+	// 2. Plants and corpses (line of sight blocked by rocks and cover boundaries).
+	e.world.VisitFoodIndexInRange(self.X, self.Y, queryRange, func(_ int, f world.Food, dx, dy, d2 float64) {
+		if d2 >= maxBestDistSq {
+			return
+		}
+		if hasFOVCull && !inMaxFOV(dx, dy, d2) {
+			return
+		}
+		dist := math.Sqrt(d2)
 		rel := wrapAngle(math.Atan2(dy, dx) - self.Heading)
 		secL, secR, effRange := classifyAngle(rel)
 		if (secL < 0 && secR < 0) || dist > effRange {
@@ -214,7 +351,7 @@ func (e *Engine) senseCompoundEye(
 		}
 	})
 
-	// 2. Other living organisms (heritable cuticle RGB reflectance; larger bodies extend closer).
+	// 3. Other living organisms (heritable cuticle RGB reflectance; larger bodies extend closer).
 	orgQueryRange := queryRange + organism.BaseBodyRadius*4.0
 	orgQueryRangeSq := orgQueryRange * orgQueryRange
 	e.orgGrid.VisitRange(self.X, self.Y, orgQueryRange, func(otherIdx int) {
@@ -230,8 +367,16 @@ func (e *Engine) senseCompoundEye(
 		if d2 > orgQueryRangeSq {
 			return
 		}
+		otherRad := other.Radius()
+		lim := maxBestDist + otherRad
+		if d2 >= lim*lim {
+			return
+		}
+		if hasFOVCull && !inMaxFOV(dx, dy, d2) {
+			return
+		}
 		dist := math.Sqrt(d2)
-		edgeDist := math.Max(0, dist-other.Radius())
+		edgeDist := math.Max(0, dist-otherRad)
 		rel := wrapAngle(math.Atan2(dy, dx) - self.Heading)
 		secL, secR, effRange := classifyAngle(rel)
 		if (secL < 0 && secR < 0) || edgeDist > effRange {
@@ -252,76 +397,6 @@ func (e *Engine) senseCompoundEye(
 			recordHit(secR, edgeDist, effRange, r, g, b)
 		}
 	})
-
-	// 3. Large terrain features: cover canopies and rock barriers.
-	secHalf := halfEyeCone * 0.5
-	secCenters := [world.NumVisionSectors]float64{
-		wrapAngle(-eyeAngle - secHalf),
-		wrapAngle(-eyeAngle + secHalf),
-		wrapAngle(eyeAngle - secHalf),
-		wrapAngle(eyeAngle + secHalf),
-	}
-	projectZones := func(zones []world.Zone, r, g, b float64) {
-		for _, z := range zones {
-			zdx, zdy := e.world.Delta(self.X, self.Y, z.X, z.Y)
-			boundDist := math.Hypot(zdx, zdy) - z.BoundingRadius()
-			if boundDist > queryRange {
-				continue
-			}
-
-			var edgeDist, rel, angSpan float64
-			if !z.IsCapsule() {
-				centerDist := math.Hypot(zdx, zdy)
-				if centerDist < z.Radius*zoneInnerSkipFrac {
-					continue
-				}
-				edgeDist = math.Max(0, centerDist-z.Radius)
-				if edgeDist > queryRange {
-					continue
-				}
-				rel = wrapAngle(math.Atan2(zdy, zdx) - self.Heading)
-				angSpan = math.Asin(math.Min(1.0, z.Radius/centerDist))
-			} else {
-				// Capsule ridge: compute closest surface distance and angular silhouette spanning both rounded end-caps.
-				ax, ay := z.UnitAxis()
-				proj := max(-z.HalfLen, min(z.HalfLen, (-zdx)*ax+(-zdy)*ay))
-				px, py := zdx+ax*proj, zdy+ay*proj
-				distP := math.Hypot(px, py)
-				edgeDist = math.Max(0, distP-z.Radius)
-				if edgeDist > queryRange {
-					continue
-				}
-				relP := wrapAngle(math.Atan2(py, px) - self.Heading)
-				capSpan := func(vx, vy float64) (dAng, halfSpan float64) {
-					d := math.Hypot(vx, vy)
-					dAng = wrapAngle(math.Atan2(vy, vx) - self.Heading - relP)
-					halfSpan = math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, d)))
-					return dAng, halfSpan
-				}
-				dA, spanA := capSpan(zdx-ax*z.HalfLen, zdy-ay*z.HalfLen)
-				dB, spanB := capSpan(zdx+ax*z.HalfLen, zdy+ay*z.HalfLen)
-				spanP := math.Asin(math.Min(1.0, z.Radius/math.Max(z.Radius, distP)))
-				lo := min(dA-spanA, min(dB-spanB, -spanP))
-				hi := max(dA+spanA, max(dB+spanB, spanP))
-				rel = wrapAngle(relP + 0.5*(lo+hi))
-				angSpan = math.Min(math.Pi, 0.5*(hi-lo))
-			}
-
-			zoneInBino := binoHalf > 0 && math.Abs(rel) <= angSpan+binoHalf
-			for sec := 0; sec < world.NumVisionSectors; sec++ {
-				if math.Abs(wrapAngle(secCenters[sec]-rel)) <= angSpan+secHalf {
-					secRange := maxRange
-					if zoneInBino && math.Abs(secCenters[sec]) <= secHalf+binoHalf {
-						secRange = binoRange
-					}
-					recordHit(sec, edgeDist, secRange, r, g, b)
-				}
-			}
-		}
-	}
-
-	projectZones(e.world.Obstacles, rockColorR, rockColorG, rockColorB)
-	projectZones(e.world.SafeZones, coverColorR, coverColorG, coverColorB)
 
 	return eyeR, eyeG, eyeB
 }

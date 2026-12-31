@@ -61,16 +61,26 @@ type SpeciesStats struct {
 	DeathsByCause   DeathBreakdown `json:"deaths_by_cause"`
 }
 
-// LineageOrigin captures how and why a lineage was founded.
+// MigrationHop records one device/environment stop in a lineage's evolutionary journey.
+type MigrationHop struct {
+	Device       string `json:"device"`
+	Environment  string `json:"environment"`
+	ArrivedTick  uint64 `json:"arrived_tick"`
+	DepartedTick uint64 `json:"departed_tick,omitempty"`
+	Generation   uint32 `json:"generation,omitempty"`
+}
+
+// LineageOrigin captures how and why a lineage was founded, plus any cross-device migration history.
 type LineageOrigin struct {
-	Origin          string  `json:"origin,omitempty"`            // "seed" (tick 0 starter) or "fork" (speciated branch)
-	ParentLineageID uint64  `json:"parent_lineage_id,omitempty"` // Prior lineage ID before forking
-	FoundedTick     uint64  `json:"founded_tick,omitempty"`      // Tick when this lineage started or forked
-	Trigger         string  `json:"trigger,omitempty"`           // "diet" or "traits"
-	DietDistance    float64 `json:"diet_distance,omitempty"`     // L1 diet distance vs parent founder at fork
-	GenomeDistance  float64 `json:"genome_distance,omitempty"`   // Combined genome distance vs parent founder at fork
-	Reason          string  `json:"reason,omitempty"`            // Compact cause tag, e.g. "Diet +P" or "Size + · Optics"
-	Detail          string  `json:"detail,omitempty"`            // Human-readable founder diff explaining the fork
+	Origin          string         `json:"origin,omitempty"`            // "seed" (tick 0 starter), "fork" (speciated branch), or "migrant" (arrived from peer)
+	ParentLineageID uint64         `json:"parent_lineage_id,omitempty"` // Prior lineage ID before forking
+	FoundedTick     uint64         `json:"founded_tick,omitempty"`      // Tick when this lineage started, forked, or arrived
+	Trigger         string         `json:"trigger,omitempty"`           // "diet", "traits", or "migration"
+	DietDistance    float64        `json:"diet_distance,omitempty"`     // L1 diet distance vs parent founder at fork
+	GenomeDistance  float64        `json:"genome_distance,omitempty"`   // Combined genome distance vs parent founder at fork
+	Reason          string         `json:"reason,omitempty"`            // Compact cause tag, e.g. "Diet +P" or "From pi0 (twilight)"
+	Detail          string         `json:"detail,omitempty"`            // Human-readable founder diff or migration trail
+	MigrationPath   []MigrationHop `json:"migration_path,omitempty"`    // Ordered list of devices/environments this lineage evolved through
 }
 
 // EstablishedFork records a forked lineage once it has survived beyond a transient 1-off mutant.
@@ -138,6 +148,7 @@ type Stats struct {
 	DistinctLineages int            `json:"distinct_lineages"`
 	SeedLineages     int            `json:"seed_lineages"`
 	ForkedLineages   int            `json:"forked_lineages"`
+	MigrantLineages  int            `json:"migrant_lineages,omitempty"`
 	OldestAge        uint64         `json:"oldest_age"`
 	Species          []SpeciesStats `json:"species"`
 	TopLineages      []LineageStats `json:"top_lineages"`
@@ -323,10 +334,18 @@ func ComputeStats(
 
 	seedLineages := 0
 	forkedLineages := 0
+	migrantLineages := 0
 	for id := range byLineage {
-		if origins != nil && origins[id].Origin == "fork" {
+		origin := ""
+		if origins != nil {
+			origin = origins[id].Origin
+		}
+		switch origin {
+		case "fork":
 			forkedLineages++
-		} else {
+		case "migrant":
+			migrantLineages++
+		default:
 			seedLineages++
 		}
 	}
@@ -343,6 +362,7 @@ func ComputeStats(
 		DistinctLineages: len(byLineage),
 		SeedLineages:     seedLineages,
 		ForkedLineages:   forkedLineages,
+		MigrantLineages:  migrantLineages,
 		OldestAge:        global.oldestAge,
 		Species:          make([]SpeciesStats, numNiches),
 	}

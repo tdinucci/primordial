@@ -10,10 +10,10 @@ import (
 	"github.com/tdinucci/primordial/internal/genetics"
 )
 
-// Raw physical sensory input channel indices (23 total).
+// Raw physical sensory input channel indices (28 total).
 // Nothing is pre-classified as "food", "cover", or "predator" — the brain only receives
 // raw compound-eye light (R/G/B across 4 sectors: 2 per eye, dimmed by night/shade),
-// left/right antennae chemicals (A..D), and 3 body sensations.
+// left/right antennae chemicals (A..E), energy, felt temperature, and 4-quadrant directional pain.
 const (
 	InputEyeRedStart   = 0 // 4 sectors (L-outer, L-inner, R-inner, R-outer): red light intensity
 	InputEyeGreenStart = 4 // 4 sectors (L-outer, L-inner, R-inner, R-outer): green light intensity
@@ -27,14 +27,16 @@ const (
 	InputChemCRight = 17 // Right antenna: chemical C
 	InputChemDLeft  = 18 // Left antenna: chemical D (passive body odor 2)
 	InputChemDRight = 19 // Right antenna: chemical D
+	InputChemELeft  = 20 // Left antenna: chemical E (damp subterranean earth/burrow volatiles)
+	InputChemERight = 21 // Right antenna: chemical E
 
-	InputEnergy         = 20 // Internal energy reserve [0..1]
-	InputTemperature    = 21 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
-	InputPainFrontLeft  = 22 // Acute nociception [0..1]: front-left body quadrant
-	InputPainFrontRight = 23 // Acute nociception [0..1]: front-right body quadrant
-	InputPainRearLeft   = 24 // Acute nociception [0..1]: rear-left body quadrant
-	InputPainRearRight  = 25 // Acute nociception [0..1]: rear-right body quadrant
-	NumInputs           = 26
+	InputEnergy         = 22 // Internal energy reserve [0..1]
+	InputTemperature    = 23 // Felt ambient temperature [-1..+1] (warmer in cover/clusters)
+	InputPainFrontLeft  = 24 // Acute nociception [0..1]: front-left body quadrant
+	InputPainFrontRight = 25 // Acute nociception [0..1]: front-right body quadrant
+	InputPainRearLeft   = 26 // Acute nociception [0..1]: rear-left body quadrant
+	InputPainRearRight  = 27 // Acute nociception [0..1]: rear-right body quadrant
+	NumInputs           = 28
 )
 
 // Body quadrant indices for directional nociception (matching InputPainFrontLeft..InputPainRearRight).
@@ -54,7 +56,7 @@ const (
 	NumOutputs = 3
 )
 
-// InputNames gives plain-English labels for the 23 raw physical sensory channels.
+// InputNames gives plain-English labels for the 28 raw physical sensory channels.
 var InputNames = [NumInputs]string{
 	"Eye Red L-outer", "Eye Red L-inner", "Eye Red R-inner", "Eye Red R-outer",
 	"Eye Green L-outer", "Eye Green L-inner", "Eye Green R-inner", "Eye Green R-outer",
@@ -63,6 +65,7 @@ var InputNames = [NumInputs]string{
 	"Antenna L Chem B", "Antenna R Chem B",
 	"Antenna L Chem C", "Antenna R Chem C",
 	"Antenna L Chem D", "Antenna R Chem D",
+	"Antenna L Chem E", "Antenna R Chem E",
 	"Energy", "Temperature",
 	"Pain Front-L", "Pain Front-R", "Pain Rear-L", "Pain Rear-R",
 }
@@ -89,7 +92,7 @@ const (
 	ShelterMetabolismFactor     = 0.55 // Moving inside cover calms baseline metabolism by 45%
 	ShelterRestMetabolismFactor = 0.20 // Resting motionless deep inside a burrow calms baseline metabolism by 80% (torpor)
 	CoverColdShieldMax          = 0.85 // Underground burrow shields 85% of ambient cold
-	ColdExposureCostMax         = 0.040
+	ColdExposureCostMax         = 0.060
 	ColdSpeedPenalty            = 0.25 // Ectotherm chill: exposed freezing cold slows movement by up to 25%
 	ColdStressStart             = 0.18 // Ambient cold in [0, 1] below which exposed chill stress is 0
 	NightLightFloor             = 0.25 // Faint moonlight/starlight floor at midnight (25% visual range)
@@ -104,11 +107,11 @@ const (
 	// Digestion and mandible combat.
 	DietZeroFloor          = 0.05 // Smooth zero-start floor for digestion & bite power
 	BiteMinEffort          = 0.05
-	BiteCooldownTicks      = 30
-	BiteWhiffCooldownTicks = 10
+	BiteCooldownTicks      = 24
+	BiteWhiffCooldownTicks = 0     // Empty-air grazing/chomping pays energy without locking out prey contact
 	BiteEnergyCost         = 0.10
-	BiteWhiffCostFrac      = 0.25
-	GrazeBiteEnergyCost    = 0.006 // Base mouth/jaw muscular cost per tick at effort=1.0, BodySize=1.0
+	BiteWhiffCostFrac      = 0.03  // Per-tick empty-air jaw burn (~same average drain as 0.25 every 10t)
+	GrazeBiteEnergyCost    = 0.002 // Base mouth/jaw muscular cost per tick at effort=1.0, BodySize=1.0
 )
 
 // Niche is a derived ecological label computed purely from an organism's continuous diet genes.
@@ -196,10 +199,11 @@ type Organism struct {
 	MaxBioAge      float64 // Lifetime metabolic wear budget scaled by BodySize
 	AttackCooldown uint16
 
-	FoodEaten  uint32
-	Offspring  uint32
-	Alive      bool
-	DeathCause DeathCause
+	FoodEaten        uint32
+	Offspring        uint32
+	Alive            bool
+	DeathCause       DeathCause
+	KillBiomassTaken float64 // Structural biomass already torn off on a lethal bite (deducted from dropped carcass)
 
 	Genome genetics.Genome
 	Brain  *brain.Brain

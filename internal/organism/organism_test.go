@@ -146,14 +146,18 @@ func TestSmoothGradientsAndConvexSpeedCost(t *testing.T) {
 	if oLow.BiteDamage() <= 0 {
 		t.Fatalf("expected physical BiteDamage > 0 even at Carnivory<=DietZeroFloor, got %v", oLow.BiteDamage())
 	}
-	// All three diet axes share the exact same efficiency curve at equal weight.
+	// Animal-tissue digestion (Carrion/Meat) shares the concave flesh curve, while fibrous
+	// plant cellulose requires mildly convex specialization (all strictly < 1.0).
 	gSym := testGenome()
 	gSym.Herbivory, gSym.Carrion, gSym.Carnivory = 1.0/3.0, 1.0/3.0, 1.0/3.0
 	oSym := New(2, 0, 2, 0, 0, 0, 0, 100, 200, gSym)
-	if math.Abs(oSym.PlantEfficiency()-oSym.CorpseEfficiency()) > 1e-12 ||
-		math.Abs(oSym.PlantEfficiency()-oSym.MeatEfficiency()) > 1e-12 {
-		t.Fatalf("expected symmetric H/C/P efficiency curve, got H=%v C=%v P=%v",
-			oSym.PlantEfficiency(), oSym.CorpseEfficiency(), oSym.MeatEfficiency())
+	if math.Abs(oSym.CorpseEfficiency()-oSym.MeatEfficiency()) > 1e-12 {
+		t.Fatalf("expected shared animal-tissue curve for C/P, got C=%v P=%v",
+			oSym.CorpseEfficiency(), oSym.MeatEfficiency())
+	}
+	if oSym.PlantEfficiency() >= oSym.MeatEfficiency() {
+		t.Fatalf("expected convex cellulose PlantEfficiency (%v) < concave MeatEfficiency (%v) at generalist 1/3 diet",
+			oSym.PlantEfficiency(), oSym.MeatEfficiency())
 	}
 }
 
@@ -532,8 +536,9 @@ func TestArmorTradeOffsAndScaledBiteCost(t *testing.T) {
 		t.Fatalf("expected heavy armor resting basal burn (%.5f) > soft resting burn (%.5f)", armRestBurn, softRestBurn)
 	}
 
-	// 4. Bite energy cost scales with physical JawPower (not diet) so light grazing mouths pay far less than heavy apex jaws.
+	// 4. Bite energy cost scales with total physical bite power so light grazing mouths pay far less than heavy apex jaws.
 	lightG := testGenome()
+	lightG.Herbivory, lightG.Carrion, lightG.Carnivory = 1.0, 0.0, 0.0
 	lightG.JawPower = 0.0
 	apexG := testGenome()
 	apexG.JawPower = 1.0
@@ -737,5 +742,50 @@ func TestBodySizeLocomotionAllometry(t *testing.T) {
 	}
 	if math.Abs(giantCover.Speed-giantOpen.Speed) > 1e-6 {
 		t.Fatalf("expected giant speed inside cave (%.4f) == open speed (%.4f)", giantCover.Speed, giantOpen.Speed)
+	}
+}
+
+// Verifies burrow torpor calms sensory (eye/smell) and neural upkeep alongside basal metabolism,
+// so complex-brained, wide-eyed organisms are not penalized when hibernating inside cover.
+func TestBurrowTorporDepressesSensoryAndNeuralUpkeep(t *testing.T) {
+	makeOrg := func(vision, smell float64, hidden int) *Organism {
+		g := testGenome()
+		g.VisionAngle = vision
+		g.SmellGain = smell
+		g.NeuronCount = NumInputs + NumOutputs + hidden
+		g.Biases = make([]float64, g.NeuronCount)
+		g.Connections = nil
+		for h := 0; h < hidden; h++ {
+			hn := NumInputs + NumOutputs + h
+			g.Connections = append(g.Connections,
+				genetics.GeneConnection{From: InputEnergy, To: hn, Weight: 1.0},
+				genetics.GeneConnection{From: hn, To: NumInputs + OutputTurn, Weight: 0.5},
+			)
+		}
+		return New(1, 0, 1, 0, 50, 50, 0, 200, 280, g)
+	}
+
+	minimal := makeOrg(0.0, 0.0, 0)
+	complexOrg := makeOrg(genetics.MaxVisionAngle, genetics.MaxSmellGain, 6)
+
+	openEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.70, CoverFactor: 0.0}
+	coverEnv := Environment{MaxSpeed: 2.0, Daylight: 1.0, AmbientCold: 0.70, CoverFactor: 1.0}
+
+	openExtra := complexOrg.tickEnergyCost(0.0, openEnv) - minimal.tickEnergyCost(0.0, openEnv)
+	torporExtra := complexOrg.tickEnergyCost(0.0, coverEnv) - minimal.tickEnergyCost(0.0, coverEnv)
+	movingCoverExtra := complexOrg.tickEnergyCost(1.0, coverEnv) - minimal.tickEnergyCost(1.0, coverEnv)
+
+	if openExtra <= 0.01 {
+		t.Fatalf("expected substantial exposed sensory+neural upkeep delta, got %.5f", openExtra)
+	}
+	wantTorporRatio := ShelterRestMetabolismFactor
+	gotRatio := torporExtra / openExtra
+	if math.Abs(gotRatio-wantTorporRatio) > 1e-6 {
+		t.Fatalf("expected resting burrow torpor to scale sensory+neural upkeep by %.2f, got %.4f (open=%.5f torpor=%.5f)",
+			wantTorporRatio, gotRatio, openExtra, torporExtra)
+	}
+	if math.Abs(movingCoverExtra/openExtra-ShelterMetabolismFactor) > 1e-6 {
+		t.Fatalf("expected moving in cover to scale sensory+neural upkeep by %.2f, got %.4f",
+			ShelterMetabolismFactor, movingCoverExtra/openExtra)
 	}
 }

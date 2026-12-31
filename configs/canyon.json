@@ -2,23 +2,23 @@
   "experiment_id": "canyon-maze",
   "seed": 42,
   "world": {
-    "width": 520,
-    "height": 320,
+    "width": 420,
+    "height": 260,
     "food_density": 0.13,
     "food_regrowth_rate": 0.0030,
-    "food_zone_count": 6,
-    "safe_zone_count": 28,
-    "obstacle_count": 40,
+    "food_zone_count": 5,
+    "safe_zone_count": 20,
+    "obstacle_count": 28,
     "ridge_share": 0.65
   },
   "population": {
-    "initial_size": 800
+    "initial_size": 520
   },
   "evolution": {
     "mutation_rate": 0.02
   },
   "brain": {
-    "initial_neurons": 29,
+    "initial_neurons": 31,
     "recurrent_connections": true,
     "plasticity_enabled": true
   },

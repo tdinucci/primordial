@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	stateFormatVersion    = 23
-	minSupportedFormatVer = 23
+	stateFormatVersion    = 24
+	minSupportedFormatVer = 24
 	loadTempPRNGSeed      = 1
 	stateFileMode         = 0o644
 )

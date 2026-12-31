@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/tdinucci/primordial/internal/evolution"
 	"github.com/tdinucci/primordial/internal/experiment"
@@ -45,7 +47,7 @@ const (
 	autumnEndPhase           = 0.75
 	seasonWavePhaseShift     = 0.125 // Aligns peak warmth/growth to mid-Summer (0.375) and deepest cold to mid-Winter (0.875)
 	summerGrowthBonus        = 0.45  // Peak Summer growth = 1.45x
-	winterGrowthDrop         = 0.70  // Deep Winter growth = 0.30x (true lean Winter rewarding burrow torpor, huddling & frozen-carcass scavenging)
+	winterGrowthDrop         = 0.85  // Deep Winter growth = 0.15x (true lean Winter rewarding burrow torpor, huddling & frozen-carcass scavenging)
 	seasonChillWeight        = 0.65  // Seasonal share of ambientCold (Winter noon ~0.65)
 	nightChillWeight         = 0.35  // Diurnal share of ambientCold (Summer midnight ~0.35)
 
@@ -53,7 +55,7 @@ const (
 	// Low resting odor (scentDepositBase) vs. strong motion trail (scentDepositSpeedScale)
 	// lets motionless prey behind obstacles fade from smell as well as sight ("freeze-stealth"),
 	// rewarding recurrent tracking in predators and state-holding in prey.
-	scentDepositBase         = 0.005
+	scentDepositBase         = 0.012
 	scentDepositSpeedScale   = 0.055
 	coverScentMuffleFrac     = 0.85          // Deep inside cover muffles emitted scent by 85%
 	clusterWarmthRadius      = 8.0           // Close-proximity radius for social clustering warmth
@@ -112,9 +114,18 @@ type lineageFounder struct {
 	Trigger         string  `json:"trigger,omitempty"`
 	DietDistance    float64 `json:"diet_distance,omitempty"`
 	GenomeDistance  float64 `json:"genome_distance,omitempty"`
-	Reason          string  `json:"reason,omitempty"`
-	Detail          string  `json:"detail,omitempty"`
-	Established     bool    `json:"established,omitempty"`
+	Reason          string                   `json:"reason,omitempty"`
+	Detail          string                   `json:"detail,omitempty"`
+	Established     bool                     `json:"established,omitempty"`
+	MigrationPath   []evolution.MigrationHop `json:"migration_path,omitempty"`
+}
+
+type orgSense struct {
+	inputs        [organism.NumInputs]float64
+	coverFactor   float64
+	clusterWarmth float64
+	localCold     float64
+	decayScent    float64
 }
 
 // Engine is the deterministic artificial-life simulation engine.
@@ -127,12 +138,14 @@ type Engine struct {
 	organisms    []*organism.Organism
 	newborns     []*organism.Organism
 	tickOrder    []int
+	senseBuf     []orgSense
 	pushX        []float64
 	pushY        []float64
 	maxOrgRadius float64
 
 	tick            uint64
 	nextOrgID       uint64
+	nodeName        string
 	nicheCounters   [numNiches]evolution.NicheCounters
 	lineageFounders map[uint64]lineageFounder
 	recentForks     []evolution.EstablishedFork
@@ -344,12 +357,64 @@ func (e *Engine) Step() {
 	_, _, daylight, isNight, _, seasonPhase, seasonGrowth, ambientCold := e.dayAndSeason()
 	visDaylight := e.visionDaylight(daylight)
 
-	// 1. Rebuild organism spatial index.
+	// 1. Ensure static zone spatial index and rebuild organism spatial index before parallel sensing.
+	e.world.EnsureZoneIndex()
 	e.rebuildOrganismGrid()
 
-	// 2. Sense, think, move, forage/hunt, learn, and reproduce in a deterministically shuffled order
-	//    so older organisms do not get permanent first-strike priority over younger ones.
+	// 2a. Parallel read-only sensing phase: every living organism perceives the start-of-tick
+	//     world independently into its own senseBuf slot (deterministic and race-free).
 	n := len(e.organisms)
+	if cap(e.senseBuf) < n {
+		e.senseBuf = make([]orgSense, n)
+	} else {
+		e.senseBuf = e.senseBuf[:n]
+	}
+	senseChunk := func(start, end int) {
+		for i := start; i < end; i++ {
+			o := e.organisms[i]
+			if !o.Alive {
+				continue
+			}
+			coverFactor := e.world.CoverFactor(o.X, o.Y)
+			clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
+			localCold := e.world.LocalAmbientCold(ambientCold, o.Y)
+			decayScent := e.world.ChemicalAt(world.ChemDecay, o.X, o.Y)
+			e.senseBuf[i] = orgSense{
+				inputs:        e.buildInputs(i, o, visionRange, visDaylight, seasonPhase, localCold, coverFactor, clusterWarmth),
+				coverFactor:   coverFactor,
+				clusterWarmth: clusterWarmth,
+				localCold:     localCold,
+				decayScent:    decayScent,
+			}
+		}
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 1 && n >= 32 {
+		if workers > n {
+			workers = n
+		}
+		chunkSize := (n + workers - 1) / workers
+		var wg sync.WaitGroup
+		for w := 1; w < workers; w++ {
+			start := w * chunkSize
+			if start >= n {
+				break
+			}
+			end := min(n, start+chunkSize)
+			wg.Add(1)
+			go func(s, en int) {
+				defer wg.Done()
+				senseChunk(s, en)
+			}(start, end)
+		}
+		senseChunk(0, min(n, chunkSize))
+		wg.Wait()
+	} else {
+		senseChunk(0, n)
+	}
+
+	// 2b. Think, move, forage/hunt, learn, and reproduce in a deterministically shuffled order
+	//     so older organisms do not get permanent first-strike priority over younger ones.
 	if cap(e.tickOrder) < n {
 		e.tickOrder = make([]int, n)
 	} else {
@@ -369,20 +434,15 @@ func (e *Engine) Step() {
 		if !o.Alive {
 			continue
 		}
+		sb := &e.senseBuf[i]
 
-		coverFactor := e.world.CoverFactor(o.X, o.Y)
-		clusterWarmth := e.clusterWarmthAt(i, o.X, o.Y)
-		localCold := e.world.LocalAmbientCold(ambientCold, o.Y)
-		decayScent := e.world.ChemicalAt(world.ChemDecay, o.X, o.Y)
-		inputs := e.buildInputs(i, o, visionRange, visDaylight, seasonPhase, localCold, coverFactor, clusterWarmth)
-
-		dx, dy := o.Step(inputs, organism.Environment{
+		dx, dy := o.Step(sb.inputs, organism.Environment{
 			MaxSpeed:      maxSpeed,
 			Daylight:      visDaylight,
-			AmbientCold:   localCold,
-			CoverFactor:   coverFactor,
-			ClusterWarmth: clusterWarmth,
-			DecayScent:    decayScent,
+			AmbientCold:   sb.localCold,
+			CoverFactor:   sb.coverFactor,
+			ClusterWarmth: sb.clusterWarmth,
+			DecayScent:    sb.decayScent,
 		})
 		nx, ny := e.world.Wrap(o.X+dx, o.Y+dy)
 		var hitRock bool
@@ -551,7 +611,11 @@ func (e *Engine) nearestEdibleFoodInCone(o *organism.Organism) (bestIdx int, bes
 		var eff, density float64
 		if f.Corpse {
 			decay := f.DecayProgress()
-			eff = freshMeatEff*(1.0-decay) + corpseEff*decay
+			// Predators digest fresh kills well, while bacterial spoilage rapidly reduces fresh-meat yield.
+			// Scavengers' acidic guts digest carcasses across all stages (0.60x fresh -> 1.00x ripened carrion).
+			freshWeight := (1.0 - decay) * (1.0 - decay)
+			carrionWeight := 0.60 + 0.40*decay
+			eff = math.Min(0.95, freshMeatEff*freshWeight+corpseEff*carrionWeight)
 			density = 1.0
 		} else {
 			eff = plantEff
@@ -586,7 +650,9 @@ func (e *Engine) consumeFoodBite(o *organism.Organism, idx int, eff, density, ef
 		size = 1.0
 	}
 	biteScale := math.Min(1.0, eff/forageEfficiencyRamp)
-	maxRaw := math.Min(mouthVolumeBase*density*size*biteScale*effort, room/eff)
+	// Concave grazing effort (sqrt) lets gentle nibbles gather soft foliage/carrion efficiently
+	// without requiring full-force combat jaw effort.
+	maxRaw := math.Min(mouthVolumeBase*density*size*biteScale*math.Sqrt(effort), room/eff)
 	if raw := e.world.ConsumeFoodAmount(idx, maxRaw); raw > 0 {
 		o.Feed(raw * eff)
 		return true
@@ -620,8 +686,9 @@ func (e *Engine) handlePredation(selfIdx int, o *organism.Organism) {
 
 // strikePrey delivers a physical bite to a living organism. Any drained reserve is digested
 // according to the attacker's MeatEfficiency (0 for pure herbivores, who still inflict real
-// defensive damage and Pain). On a lethal bite, 100% of the victim's conserved structural
-// biomass drops as a fresh carcass, giving kills natural handling time via active biting.
+// defensive damage and Pain). On a lethal bite by an organism with MeatEfficiency > 0, a
+// conserved structural tissue chunk (PredationKillBiomass) is consumed immediately and
+// deducted from the dropped carcass so total tissue energy stays strictly conserved.
 func (e *Engine) strikePrey(o *organism.Organism, targetIdx int, effort float64) {
 	o.PayBiteCost(effort)
 	if !o.Alive {
@@ -631,9 +698,16 @@ func (e *Engine) strikePrey(o *organism.Organism, targetIdx int, effort float64)
 	damage := o.BiteDamage() * effort
 	dx, dy := e.world.Delta(target.X, target.Y, o.X, o.Y)
 	relAngle := wrapAngle(math.Atan2(dy, dx) - target.Heading)
-	_, drained := target.TakeBiteDamage(damage, relAngle)
+	killed, drained := target.TakeBiteDamage(damage, relAngle)
 
-	gain := drained * biteDrainYieldFrac * o.MeatEfficiency()
+	meatEff := o.MeatEfficiency()
+	rawIntake := drained
+	if killed && meatEff > 0 {
+		killChunk := target.PredationKillBiomass()
+		target.KillBiomassTaken = killChunk
+		rawIntake += killChunk
+	}
+	gain := rawIntake * biteDrainYieldFrac * meatEff
 	o.Feed(gain)
 }
 
@@ -908,6 +982,11 @@ func (f lineageFounder) toOrigin() evolution.LineageOrigin {
 	if detail == "" && origin == "seed" {
 		detail = "Original primordial organism from simulation start"
 	}
+	var pathCopy []evolution.MigrationHop
+	if len(f.MigrationPath) > 0 {
+		pathCopy = make([]evolution.MigrationHop, len(f.MigrationPath))
+		copy(pathCopy, f.MigrationPath)
+	}
 	return evolution.LineageOrigin{
 		Origin:          origin,
 		ParentLineageID: f.ParentLineageID,
@@ -917,6 +996,7 @@ func (f lineageFounder) toOrigin() evolution.LineageOrigin {
 		GenomeDistance:  f.GenomeDistance,
 		Reason:          reason,
 		Detail:          detail,
+		MigrationPath:   pathCopy,
 	}
 }
 
@@ -1119,6 +1199,16 @@ func (e *Engine) maybeForkLineage(child *organism.Organism) {
 		nf.GenomeDistance = gDist
 		nf.Reason = reason
 		nf.Detail = detail
+		if len(f.MigrationPath) > 0 {
+			nf.MigrationPath = append([]evolution.MigrationHop(nil), f.MigrationPath...)
+		} else if e.nodeName != "" {
+			nf.MigrationPath = []evolution.MigrationHop{{
+				Device:      e.nodeName,
+				Environment: e.cfg.ExperimentID,
+				ArrivedTick: f.FoundedTick,
+				Generation:  f.FounderGen,
+			}}
+		}
 		e.lineageFounders[child.ID] = nf
 	}
 }

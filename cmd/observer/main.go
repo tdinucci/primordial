@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tdinucci/primordial/internal/cluster"
 	"github.com/tdinucci/primordial/internal/experiment"
 	"github.com/tdinucci/primordial/internal/persistence"
 	"github.com/tdinucci/primordial/internal/simulation"
@@ -27,8 +31,10 @@ const (
 	defaultWebDir          = "web"
 	defaultRunsDir         = "data/runs"
 	defaultAutoRestart     = true
-	defaultTargetTPS       = 30
-	minTargetTPS           = 1
+	defaultTargetTPS         = 30
+	defaultMigrateEveryYears = 2.0
+	defaultMigrateCount      = 6
+	minTargetTPS             = 1
 	maxTargetTPS           = 240
 	httpReadHeaderTimeout  = 5 * time.Second
 	httpShutdownTimeout    = 3 * time.Second
@@ -43,13 +49,20 @@ const (
 
 type observerState struct {
 	mu               sync.Mutex
+	ctx              context.Context
+	nodeName         string
 	cfg              experiment.Config
 	runsDir          string
 	engine           *simulation.Engine
 	recorder         *persistence.Recorder
+	cluster          *cluster.Node
 	paused           bool
 	autoRestart      bool
 	autoRestartCount int
+	autoTPS          bool
+	cpuPct           float64
+	cpuTempC         float64
+	hasCPUTemp       bool
 	targetTPS        int
 	actualTPS        float64
 }
@@ -92,6 +105,25 @@ func (s *observerState) stepEngineLocked() {
 	case s.recorder != nil && s.recorder.Stagnant():
 		s.autoRestartRunLocked(persistence.TriggerStagnant)
 	}
+
+	// Hardship-driven stochastic migration check (once per simulated day, non-blocking HTTP send).
+	if s.cluster != nil {
+		dayCycle := s.cfg.World.DayCycleTicks
+		seasonCycle := s.cfg.World.SeasonCycleTicks
+		if dayCycle == 0 {
+			dayCycle = 400
+		}
+		if seasonCycle == 0 {
+			seasonCycle = 32000
+		}
+		tick := s.engine.Tick()
+		if tick > 0 && tick%dayCycle == 0 {
+			h := s.engine.Hardship()
+			if ok, count := s.cluster.ShouldMigrate(tick, dayCycle, seasonCycle, h); ok && s.cluster.TryBeginMigration() {
+				go s.runEmigration(count, h, "")
+			}
+		}
+	}
 }
 
 func (s *observerState) autoRestartRunLocked(trigger string) {
@@ -119,6 +151,7 @@ func (s *observerState) autoRestartRunLocked(trigger string) {
 	}
 
 	s.cfg = nextCfg
+	nextEngine.SetNodeName(s.nodeName)
 	s.engine = nextEngine
 	s.autoRestartCount++
 	s.startRecorderLocked(&tweakInfo)
@@ -137,18 +170,23 @@ func formatChanges(changes []persistence.ParamChange) string {
 
 type snapshotResponse struct {
 	simulation.WorldSnapshot
+	NodeID           string  `json:"node_id,omitempty"`
 	Paused           bool    `json:"paused"`
 	AutoRestart      bool    `json:"auto_restart"`
 	AutoRestartCount int     `json:"auto_restart_count"`
+	AutoTPS          bool    `json:"auto_tps"`
+	CPUPct           float64 `json:"cpu_pct"`
+	CPUTempC         float64 `json:"cpu_temp_c,omitempty"`
 	TargetTPS        int     `json:"target_tps"`
 	ActualTPS        float64 `json:"actual_tps"`
 }
 
 type controlRequest struct {
-	Action      string `json:"action"` // play, pause, toggle, step, reset, speed, auto_restart
+	Action      string `json:"action"` // play, pause, toggle, step, reset, speed, auto_restart, auto_tps
 	Steps       int    `json:"steps,omitempty"`
 	TPS         int    `json:"tps,omitempty"`
 	AutoRestart *bool  `json:"auto_restart,omitempty"`
+	AutoTPS     *bool  `json:"auto_tps,omitempty"`
 }
 
 type controlResponse struct {
@@ -156,6 +194,7 @@ type controlResponse struct {
 	Paused           bool    `json:"paused"`
 	AutoRestart      bool    `json:"auto_restart"`
 	AutoRestartCount int     `json:"auto_restart_count"`
+	AutoTPS          bool    `json:"auto_tps"`
 	TargetTPS        int     `json:"target_tps"`
 	ActualTPS        float64 `json:"actual_tps"`
 }
@@ -177,10 +216,20 @@ func main() {
 	runsDir := flag.String("runs-dir", defaultRunsDir, "Directory for automatic run telemetry & checkpoints (empty to disable)")
 	autoRestart := flag.Bool("auto-restart", defaultAutoRestart, "Automatically diagnose, tweak parameters, and restart on extinction or 3-year single-niche stagnation")
 	tps := flag.Int("tps", defaultTargetTPS, "Initial target simulation ticks per second")
+	autoTPS := flag.Bool("auto-tps", defaultAutoTPS, "Automatically scale target TPS based on CPU load and temperature")
+	autoTPSInterval := flag.Duration("auto-tps-interval", defaultAutoTPSInterval, "How often Auto-TPS adjusts target TPS")
+	targetCPU := flag.Float64("target-cpu", defaultTargetCPUPct, "Target CPU utilization percentage for Auto-TPS (±10% deadband)")
+	maxTemp := flag.Float64("max-temp", defaultMaxTempC, "CPU thermal ceiling in °C for Auto-TPS")
 	paused := flag.Bool("paused", false, "Start simulation paused")
+	nodeName := flag.String("node-name", defaultNodeName(), "Device identity used for cluster discovery and lineage migration history")
+	clusterPort := flag.Int("cluster-port", cluster.DefaultClusterPort, "UDP port for zero-config LAN peer discovery/gossip (0 to disable)")
+	peersFlag := flag.String("peers", "", "Optional comma-separated seed peer URLs/host:ports (merged with LAN gossip)")
+	migrateEvery := flag.Float64("migrate-every-years", defaultMigrateEveryYears, "Base mean simulated years between hardship-driven migrations (0 to disable)")
+	migrateCount := flag.Int("migrate-count", defaultMigrateCount, "Base number of organisms per migration wave")
 	flag.Parse()
 
 	initialTPS := clampTPS(*tps)
+	httpPort := parseListenPort(*addr)
 
 	cfg, err := experiment.LoadConfig(*configPath)
 	if err != nil {
@@ -191,15 +240,47 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to initialize simulation: %v", err)
 	}
+	cleanNode := strings.TrimSpace(*nodeName)
+	engine.SetNodeName(cleanNode)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	state := &observerState{
+		ctx:         ctx,
+		nodeName:    cleanNode,
 		cfg:         cfg,
 		runsDir:     *runsDir,
 		engine:      engine,
 		paused:      *paused,
 		autoRestart: *autoRestart,
+		autoTPS:     *autoTPS,
 		targetTPS:   initialTPS,
 	}
+
+	var seedPeers []string
+	for _, raw := range strings.Split(*peersFlag, ",") {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			seedPeers = append(seedPeers, trimmed)
+		}
+	}
+	state.cluster = cluster.NewNode(cluster.Config{
+		NodeName:          cleanNode,
+		Environment:       cfg.ExperimentID,
+		HTTPPort:          httpPort,
+		ClusterPort:       *clusterPort,
+		SeedPeers:         seedPeers,
+		MigrateEveryYears: *migrateEvery,
+		MigrateCount:      *migrateCount,
+	}, func() (string, simulation.HardshipMetrics) {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return state.cfg.ExperimentID, state.engine.Hardship()
+	})
+	if *clusterPort > 0 || len(seedPeers) > 0 {
+		go state.cluster.Run(ctx)
+	}
+
 	state.startRecorderLocked(nil)
 	defer func() {
 		state.mu.Lock()
@@ -209,14 +290,12 @@ func main() {
 		state.mu.Unlock()
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	go runLoop(ctx, state)
+	go runAutoTPSLoop(ctx, state, *autoTPSInterval, *targetCPU, *maxTemp)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "node_id": cleanNode})
 	})
 	mux.HandleFunc("/api/snapshot", state.handleSnapshot)
 	mux.HandleFunc("/api/control", state.handleControl)
@@ -224,13 +303,17 @@ func main() {
 	mux.HandleFunc("/api/dump", state.handleDump)
 	mux.HandleFunc("/api/runs", state.handleRunsList)
 	mux.HandleFunc("/api/runs/detail", state.handleRunDetail)
+	mux.HandleFunc("/api/cluster", state.handleClusterStatus)
+	mux.HandleFunc("/api/cluster/proxy", state.handleClusterProxy)
+	mux.HandleFunc("/api/migrate", state.handleMigrateIn)
+	mux.HandleFunc("/api/migrate/now", state.handleMigrateNow)
 
 	fileServer := http.FileServer(http.Dir(*webDir))
 	mux.Handle("/", noCache(fileServer))
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           withCORS(mux),
 		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
 
@@ -311,11 +394,19 @@ func (s *observerState) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	tempC := 0.0
+	if s.hasCPUTemp {
+		tempC = s.cpuTempC
+	}
 	resp := snapshotResponse{
 		WorldSnapshot:    s.engine.Snapshot(),
+		NodeID:           s.nodeName,
 		Paused:           s.paused,
 		AutoRestart:      s.autoRestart,
 		AutoRestartCount: s.autoRestartCount,
+		AutoTPS:          s.autoTPS,
+		CPUPct:           s.cpuPct,
+		CPUTempC:         tempC,
 		TargetTPS:        s.targetTPS,
 		ActualTPS:        s.actualTPS,
 	}
@@ -341,6 +432,9 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 
 	if req.TPS > 0 {
 		s.targetTPS = clampTPS(req.TPS)
+		if req.Action != "auto_tps" && req.AutoTPS == nil {
+			s.autoTPS = false
+		}
 	}
 
 	switch req.Action {
@@ -368,6 +462,7 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, fmt.Sprintf("reset failed: %v", err), http.StatusInternalServerError)
 			return
 		}
+		eng.SetNodeName(s.nodeName)
 		s.engine = eng
 		s.startRecorderLocked(nil)
 	case "auto_restart":
@@ -375,6 +470,12 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 			s.autoRestart = *req.AutoRestart
 		} else {
 			s.autoRestart = !s.autoRestart
+		}
+	case "auto_tps":
+		if req.AutoTPS != nil {
+			s.autoTPS = *req.AutoTPS
+		} else {
+			s.autoTPS = !s.autoTPS
 		}
 	case "speed", "":
 		// TPS already updated above.
@@ -388,6 +489,7 @@ func (s *observerState) handleControl(w http.ResponseWriter, r *http.Request) {
 		Paused:           s.paused,
 		AutoRestart:      s.autoRestart,
 		AutoRestartCount: s.autoRestartCount,
+		AutoTPS:          s.autoTPS,
 		TargetTPS:        s.targetTPS,
 		ActualTPS:        s.actualTPS,
 	})
@@ -415,6 +517,7 @@ func (s *observerState) handleOrganism(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, detail)
 }
+
 
 func (s *observerState) handleDump(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -501,11 +604,306 @@ func (s *observerState) handleRunDetail(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, detail)
 }
 
+func defaultNodeName() string {
+	host, err := os.Hostname()
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "primordial"
+	}
+	return strings.TrimSuffix(strings.TrimSpace(host), ".local")
+}
+
+func parseListenPort(addr string) int {
+	_, portStr, err := net.SplitHostPort(addr)
+	if err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil && p > 0 {
+			return p
+		}
+	}
+	if strings.HasPrefix(addr, ":") {
+		if p, err := strconv.Atoi(strings.TrimPrefix(addr, ":")); err == nil && p > 0 {
+			return p
+		}
+	}
+	return 8080
+}
+
+func (s *observerState) handleClusterStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.cluster == nil {
+		writeJSON(w, http.StatusOK, cluster.StatusSnapshot{Enabled: false, NodeID: s.nodeName})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cluster.Status())
+}
+
+var allowedProxyPaths = map[string]bool{
+	"/api/health":      true,
+	"/api/snapshot":    true,
+	"/api/cluster":     true,
+	"/api/runs":        true,
+	"/api/runs/detail": true,
+}
+
+func validateProxyPath(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.Contains(raw, "..") {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return "", false
+	}
+	if !allowedProxyPaths[u.Path] {
+		return "", false
+	}
+	return u.RequestURI(), true
+}
+
+func (s *observerState) handleClusterProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.cluster == nil {
+		http.Error(w, "cluster is disabled", http.StatusBadRequest)
+		return
+	}
+	addr := strings.TrimSpace(r.URL.Query().Get("addr"))
+	cleanPath, ok := validateProxyPath(r.URL.Query().Get("path"))
+	if addr == "" || !ok {
+		http.Error(w, "invalid peer addr or disallowed path", http.StatusBadRequest)
+		return
+	}
+
+	var matchedPeer *cluster.PeerInfo
+	for _, p := range s.cluster.Status().Peers {
+		if p.Addr == addr {
+			cp := p
+			matchedPeer = &cp
+			break
+		}
+	}
+	if matchedPeer == nil {
+		http.Error(w, "peer not found in live cluster", http.StatusNotFound)
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	targetURL := "http://" + matchedPeer.Addr + cleanPath
+	upReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		http.Error(w, "bad proxy target", http.StatusBadRequest)
+		return
+	}
+	resp, err := http.DefaultClient.Do(upReq)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("peer unreachable: %v", err), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = "application/json"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+}
+
+func (s *observerState) handleMigrateIn(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var batch simulation.MigrationBatch
+	if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+		http.Error(w, fmt.Sprintf("invalid migration batch: %v", err), http.StatusBadRequest)
+		return
+	}
+	if len(batch.Migrants) == 0 {
+		http.Error(w, "empty migration batch", http.StatusBadRequest)
+		return
+	}
+
+	s.mu.Lock()
+	res := s.engine.ImportMigrants(batch)
+	if res.Imported > 0 && s.recorder != nil {
+		nicheCounts := map[string]int{}
+		for _, m := range batch.Migrants {
+			if m.Niche != "" {
+				nicheCounts[m.Niche]++
+			}
+		}
+		_ = s.recorder.RecordEvent(s.engine, "migration_in", map[string]any{
+			"source_device":      batch.SourceDevice,
+			"source_environment": batch.SourceEnvironment,
+			"source_tick":        batch.SourceTick,
+			"source_hardship":    batch.Hardship,
+			"imported":           res.Imported,
+			"lineage_ids":        res.LineageIDs,
+			"niches":             nicheCounts,
+		})
+	}
+	s.mu.Unlock()
+
+	if res.Imported > 0 && s.cluster != nil {
+		s.cluster.RecordEvent("in", batch.SourceDevice, batch.SourceEnvironment, res.Imported, batch.Hardship, res.ReceiverTick)
+		log.Printf("Migration IN: %d organisms arrived from %s (%s) -> lineages %v",
+			res.Imported, batch.SourceDevice, batch.SourceEnvironment, res.LineageIDs)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+type migrateNowRequest struct {
+	Count  int    `json:"count,omitempty"`
+	Target string `json:"target,omitempty"` // Optional peer node_id or addr
+}
+
+func (s *observerState) handleMigrateNow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.cluster == nil {
+		http.Error(w, "cluster is disabled", http.StatusBadRequest)
+		return
+	}
+	var req migrateNowRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	if req.Count <= 0 {
+		req.Count = s.cluster.Status().MigrateCount
+	}
+	if !s.cluster.TryBeginMigration() {
+		http.Error(w, "migration already in flight", http.StatusConflict)
+		return
+	}
+	s.mu.Lock()
+	h := s.engine.Hardship()
+	s.mu.Unlock()
+
+	sent, peer, res, err := s.runEmigration(req.Count, h, req.Target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sent":               sent,
+		"target_device":      peer.NodeID,
+		"target_addr":        peer.Addr,
+		"target_environment": res.ReceiverEnv,
+		"receiver_lineages":  res.LineageIDs,
+		"hardship":           h.Hardship,
+	})
+}
+
+func (s *observerState) runEmigration(count int, h simulation.HardshipMetrics, preferredTarget string) (int, cluster.PeerInfo, simulation.MigrationImportResult, error) {
+	var tick uint64
+	succeeded := false
+	defer func() {
+		s.cluster.EndMigration(tick, succeeded)
+	}()
+
+	s.mu.Lock()
+	tick = s.engine.Tick()
+	selfEnv := s.cfg.ExperimentID
+	batch, orgIDs := s.engine.SelectMigrants(count, 0, 0)
+	s.mu.Unlock()
+
+	if len(batch.Migrants) == 0 {
+		return 0, cluster.PeerInfo{}, simulation.MigrationImportResult{}, fmt.Errorf("no eligible migrants (pop too small)")
+	}
+
+	targets := s.cluster.RankedTargets(selfEnv)
+	if preferredTarget != "" {
+		var filtered []cluster.PeerInfo
+		for _, p := range targets {
+			if p.NodeID == preferredTarget || p.Addr == preferredTarget {
+				filtered = append(filtered, p)
+			}
+		}
+		if len(filtered) > 0 {
+			targets = filtered
+		}
+	}
+	if len(targets) == 0 {
+		return 0, cluster.PeerInfo{}, simulation.MigrationImportResult{}, fmt.Errorf("no live peers discovered")
+	}
+
+	var lastErr error
+	for _, peer := range targets {
+		res, err := s.cluster.SendBatch(s.ctx, peer, batch)
+		if err != nil {
+			lastErr = err
+			log.Printf("Migration attempt to %s (%s) failed: %v", peer.NodeID, peer.Addr, err)
+			continue
+		}
+		if res.Imported <= 0 {
+			lastErr = fmt.Errorf("peer %s skipped all migrants", peer.NodeID)
+			continue
+		}
+
+		// Peer ACKed import: commit emigration (remove exported organisms from sender).
+		s.mu.Lock()
+		removed := s.engine.CommitEmigration(orgIDs)
+		if s.recorder != nil {
+			nicheCounts := map[string]int{}
+			for _, m := range batch.Migrants {
+				if m.Niche != "" {
+					nicheCounts[m.Niche]++
+				}
+			}
+			_ = s.recorder.RecordEvent(s.engine, "migration_out", map[string]any{
+				"target_device":      res.ReceiverDevice,
+				"target_environment": res.ReceiverEnv,
+				"sent":               res.Imported,
+				"removed":            removed,
+				"hardship":           h.Hardship,
+				"hunger":             h.Hunger,
+				"scarcity":           h.Scarcity,
+				"chill":              h.Chill,
+				"niches":             nicheCounts,
+			})
+		}
+		s.mu.Unlock()
+
+		s.cluster.RecordEvent("out", res.ReceiverDevice, res.ReceiverEnv, res.Imported, h.Hardship, tick)
+		log.Printf("Migration OUT: %d organisms emigrated to %s (%s) [hardship=%.2f hunger=%.2f scarcity=%.2f chill=%.2f]",
+			res.Imported, res.ReceiverDevice, res.ReceiverEnv, h.Hardship, h.Hunger, h.Scarcity, h.Chill)
+		succeeded = true
+		return res.Imported, peer, res, nil
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("migration failed")
+	}
+	return 0, cluster.PeerInfo{}, simulation.MigrationImportResult{}, lastErr
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func noCache(next http.Handler) http.Handler {

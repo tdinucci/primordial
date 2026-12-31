@@ -1126,13 +1126,13 @@ func TestActiveBiteGrazingAndAirSnapCost(t *testing.T) {
 		t.Fatalf("expected closed mouth to neither eat nor burn energy: E=%.4f food=%.4f", herb.Energy, eng.world.Foods[0].Energy)
 	}
 
-	// 2. Half-effort bite vs full-effort bite scales intake proportionally.
+	// 2. Half-effort grazing follows concave sqrt(effort) intake without triggering strike cooldown.
 	herb.BiteEffort = 0.5
 	eng.handleBite(0, herb)
 	halfTaken := 20 - eng.world.Foods[0].Energy
-	wantHalf := mouthVolumeBase * plantEnergyDensityFrac * 0.5
+	wantHalf := mouthVolumeBase * plantEnergyDensityFrac * math.Sqrt(0.5)
 	if math.Abs(halfTaken-wantHalf) > 1e-6 {
-		t.Fatalf("expected half-effort bite to take %.2f plant energy, got %.4f", wantHalf, halfTaken)
+		t.Fatalf("expected half-effort bite to take %.4f plant energy, got %.4f", wantHalf, halfTaken)
 	}
 	if herb.AttackCooldown != 0 {
 		t.Fatalf("expected grazing bite not to trigger predatory strike cooldown, got %d", herb.AttackCooldown)
@@ -1381,5 +1381,44 @@ func TestRockCollisionPainInSimulation(t *testing.T) {
 	eng.Step()
 	if o.Pain[organism.PainQuadFrontRight] <= o.Pain[organism.PainQuadFrontLeft] {
 		t.Fatalf("expected glancing hit on right shoulder to peak in Front-Right over Front-Left, got %v", o.Pain)
+	}
+}
+
+// Verifies InputChemELeft/Right expose the localized burrow earth scent in buildInputs,
+// distinguishing a sheltered burrow interior from open terrain.
+func TestBurrowEarthScentSensoryInputs(t *testing.T) {
+	cfg := experiment.DefaultConfig()
+	cfg.World.Width = 520
+	cfg.World.Height = 320
+	cfg.World.FoodDensity = 0
+	cfg.Population.InitialSize = 1
+
+	eng, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	eng.world.Foods = eng.world.Foods[:0]
+	eng.world.Obstacles = nil
+	eng.world.SafeZones = []world.Zone{{X: 160, Y: 160, Radius: 12}}
+	eng.world.RebuildObstacleCache()
+	for tick := 0; tick < 80; tick++ {
+		eng.world.DecayChemicals()
+		eng.world.EmitBurrowScent()
+	}
+
+	o := eng.organisms[0]
+	o.Genome.SmellGain = 1.0
+	o.X, o.Y, o.Heading = 160, 160, 0
+	inBurrow := eng.buildInputs(0, o, cfg.Population.VisionRange, 0.0, 0.75, 0.85, 1.0, 0.0)
+	if inBurrow[organism.InputChemELeft] <= 0.40 || inBurrow[organism.InputChemERight] <= 0.40 {
+		t.Fatalf("expected strong ChemE inside burrow even at midnight, got L=%.4f R=%.4f",
+			inBurrow[organism.InputChemELeft], inBurrow[organism.InputChemERight])
+	}
+
+	o.X, o.Y, o.Heading = 360, 160, 0
+	inOpen := eng.buildInputs(0, o, cfg.Population.VisionRange, 0.0, 0.75, 0.85, 0.0, 0.0)
+	if inOpen[organism.InputChemELeft] != 0 || inOpen[organism.InputChemERight] != 0 {
+		t.Fatalf("expected zero ChemE in far open terrain, got L=%.4f R=%.4f",
+			inOpen[organism.InputChemELeft], inOpen[organism.InputChemERight])
 	}
 }

@@ -43,17 +43,21 @@ const (
 	armorTurnPenalty        = 0.20 // Full armor cuts turn rate by 20%
 	armorMoveCostWeight     = 0.55 // Full armor adds +55% locomotion energy burn
 
-	// Continuous physical jaw/mandible investment (JawPower in [0, 1], decoupled from diet):
+	// Continuous physical jaw/mandible investment (JawPower in [0, 1]) + carnivorous dentition:
 	// unarmed grazing mouths inflict only a gentle nip (baseBiteDamage) so dense herds can graze
-	// together without accidental slaughter; heavier jaws unlock lethal predation or self-defense
-	// at the cost of extra structural biomass, basal maintenance, and strike energy.
-	baseBiteDamage          = 2.0   // Gentle grazing mouth nip at JawPower=0, BodySize=1.0
-	jawPowerBiteDamage      = 100.0 // Additional weapon damage at JawPower=1.0 (total ~102)
-	jawPowerDamageExponent  = 0.85  // Mildly concave jaw power curve
-	jawCostExponent         = 1.50  // Convex structural weight/upkeep burden for heavy mandibles
-	jawBiomassWeight        = 0.25  // Full JawPower adds +25% birth structural biomass
-	jawMetabWeight          = 0.12  // Full JawPower adds +12% continuous basal upkeep
-	biteDamageCostReference = baseBiteDamage + jawPowerBiteDamage
+	// together without accidental slaughter; flesh-eating specialization (Carnivory) naturally
+	// carries piercing dentition (carnivoryToothDamage) so carnivore mutants aren't trapped in a
+	// toothless 2-locus valley, while independent JawPower unlocks heavy crushing mandibles for
+	// apex predation or herbivore self-defense at the cost of extra biomass, upkeep, and strike energy.
+	baseBiteDamage          = 2.0  // Gentle grazing mouth nip at JawPower=0, Carnivory<=DietZeroFloor, BodySize=1.0
+	carnivoryToothDamage    = 85.0 // Piercing flesh-shearing dentition unlocked smoothly by Carnivory above DietZeroFloor
+	carnivoryToothExponent  = 0.80 // Concave tooth-sharpness curve matching flesh digestion
+	jawPowerBiteDamage      = 50.0 // Independent heavy mandible/crushing weapon damage at JawPower=1.0
+	jawPowerDamageExponent  = 0.65 // Concave jaw power curve
+	jawCostExponent         = 1.50 // Convex structural weight/upkeep burden for heavy mandibles
+	jawBiomassWeight        = 0.25 // Full JawPower adds +25% birth structural biomass
+	jawMetabWeight          = 0.12 // Full JawPower adds +12% continuous basal upkeep
+	biteDamageCostReference = baseBiteDamage + carnivoryToothDamage + jawPowerBiteDamage
 
 	// Continuous thermal insulation (Insulation in [0, 1] — fur/blubber/down, separate from Armor):
 	// shields exposed cold drain and cold slowdown, paid for by structural biomass, basal upkeep,
@@ -69,7 +73,7 @@ const (
 
 	// Evolvable chemoreception / antenna sensitivity (SmellGain in [0, MaxSmellGain]):
 	// uniform across all 4 chemical channels with continuous metabolic upkeep (symmetric with eyes).
-	smellCostFactor   = 0.004 // Per-tick upkeep at baseline SmellGain=1.0
+	smellCostFactor   = 0.002 // Per-tick upkeep at baseline SmellGain=1.0
 	smellCostExponent = 1.35  // Super-linear cost for high-gain "moth antennae"
 
 	// Physical two-eye compound-eye optics (uniform across all diets; no hard angle floor).
@@ -81,14 +85,17 @@ const (
 	// BinocularRangeBonus grants extended range/depth acuity where left and right eye cones overlap.
 	BinocularRangeBonus = 1.30
 
-	// Symmetric digestion curve and conserved structural biomass.
-	// All three diet axes (Herbivory, Carrion, Carnivory) share the exact same efficiency curve
-	// capped strictly below 1.0 so trophic transfer is always thermodynamically net-negative.
-	dietDigestionExponent   = 0.90
-	dietEfficiencyMax       = 0.95
-	bodyBiomassBase         = 140.0 // Structural tissue paid at birth (scales with BodySize^1.30, Armor, JawPower, Insulation)
-	naturalCorpseEnergyFrac = 0.50  // Share of unspent energy reserve preserved in a dropped carcass
-	minReproBiomassMult     = 2.0   // Physical floor: parent must hold >= 2x daughter biomass to divide
+	// Physical digestion curves and conserved structural biomass:
+	// fibrous plant cellulose requires mildly convex specialization, while dense animal
+	// flesh and carrion share a mildly concave curve (all capped strictly below 1.0 so
+	// trophic transfer is always thermodynamically net-negative).
+	plantDigestionExponent   = 1.10
+	fleshDigestionExponent   = 0.80
+	dietEfficiencyMax        = 0.95
+	bodyBiomassBase          = 140.0 // Structural tissue paid at birth (scales with BodySize^1.30, Armor, JawPower, Insulation)
+	predationKillBiomassFrac = 0.35  // Share of victim structural biomass torn off on a lethal bite by a meat-eater (deducted from dropped carcass)
+	naturalCorpseEnergyFrac  = 0.50  // Share of unspent energy reserve preserved in a dropped carcass
+	minReproBiomassMult      = 2.0   // Physical floor: parent must hold >= 2x daughter biomass to divide
 
 	// Locomotion, neural/eye upkeep, and exposed chill stress.
 	speedSmoothingPrev      = 0.60
@@ -117,10 +124,11 @@ const (
 	painDamageScale          = 15.0
 	painDecayFactor          = 0.85 // ~12-15 tick persistence so avoidance turns and escapes have time to complete
 	painClearFloor           = 0.01
-	decayToxinStart          = 0.25  // Faint distant rot odor is harmless; dense rot plumes near carcasses are toxic
-	decayToxinCostMax        = 0.035 // Max per-tick toxin energy drain at ChemDecay=1.0 for a non-scavenger
-	decayToxinPainScale      = 0.08  // Subtle per-tick systemic discomfort inside toxic rot plumes
+	decayToxinStart          = 0.45  // Distant rot odor is harmless; only dense rot plumes right over carcasses are mildly toxic
+	decayToxinCostMax        = 0.045 // Max per-tick toxin energy drain at ChemDecay=1.0 for a non-scavenger
+	decayToxinPainScale      = 0.035 // Mild systemic discomfort inside dense rot plumes (natural niche shield for scavengers)
 	decayToxinResistExponent = 0.45  // Concave carrion resistance so proto-scavengers gain an evolutionary stepping stone
+	decayToxinImmuneEffFrac  = 0.60  // Specialist scavengers (Carrion >= ~0.55) achieve full rot-toxin immunity
 	uniformPainQuadShare     = 0.50  // Share of systemic ambient pain felt by each quadrant (keeps steady-state below saturation)
 	rockImpactPainMax        = 0.40  // Total directional pain registered from ramming a solid rock at full speed
 	rockImpactEnergyMax      = 0.20  // Kinetic bruise energy (scales with v^2 * BodySize)
@@ -229,34 +237,38 @@ func dietAboveFloor(weight float64) float64 {
 	return clamp((weight-DietZeroFloor)/(1.0-DietZeroFloor), 0, 1)
 }
 
-func dietEfficiency(weight float64) float64 {
+func dietEfficiency(weight, exponent float64) float64 {
 	above := dietAboveFloor(weight)
 	if above <= 0 {
 		return 0
 	}
-	return math.Pow(above, dietDigestionExponent) * dietEfficiencyMax
+	return math.Pow(above, exponent) * dietEfficiencyMax
 }
 
-// PlantEfficiency returns the plant digestion multiplier using the shared diet efficiency curve.
+// PlantEfficiency returns the fibrous plant digestion multiplier (mildly convex cellulose specialization).
 func (o *Organism) PlantEfficiency() float64 {
-	return dietEfficiency(o.Genome.Herbivory)
+	return dietEfficiency(o.Genome.Herbivory, plantDigestionExponent)
 }
 
-// CorpseEfficiency returns the decayed-carrion digestion multiplier using the shared diet efficiency curve.
+// CorpseEfficiency returns the decayed-carrion digestion multiplier (shared concave animal-tissue curve).
 func (o *Organism) CorpseEfficiency() float64 {
-	return dietEfficiency(o.Genome.Carrion)
+	return dietEfficiency(o.Genome.Carrion, fleshDigestionExponent)
 }
 
-// MeatEfficiency returns the fresh-flesh digestion multiplier using the shared diet efficiency curve.
+// MeatEfficiency returns the fresh-flesh digestion multiplier (shared concave animal-tissue curve).
 func (o *Organism) MeatEfficiency() float64 {
-	return dietEfficiency(o.Genome.Carnivory)
+	return dietEfficiency(o.Genome.Carnivory, fleshDigestionExponent)
 }
 
-// BiteDamage returns physical bite damage from body size, metabolic pace, and evolvable JawPower.
-// Completely decoupled from diet: even a herbivore can bite back in self-defense.
+// BiteDamage returns physical bite damage from body size, metabolic pace, carnivorous piercing
+// dentition (Carnivory), and independent heavy mandible investment (JawPower).
+// Pure herbivores still have baseline defensive nip damage and can evolve heavy defensive jaws.
 func (o *Organism) BiteDamage() float64 {
 	jaw := clamp(o.Genome.JawPower, 0, 1)
 	raw := baseBiteDamage + jawPowerBiteDamage*math.Pow(jaw, jawPowerDamageExponent)
+	if carn := dietAboveFloor(o.Genome.Carnivory); carn > 0 {
+		raw += carnivoryToothDamage * math.Pow(carn, carnivoryToothExponent)
+	}
 	metabPower := math.Pow(o.metabolicRatio(), metabBiteExponent)
 	return raw * o.bodySize() * metabPower
 }
@@ -276,11 +288,17 @@ func (o *Organism) BodyBiomass() float64 {
 	return BodyBiomassForGenome(o.Genome)
 }
 
+// PredationKillBiomass returns the structural tissue chunk torn off directly on a lethal bite.
+func (o *Organism) PredationKillBiomass() float64 {
+	return o.BodyBiomass() * predationKillBiomassFrac
+}
+
 // CorpseEnergy returns the conserved carcass energy dropped when this organism dies.
-// Every death drops 100% of structural biomass plus half of any unspent energy reserve
-// (for lethal bites o.Energy is 0, so the full structural carcass drops for active feeding).
+// Any structural biomass already consumed on a lethal kill bite (KillBiomassTaken) is subtracted
+// so total extracted tissue + dropped carcass never exceeds BodyBiomass.
 func (o *Organism) CorpseEnergy() float64 {
-	return o.BodyBiomass() + math.Max(0, o.Energy)*naturalCorpseEnergyFrac
+	remainingBiomass := math.Max(0, o.BodyBiomass()-o.KillBiomassTaken)
+	return remainingBiomass + math.Max(0, o.Energy)*naturalCorpseEnergyFrac
 }
 
 // --- Social Clustering & Chill ---
@@ -360,7 +378,7 @@ func (o *Organism) decayToxinExposure(decayScent float64) float64 {
 	}
 	excess := clamp((decayScent-decayToxinStart)/(1.0-decayToxinStart), 0, 1)
 	immunity := 0.0
-	if corpFrac := clamp(o.CorpseEfficiency()/dietEfficiencyMax, 0, 1); corpFrac > 0 {
+	if corpFrac := clamp(o.CorpseEfficiency()/(dietEfficiencyMax*decayToxinImmuneEffFrac), 0, 1); corpFrac > 0 {
 		immunity = math.Pow(corpFrac, decayToxinResistExponent)
 	}
 	return excess * (1.0 - immunity)
@@ -386,12 +404,16 @@ func (o *Organism) tickEnergyCost(speedRatio float64, env Environment) float64 {
 	metabMult := 1.0 + armorMetabWeight*armorCost + jawMetabWeight*jawCost + insulationMetabWeight*insCost
 	metab := o.Genome.Metabolism * math.Pow(size, bodySizeMetabExponent) * metabMult
 
-	// Cover calms baseline metabolism smoothly across the rim, deepening continuously
-	// into burrow torpor (down to ShelterRestMetabolismFactor) when resting still.
+	// Cover calms baseline metabolism and sensory/neural upkeep smoothly across the rim,
+	// deepening continuously into burrow torpor (down to ShelterRestMetabolismFactor) when resting still.
 	cover := clamp(env.CoverFactor, 0, 1)
 	restFrac := clamp(1.0-speedRatio, 0, 1)
 	shelterFactor := ShelterMetabolismFactor - restFrac*(ShelterMetabolismFactor-ShelterRestMetabolismFactor)
-	metab *= 1.0 - cover*(1.0-shelterFactor)
+	shelterScale := 1.0 - cover*(1.0-shelterFactor)
+	metab *= shelterScale
+	brainCost *= shelterScale
+	eyeCost *= shelterScale
+	smellCost *= shelterScale
 
 	sizeHeatLoss := math.Pow(size, -coldSizeHeatLossExponent)
 	metabColdScale := math.Pow(o.metabolicRatio(), -metabWarmthExponent)

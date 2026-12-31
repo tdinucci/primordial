@@ -965,3 +965,260 @@
   padding: 0.28rem 0.6rem;
   font-size: 0.72rem;
 }
+
+/* --- All Worlds / Cluster Report View --- */
+#report-cluster-view {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+#report-cluster-view.hidden {
+  display: none;
+}
+
+.cluster-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.cluster-toolbar-left,
+.cluster-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.78rem;
+}
+
+.cluster-cors-banner {
+  border-left: 3px solid #f59e0b;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #fde68a;
+  padding: 0.7rem 0.9rem;
+}
+
+.cluster-cors-banner code {
+  background: rgba(15, 23, 42, 0.7);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.cluster-charts-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 1020px) {
+  .cluster-charts-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.echart-track.h-240 { height: 240px; }
+.echart-track.h-280 { height: 280px; }
+
+.cluster-peer-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+
+.cluster-world-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.cluster-world-title {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.cluster-world-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.74rem;
+}
+
+.cluster-world-links {
+  display: inline-flex;
+  gap: 0.45rem;
+}
+
+.cluster-world-links a {
+  color: #7dd3fc;
+  text-decoration: none;
+}
+
+.cluster-world-links a:hover {
+  text-decoration: underline;
+}
+
+.cluster-pop-bar {
+  display: flex;
+  height: 6px;
+  width: 100%;
+  min-width: 110px;
+  max-width: 180px;
+  background: rgba(15, 23, 42, 0.75);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 0.28rem;
+}
+
+.cluster-hardship-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.cluster-hardship-bar {
+  width: 58px;
+  height: 6px;
+  background: rgba(15, 23, 42, 0.75);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.cluster-hardship-bar > span {
+  display: block;
+  height: 100%;
+}
+
+.cluster-auto-tag {
+  display: inline-block;
+  font-size: 0.65rem;
+  padding: 0.05rem 0.32rem;
+  border-radius: 4px;
+  background: rgba(52, 211, 153, 0.15);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  vertical-align: middle;
+}
+
+.cluster-temp.cool { color: #6ee7b7; }
+.cluster-temp.warm { color: #fcd34d; }
+.cluster-temp.hot  { color: #fca5a5; font-weight: 700; }
+
+.cluster-mig-matrix th,
+.cluster-mig-matrix td {
+  text-align: center;
+  padding: 0.42rem 0.55rem;
+}
+
+.cluster-mig-matrix th:first-child {
+  text-align: left;
+}
+
+.cluster-mig-matrix .mig-self {
+  color: #475569;
+  background: rgba(15, 23, 42, 0.4);
+}
+
+.cluster-mig-matrix .mig-total {
+  font-weight: 600;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.45);
+}
+
+.cluster-mig-matrix .mig-grand {
+  font-weight: 700;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.cluster-mig-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.cluster-wave-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.42rem 0.6rem;
+  font-size: 0.76rem;
+}
+
+.cluster-wave-route {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.cluster-wave-meta {
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.cluster-dynasty-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.7rem;
+}
+
+.cluster-dynasty-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-left: 3px solid #38bdf8;
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.cluster-dynasty-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.cluster-dynasty-meta {
+  font-size: 0.73rem;
+}
+
+.cluster-hop-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.22rem;
+  max-width: 520px;
+}
+
+.hop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  font-size: 0.7rem;
+  padding: 0.08rem 0.36rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid #475569;
+  white-space: nowrap;
+}
+
+.hop-arrow {
+  color: #64748b;
+  font-size: 0.7rem;
+}

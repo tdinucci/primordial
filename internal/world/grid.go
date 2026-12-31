@@ -6,13 +6,15 @@ const defaultGridCellSize = 14.0
 
 // SpatialGrid partitions 2D toroidal space into uniform cells for fast neighbor queries.
 type SpatialGrid struct {
-	width  float64
-	height float64
-	cellW  float64
-	cellH  float64
-	cols   int
-	rows   int
-	cells  [][]int
+	width    float64
+	height   float64
+	cellW    float64
+	cellH    float64
+	invCellW float64
+	invCellH float64
+	cols     int
+	rows     int
+	cells    [][]int
 }
 
 // NewSpatialGrid constructs a reusable spatial hash grid for a world of (width, height).
@@ -22,14 +24,18 @@ func NewSpatialGrid(width, height, cellSize float64) *SpatialGrid {
 	}
 	cols := max(1, int(math.Floor(width/cellSize)))
 	rows := max(1, int(math.Floor(height/cellSize)))
+	cellW := width / float64(cols)
+	cellH := height / float64(rows)
 	return &SpatialGrid{
-		width:  width,
-		height: height,
-		cellW:  width / float64(cols),
-		cellH:  height / float64(rows),
-		cols:   cols,
-		rows:   rows,
-		cells:  make([][]int, cols*rows),
+		width:    width,
+		height:   height,
+		cellW:    cellW,
+		cellH:    cellH,
+		invCellW: 1.0 / cellW,
+		invCellH: 1.0 / cellH,
+		cols:     cols,
+		rows:     rows,
+		cells:    make([][]int, cols*rows),
 	}
 }
 
@@ -47,7 +53,11 @@ func (g *SpatialGrid) Insert(idx int, x, y float64) {
 }
 
 func (g *SpatialGrid) colOf(x float64) int {
-	cx := int(math.Floor(x/g.cellW)) % g.cols
+	cx := int(math.Floor(x * g.invCellW))
+	if cx >= 0 && cx < g.cols {
+		return cx
+	}
+	cx %= g.cols
 	if cx < 0 {
 		cx += g.cols
 	}
@@ -55,7 +65,11 @@ func (g *SpatialGrid) colOf(x float64) int {
 }
 
 func (g *SpatialGrid) rowOf(y float64) int {
-	cy := int(math.Floor(y/g.cellH)) % g.rows
+	cy := int(math.Floor(y * g.invCellH))
+	if cy >= 0 && cy < g.rows {
+		return cy
+	}
+	cy %= g.rows
 	if cy < 0 {
 		cy += g.rows
 	}
@@ -65,8 +79,8 @@ func (g *SpatialGrid) rowOf(y float64) int {
 // VisitRange invokes fn for each item index in cells overlapping radius around (x, y).
 // Each overlapping cell is visited at most once even on small toroidal worlds.
 func (g *SpatialGrid) VisitRange(x, y, radius float64, fn func(idx int)) {
-	rX := int(math.Ceil(radius / g.cellW))
-	rY := int(math.Ceil(radius / g.cellH))
+	rX := int(math.Ceil(radius * g.invCellW))
+	rY := int(math.Ceil(radius * g.invCellH))
 	cx := g.colOf(x)
 	cy := g.rowOf(y)
 
@@ -81,29 +95,44 @@ func (g *SpatialGrid) VisitRange(x, y, radius float64, fn func(idx int)) {
 		return
 	}
 
-	minDY, maxDY := -rY, rY
+	var startRow, rowCount int
 	if fullY {
-		minDY, maxDY = 0, g.rows-1
-	}
-	minDX, maxDX := -rX, rX
-	if fullX {
-		minDX, maxDX = 0, g.cols-1
+		startRow, rowCount = 0, g.rows
+	} else {
+		startRow = cy - rY
+		if startRow < 0 {
+			startRow = (startRow%g.rows + g.rows) % g.rows
+		}
+		rowCount = 2*rY + 1
 	}
 
-	for dy := minDY; dy <= maxDY; dy++ {
-		ry := (cy + dy) % g.rows
-		if ry < 0 {
-			ry += g.rows
+	var startCol, colCount int
+	if fullX {
+		startCol, colCount = 0, g.cols
+	} else {
+		startCol = cx - rX
+		if startCol < 0 {
+			startCol = (startCol%g.cols + g.cols) % g.cols
 		}
+		colCount = 2*rX + 1
+	}
+
+	ry := startRow
+	for ny := 0; ny < rowCount; ny++ {
 		rowOff := ry * g.cols
-		for dx := minDX; dx <= maxDX; dx++ {
-			rx := (cx + dx) % g.cols
-			if rx < 0 {
-				rx += g.cols
-			}
+		rx := startCol
+		for nx := 0; nx < colCount; nx++ {
 			for _, idx := range g.cells[rowOff+rx] {
 				fn(idx)
 			}
+			rx++
+			if rx == g.cols {
+				rx = 0
+			}
+		}
+		ry++
+		if ry == g.rows {
+			ry = 0
 		}
 	}
 }

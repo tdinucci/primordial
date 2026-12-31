@@ -128,10 +128,10 @@ const (
 	initColorMax   = 0.85
 
 	// Diet simplex mutation parameters.
-	dietMutateRateScale = 3.5
-	dietLargeJumpChance = 0.08
-	dietSmallStepStdDev = 0.08
-	dietLargeStepStdDev = 0.20
+	dietMutateRateScale = 8.0
+	dietLargeJumpChance = 0.15
+	dietSmallStepStdDev = 0.10
+	dietLargeStepStdDev = 0.24
 
 	// Structural brain mutation parameters: balanced add vs. size-proportional loss.
 	// removeHiddenBaseScale (0.35) is gentler than addHiddenRateScale (0.80) because deleting

@@ -201,8 +201,8 @@ func TestPartialFoodBitesAndCarcassRot(t *testing.T) {
 	for i := 0; i < 80; i++ {
 		w.CompactAndRegrow(rng, 0.0, true, 1.0, 0.0, 0.25)
 	}
-	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 0 && w.Foods[0].Energy < 35) || w.Foods[0].DecayProgress() != 1.0 {
-		t.Fatalf("expected fully rotted carcass energy to decay smoothly below 35 with Decay=1, got %+v", w.Foods)
+	if len(w.Foods) != 1 || !(w.Foods[0].Energy > 30 && w.Foods[0].Energy < 39.5) || w.Foods[0].DecayProgress() != 1.0 {
+		t.Fatalf("expected fully rotted carcass energy to decay smoothly into (30, 39.5) with Decay=1, got %+v", w.Foods)
 	}
 	if rotScent := w.Chemicals[ChemDecay][w.scentCell(50, 50)]; rotScent <= earlyScent*5.0 {
 		t.Fatalf("expected fully rotted carcass ChemDecay (%.4f) >> early fresh scent (%.4f)", rotScent, earlyScent)
@@ -361,5 +361,47 @@ func TestCapsuleRidgesAndScentBlocking(t *testing.T) {
 	}
 	if ridges != 4 {
 		t.Fatalf("expected 4 capsule ridges at RidgeShare=0.40 of 10 obstacles, got %d", ridges)
+	}
+}
+
+// Verifies burrows emit a localized ChemEarth halo (strong inside, smooth homing gradient just
+// outside the rim, zero far away) that respects solid rock barriers.
+func TestBurrowEarthScentHaloAndRockBlocking(t *testing.T) {
+	w := New(520, 320, 0.0, 12, 0.0, rand.New(rand.NewPCG(19, 23)))
+	w.SafeZones = []Zone{{X: 160, Y: 160, Radius: 10}}
+	w.Obstacles = []Zone{{X: 178, Y: 160, Radius: 5, HalfLen: 20, Angle: math.Pi * 0.5}} // wall east of burrow
+	w.RebuildObstacleCache()
+	for c := 0; c < NumChemicals; c++ {
+		clear(w.Chemicals[c])
+	}
+
+	for tick := 0; tick < 120; tick++ {
+		w.DecayChemicals()
+		w.EmitBurrowScent()
+	}
+
+	inside := w.ChemicalAt(ChemEarth, 160, 160)
+	nearWest := w.ChemicalAt(ChemEarth, 146, 160) // ~4u outside west rim
+	farOpen := w.ChemicalAt(ChemEarth, 320, 160)  // far open terrain
+	behindRock := w.ChemicalAt(ChemEarth, 186, 160)
+
+	if inside < 0.50 {
+		t.Fatalf("expected strong ChemEarth inside burrow, got %.4f", inside)
+	}
+	if nearWest <= 0.05 || nearWest >= inside {
+		t.Fatalf("expected smooth external homing halo (0.05 < near < inside), got near=%.4f inside=%.4f", nearWest, inside)
+	}
+	if farOpen != 0 {
+		t.Fatalf("expected localized ChemEarth to decay to 0 in far open terrain, got %.4f", farOpen)
+	}
+	if behindRock != 0 {
+		t.Fatalf("expected solid rock ridge east of burrow to block ChemEarth, got %.4f", behindRock)
+	}
+
+	// An organism just west-south of the burrow facing north should smell more ChemEarth on its right antenna (east).
+	left, right := w.SenseAntennae(142, 166, -math.Pi*0.5)
+	if right[ChemEarth] <= left[ChemEarth] {
+		t.Fatalf("expected right antenna (pointing toward burrow) to read more ChemEarth than left: L=%.4f R=%.4f",
+			left[ChemEarth], right[ChemEarth])
 	}
 }
