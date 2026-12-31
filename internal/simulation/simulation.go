@@ -26,15 +26,17 @@ const (
 
 	// Primordial starter population diet weights and broad natural standing variation
 	// so early ecosystems contain proto-herbivores, generalists, scavengers, and hunters.
-	primordialHerbivory    = 0.56
-	primordialCarrion      = 0.24
-	primordialCarnivory    = 0.20
-	primordialHerbJitter   = 0.24
-	primordialCarrJitter   = 0.20
-	primordialCarnJitter   = 0.18
+	primordialHerbivory    = 0.50
+	primordialCarrion      = 0.28
+	primordialCarnivory    = 0.22
+	primordialHerbJitter   = 0.30
+	primordialCarrJitter   = 0.32
+	primordialCarnJitter   = 0.24
+	primordialScavShare    = 0.08  // ~8% primordial carrion-foraging guild with basic ChemB stereo wiring
+	primordialPredShare    = 0.025 // ~2.5% primordial hunter guild with basic ChemC/D stereo wiring
 	initialDetritusMinPop  = 20
-	initialDetritusEnergy  = 70.0
-	initialDetritusDivisor = 10
+	initialDetritusEnergy  = 120.0
+	initialDetritusDivisor = 6
 
 	// Day/night and seasonal climate parameters.
 	fallbackDayCycleTicks    = 400
@@ -204,6 +206,40 @@ func (e *Engine) seedPrimordialPopulation() {
 		return (e.rng.Float64()*2.0 - 1.0) * amp
 	}
 
+	scavCount := 0
+	predCount := 0
+	if cfg.Population.InitialSize >= initialDetritusMinPop {
+		scavCount = max(1, int(math.Round(float64(cfg.Population.InitialSize)*primordialScavShare)))
+		predCount = max(1, int(math.Round(float64(cfg.Population.InitialSize)*primordialPredShare)))
+	}
+
+	hasConn := func(conns []genetics.GeneConnection, from, to int) bool {
+		for idx := range conns {
+			if conns[idx].From == from && conns[idx].To == to {
+				return true
+			}
+		}
+		return false
+	}
+
+	upsertConn := func(g *genetics.Genome, from, to int, weight float64) {
+		for idx := range g.Connections {
+			if g.Connections[idx].From == from && g.Connections[idx].To == to {
+				g.Connections[idx].Weight = weight
+				return
+			}
+		}
+		g.Connections = append(g.Connections, genetics.GeneConnection{
+			From:   from,
+			To:     to,
+			Weight: weight,
+		})
+	}
+
+	outMove := organism.NumInputs + organism.OutputMove
+	outTurn := organism.NumInputs + organism.OutputTurn
+	outBite := organism.NumInputs + organism.OutputBite
+
 	for i := 0; i < cfg.Population.InitialSize; i++ {
 		id := e.nextOrgID
 		e.nextOrgID++
@@ -220,11 +256,66 @@ func (e *Engine) seedPrimordialPopulation() {
 			e.rng,
 		)
 
-		// Primordial ancestors: proto-herbivores with small natural variation so
-		// lineages can gradually radiate into scavenging, omnivory, and predation.
-		genome.Herbivory = primordialHerbivory + jitter(primordialHerbJitter)
-		genome.Carrion = primordialCarrion + jitter(primordialCarrJitter)
-		genome.Carnivory = primordialCarnivory + jitter(primordialCarnJitter)
+		switch {
+		case i < scavCount:
+			// Primordial carrion-foraging guild: clean ChemB stereo-homing reflex without
+			// random eye-noise drowning out faint downwind carrion gradients, plus light
+			// nociception evasion and small exploratory synapses for evolution to build on.
+			genome.Herbivory = 0.14 + jitter(0.06)
+			genome.Carrion = 0.80 + jitter(0.08)
+			genome.Carnivory = 0.06 + jitter(0.04)
+			genome.SmellGain = 1.35 + jitter(0.20)
+			genome.Connections = genome.Connections[:0]
+			if len(genome.Biases) > outBite {
+				genome.Biases[outMove] = 0.25 + jitter(0.15)
+				genome.Biases[outTurn] = jitter(0.05)
+				genome.Biases[outBite] = 0.10 + jitter(0.10)
+			}
+			turnW := 6.0 + jitter(1.0)
+			biteW := 2.5 + jitter(0.5)
+			brakeW := -0.7 + jitter(0.2)
+			upsertConn(&genome, organism.InputChemBLeft, outTurn, -turnW)
+			upsertConn(&genome, organism.InputChemBRight, outTurn, turnW)
+			upsertConn(&genome, organism.InputChemBLeft, outBite, biteW)
+			upsertConn(&genome, organism.InputChemBRight, outBite, biteW)
+			upsertConn(&genome, organism.InputChemBLeft, outMove, brakeW)
+			upsertConn(&genome, organism.InputChemBRight, outMove, brakeW)
+			upsertConn(&genome, organism.InputPainFrontLeft, outTurn, 1.5+jitter(0.3))
+			upsertConn(&genome, organism.InputPainFrontRight, outTurn, -1.5+jitter(0.3))
+			upsertConn(&genome, organism.InputPainRearLeft, outMove, 1.2+jitter(0.3))
+			upsertConn(&genome, organism.InputPainRearRight, outMove, 1.2+jitter(0.3))
+			for k := 0; k < 3; k++ {
+				from := e.rng.IntN(organism.NumInputs)
+				to := organism.NumInputs + e.rng.IntN(organism.NumOutputs)
+				if !hasConn(genome.Connections, from, to) {
+					upsertConn(&genome, from, to, jitter(0.20))
+				}
+			}
+		case i < scavCount+predCount:
+			// Primordial hunter guild: modest carnivory + basic body-odor (ChemC/D) stereo homing.
+			genome.Herbivory = 0.22 + jitter(0.08)
+			genome.Carrion = 0.10 + jitter(0.06)
+			genome.Carnivory = 0.68 + jitter(0.10)
+			if len(genome.Biases) > outMove {
+				genome.Biases[outMove] = 0.5 + jitter(0.2)
+			}
+			turnW := 1.2 + jitter(0.3)
+			biteW := 0.9 + jitter(0.25)
+			upsertConn(&genome, organism.InputChemCLeft, outTurn, -turnW)
+			upsertConn(&genome, organism.InputChemCRight, outTurn, turnW)
+			upsertConn(&genome, organism.InputChemDLeft, outTurn, -turnW)
+			upsertConn(&genome, organism.InputChemDRight, outTurn, turnW)
+			upsertConn(&genome, organism.InputChemCLeft, outBite, biteW)
+			upsertConn(&genome, organism.InputChemCRight, outBite, biteW)
+			upsertConn(&genome, organism.InputChemDLeft, outBite, biteW)
+			upsertConn(&genome, organism.InputChemDRight, outBite, biteW)
+		default:
+			// Primordial ancestors: proto-herbivores with broad natural standing variation so
+			// lineages can also radiate organically into scavenging, omnivory, and predation.
+			genome.Herbivory = primordialHerbivory + jitter(primordialHerbJitter)
+			genome.Carrion = primordialCarrion + jitter(primordialCarrJitter)
+			genome.Carnivory = primordialCarnivory + jitter(primordialCarnJitter)
+		}
 		genome.NormalizeDiet()
 
 		x := e.rng.Float64() * cfg.World.Width

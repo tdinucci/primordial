@@ -19,15 +19,16 @@ const (
 	NumVisionSectors = 4
 
 	// CorpseDecayTicks is the accumulated decay age at which an uneaten carcass finishes decomposing.
-	// Warm corpses advance +3/tick (1,800t in Summer), slowing smoothly down to +1/tick (5,400t frozen in Winter).
+	// Warm corpses advance +3/tick (3,600t in Summer), slowing smoothly down to +1/tick (10,800t frozen in Winter)
+	// so Winter die-offs persist into Spring and sustain obligate scavengers year-round.
 	// Carcasses transition continuously from freshly killed (Decay=0) to fully rotted carrion (Decay=1)
-	// over CorpseFullRotTicks decay units (~200t in Summer, ~600t in Winter), smoothly ramping ChemDecay
+	// over CorpseFullRotTicks decay units (~100t in Summer, ~300t in Winter), smoothly ramping ChemDecay
 	// volatiles, visual discoloration, microbial energy loss, and fresh-meat -> carrion digestibility.
-	CorpseDecayTicks       = 5400
-	CorpseFullRotTicks     = 600
+	CorpseDecayTicks       = 14400
+	CorpseFullRotTicks     = 300
 	corpseDecayStepWarm    = 3.0
 	corpseDecayStepColdSub = 2.0
-	corpseRotEnergyDecay   = 0.00012 // Fractional energy lost per decay-unit step at full rot (preserves ~55-75% of calories for scavengers)
+	corpseRotEnergyDecay   = 0.00008 // Fractional energy lost per decay-unit step at full rot (preserves ~55% at mid-life)
 	foodMinRemainingEnergy = 0.1
 
 	// PlantMaxAgeTicks is how long a natural plant lasts before wilting.
@@ -71,8 +72,8 @@ const (
 	// Chemical emissions from plants and carcasses (volatile carrion odor carries much farther than foliage).
 	plantScentBase     = 0.004
 	plantScentDayAdd   = 0.008
-	corpseScentMin     = 0.090
-	corpseScentWarmAdd = 0.055
+	corpseScentMin     = 0.045
+	corpseScentWarmAdd = 0.025
 
 	// Food spawning, aging, decomposition, and logistic regrowth.
 	plantAgeStepNormal         = 1

@@ -6,6 +6,9 @@
     clusterView: document.getElementById("report-cluster-view"),
     refView: document.getElementById("report-reference"),
     runFilterTabs: document.getElementById("run-filter-tabs"),
+    devicePickerWrap: document.getElementById("device-picker-wrap"),
+    deviceSelect: document.getElementById("device-select"),
+    btnLiveObserver: document.getElementById("btn-live-observer"),
     runSort: document.getElementById("run-sort"),
     runSelect: document.getElementById("run-select"),
     compareSelect: document.getElementById("compare-select"),
@@ -80,6 +83,8 @@
     migration_out: "#a78bfa",
   };
 
+  let discoveredDevices = [];
+  let selectedDevice = null;
   let runsList = [];
   let currentDetail = null;
   let compareDetail = null;
@@ -201,11 +206,121 @@
     return target;
   }
 
+  async function fetchDeviceJSON(apiPath) {
+    if (!selectedDevice || selectedDevice.isSelf) {
+      const res = await fetch(apiPath, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    }
+    const proxyURL = `/api/cluster/proxy?addr=${encodeURIComponent(selectedDevice.addr)}&path=${encodeURIComponent(apiPath)}`;
+    try {
+      const res = await fetch(proxyURL, { cache: "no-store" });
+      if (res.ok) return await res.json();
+      if (res.status !== 404) throw new Error(`Proxy HTTP ${res.status}`);
+    } catch (err) {
+      // Fall through to direct CORS fetch if proxy is unavailable.
+    }
+    const directURL = `http://${selectedDevice.addr}${apiPath}`;
+    const res = await fetch(directURL, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  }
+
+  function updateDeviceLinkAndURL() {
+    const isRemote = selectedDevice && !selectedDevice.isSelf;
+    if (el.deviceSelect) {
+      el.deviceSelect.classList.toggle("remote", !!isRemote);
+    }
+    if (el.btnLiveObserver) {
+      if (isRemote) {
+        el.btnLiveObserver.href = `http://${selectedDevice.addr}/`;
+        el.btnLiveObserver.target = "_blank";
+        el.btnLiveObserver.rel = "noopener";
+        el.btnLiveObserver.textContent = `${selectedDevice.id} Live ↗`;
+      } else {
+        el.btnLiveObserver.href = "/";
+        el.btnLiveObserver.removeAttribute("target");
+        el.btnLiveObserver.removeAttribute("rel");
+        el.btnLiveObserver.textContent = "Live Observer";
+      }
+    }
+    const url = new URL(window.location.href);
+    if (isRemote) {
+      url.searchParams.set("device", selectedDevice.id);
+    } else {
+      url.searchParams.delete("device");
+    }
+    window.history.replaceState({}, "", url);
+  }
+
+  async function discoverDevices(preferredDeviceID) {
+    let localID = window.location.hostname || "local";
+    let localEnv = "";
+    let peers = [];
+    try {
+      const res = await fetch("/api/cluster", { cache: "no-store" });
+      if (res.ok) {
+        const st = await res.json();
+        if (st && st.node_id) localID = st.node_id;
+        if (st && st.environment) localEnv = st.environment;
+        if (st && Array.isArray(st.peers)) peers = st.peers;
+      }
+    } catch (_) {}
+
+    const list = [{ id: localID, env: localEnv, addr: "", isSelf: true }];
+    const sortedPeers = peers.slice().sort((a, b) => String(a.node_id || a.addr).localeCompare(String(b.node_id || b.addr)));
+    const seen = new Set();
+    for (const p of sortedPeers) {
+      if (!p || !p.addr || seen.has(p.addr)) continue;
+      seen.add(p.addr);
+      list.push({ id: p.node_id || p.addr, env: p.environment || "", addr: p.addr, isSelf: false });
+    }
+    discoveredDevices = list;
+
+    const wantID = preferredDeviceID || (selectedDevice && selectedDevice.id) || localID;
+    selectedDevice = list.find((d) => d.id === wantID || d.addr === wantID) || list[0];
+
+    if (el.deviceSelect) {
+      el.deviceSelect.innerHTML = "";
+      for (const d of list) {
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        const envPart = d.env ? ` (${d.env})` : "";
+        const localTag = d.isSelf ? " · local" : "";
+        opt.textContent = `${d.id}${envPart}${localTag}`;
+        el.deviceSelect.appendChild(opt);
+      }
+      el.deviceSelect.value = selectedDevice.id;
+    }
+    if (el.devicePickerWrap) {
+      el.devicePickerWrap.classList.toggle("hidden", list.length <= 1);
+    }
+    updateDeviceLinkAndURL();
+  }
+
+  async function selectDevice(deviceID, switchToReport = false) {
+    if (discoveredDevices.length === 0) {
+      await discoverDevices(deviceID);
+    } else {
+      const found = discoveredDevices.find((d) => d.id === deviceID || d.addr === deviceID);
+      if (found) selectedDevice = found;
+      if (el.deviceSelect && selectedDevice) el.deviceSelect.value = selectedDevice.id;
+    }
+    compareDetail = null;
+    if (el.compareSelect) el.compareSelect.value = "";
+    currentDetail = null;
+    zoomedRows = null;
+    zoomFetchSeq++;
+    updateDeviceLinkAndURL();
+    if (switchToReport) {
+      setActiveView("report");
+    }
+    await loadRuns(null);
+  }
+
   async function loadRuns(preferredID) {
     try {
-      const res = await fetch("/api/runs", { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await fetchDeviceJSON("/api/runs");
       runsList = data.runs || [];
 
       el.runSelect.innerHTML = "";
@@ -224,14 +339,14 @@
       await loadRunDetail(target);
     } catch (err) {
       console.error("Failed to list runs:", err);
+      el.statusPill.textContent = "Offline";
+      el.statusPill.className = "pill extinct";
     }
   }
 
   async function loadRunDetail(runID) {
     try {
-      const res = await fetch(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=2400`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      currentDetail = await res.json();
+      currentDetail = await fetchDeviceJSON(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=2400`);
       zoomedRows = null;
       zoomFetchSeq++;
       if (el.zoomResBadge) el.zoomResBadge.classList.add("hidden");
@@ -254,9 +369,7 @@
       return;
     }
     try {
-      const res = await fetch(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=20`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      compareDetail = await res.json();
+      compareDetail = await fetchDeviceJSON(`/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=20`);
       renderComparePanel();
     } catch (err) {
       console.error("Failed to load comparison run:", err);
@@ -975,9 +1088,8 @@
     const runID = currentDetail.summary.id;
     try {
       const url = `/api/runs/detail?id=${encodeURIComponent(runID)}&max_points=2400&from_tick=${fromTick}&to_tick=${toTick}`;
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok || seq !== zoomFetchSeq || !currentDetail || currentDetail.summary.id !== runID) return;
-      const slice = await res.json();
+      const slice = await fetchDeviceJSON(url);
+      if (seq !== zoomFetchSeq || !currentDetail || currentDetail.summary.id !== runID) return;
       if (!slice.telemetry || slice.telemetry.length < 2) return;
 
       zoomedRows = slice.telemetry;
@@ -2413,20 +2525,30 @@
     setActiveView(btn.dataset.view);
   });
 
+  if (el.deviceSelect) {
+    el.deviceSelect.addEventListener("change", () => selectDevice(el.deviceSelect.value, activeView === "cluster"));
+  }
+
   el.runSelect.addEventListener("change", () => loadRunDetail(el.runSelect.value));
-  el.btnRefresh.addEventListener("click", () => {
+  el.btnRefresh.addEventListener("click", async () => {
     if (activeView === "cluster" && window.PrimordialClusterReport) {
       window.PrimordialClusterReport.refresh();
     } else {
-      loadRuns(el.runSelect.value);
+      await discoverDevices(selectedDevice && selectedDevice.id);
+      await loadRuns(el.runSelect.value);
     }
   });
 
+  window.PrimordialReport = {
+    selectDevice: (deviceID) => selectDevice(deviceID, true),
+  };
+
   const params = new URLSearchParams(window.location.search);
   const initialID = params.get("id");
+  const initialDevice = params.get("device");
   const initialView = params.get("view");
   if (initialView === "reference" || initialView === "cluster") {
     setActiveView(initialView);
   }
-  loadRuns(initialID);
+  discoverDevices(initialDevice).then(() => loadRuns(initialID));
 })();

@@ -151,6 +151,7 @@ const (
 	newHiddenExtraInWeight     = 0.20 // Gentle 2nd input / self-loop weight so new hidden units start as harmless integrators
 	unwiredInputExploreProb    = 0.25 // Share of new-edge mutations probing currently unwired sensory inputs
 	internalEdgeExploreProb    = 0.25 // Share of new-edge mutations wiring hidden/recurrent interneurons so loops can re-form
+	bilateralPairProb          = 0.45 // Bilaterian developmental symmetry: paired L/R sensors often sprout mirrored synapses
 )
 
 // GeneConnection defines a directed weighted synapse between two neuron indices.
@@ -278,24 +279,23 @@ func NewInitial(
 	}
 
 	// Ensure every motor output has direct sensory drive so starter populations move and forage.
+	// Apply bilaterian symmetry when wiring paired L/R sensors so primordial brains contain
+	// natural stereo steering variation across all visual and chemical channels.
 	for out := outStart; out < hiddenStart; out++ {
 		connected := false
 		for in := 0; in < numInputs; in++ {
 			if rng.Float64() < initInputToOutputProb {
-				g.Connections = append(g.Connections, GeneConnection{
-					From:   in,
-					To:     out,
-					Weight: randRange(rng, -initWeightRange, initWeightRange),
-				})
-				connected = true
+				w := randRange(rng, -initWeightRange, initWeightRange)
+				if g.tryAppendConnection(in, out, w, numInputs, numOutputs, allowRecurrent) {
+					connected = true
+					g.maybeAppendBilateralMirror(rng, in, out, w, numInputs, numOutputs, allowRecurrent)
+				}
 			}
 		}
 		if !connected && numInputs > 0 {
-			g.Connections = append(g.Connections, GeneConnection{
-				From:   rng.IntN(numInputs),
-				To:     out,
-				Weight: randRange(rng, -initWeightRange, initWeightRange),
-			})
+			in := rng.IntN(numInputs)
+			w := randRange(rng, -initWeightRange, initWeightRange)
+			g.tryAppendConnection(in, out, w, numInputs, numOutputs, allowRecurrent)
 		}
 	}
 
@@ -638,7 +638,9 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 			for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 				from := unwired[rng.IntN(len(unwired))]
 				to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-				if g.tryAppendConnection(from, to, randRange(rng, -newConnectionWeightRange, newConnectionWeightRange), numInputs, numOutputs, allowRecurrent) {
+				w := randRange(rng, -newConnectionWeightRange, newConnectionWeightRange)
+				if g.tryAppendConnection(from, to, w, numInputs, numOutputs, allowRecurrent) {
+					g.maybeAppendBilateralMirror(rng, from, to, w, numInputs, numOutputs, allowRecurrent)
 					return
 				}
 			}
@@ -676,10 +678,45 @@ func (g *Genome) addRandomConnection(rng *rand.Rand, numInputs, numOutputs int, 
 	for attempt := 0; attempt < addConnectionMaxAttempts; attempt++ {
 		from := rng.IntN(g.NeuronCount)
 		to := numInputs + rng.IntN(g.NeuronCount-numInputs)
-		if g.tryAppendConnection(from, to, randRange(rng, -newConnectionWeightRange, newConnectionWeightRange), numInputs, numOutputs, allowRecurrent) {
+		w := randRange(rng, -newConnectionWeightRange, newConnectionWeightRange)
+		if g.tryAppendConnection(from, to, w, numInputs, numOutputs, allowRecurrent) {
+			g.maybeAppendBilateralMirror(rng, from, to, w, numInputs, numOutputs, allowRecurrent)
 			return
 		}
 	}
+}
+
+func bilateralMirrorInput(from, numInputs int) (int, bool) {
+	if numInputs != 28 || from < 0 || from >= numInputs {
+		return -1, false
+	}
+	switch {
+	case from < 12: // 3 RGB channels x 4 eye sectors (0<->3, 1<->2)
+		base := (from / 4) * 4
+		return base + (3 - (from - base)), true
+	case from >= 12 && from < 22: // 5 paired L/R chemical antennae
+		return from ^ 1, true
+	case from >= 24 && from < 28: // Paired front/rear nociceptor quadrants
+		return from ^ 1, true
+	default:
+		return -1, false
+	}
+}
+
+func (g *Genome) maybeAppendBilateralMirror(rng *rand.Rand, from, to int, weight float64, numInputs, numOutputs int, allowRecurrent bool) {
+	if rng.Float64() >= bilateralPairProb {
+		return
+	}
+	mirrorFrom, ok := bilateralMirrorInput(from, numInputs)
+	if !ok {
+		return
+	}
+	mirrorW := weight
+	// OutputTurn (numInputs+1) is antisymmetric under L/R reflection (left sensor turns left, right turns right).
+	if to == numInputs+1 {
+		mirrorW = -weight
+	}
+	g.tryAppendConnection(mirrorFrom, to, mirrorW, numInputs, numOutputs, allowRecurrent)
 }
 
 func (g *Genome) tryAppendConnection(from, to int, weight float64, numInputs, numOutputs int, allowRecurrent bool) bool {

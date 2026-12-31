@@ -20,8 +20,8 @@ const (
 	defaultSeasonCycleTicks          = 32000 // 80 days/year = 20 days (8,000 ticks) per season
 	defaultSummerGrowthBonus         = 0.45  // Peak Summer regrowth = 1.45x
 	defaultWinterGrowthDrop          = 0.85  // Deep Winter regrowth = 0.15x
-	defaultCorpseFullRotTicks        = 600   // Decay units for fresh kill -> full carrion
-	defaultCorpseDecayTicks          = 5400  // Decay units before uneaten carcass decomposes into soil
+	defaultCorpseFullRotTicks        = 300   // Decay units for fresh kill -> full carrion (~100t Summer, ~300t Winter)
+	defaultCorpseDecayTicks          = 14400 // Decay units before uneaten carcass decomposes into soil (~4,800t Summer, ~14,400t frozen Winter)
 	maxSummerGrowthBonus             = 2.0
 	maxWinterGrowthDrop              = 0.95
 	defaultFoodZoneCount             = 8

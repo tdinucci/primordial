@@ -30,8 +30,8 @@ const (
 	scentDecayFloor       = 0.002
 	scentDecayRate        = 0.968
 	scentDiffusionRate    = 0.10  // 4-neighbor toroidal plume diffusion per tick so scents form trackable gradients
-	decayPlumeDecayRate   = 0.990 // Volatile carrion odor lingers and travels much farther downwind than subtle plant/cuticle scents
-	decayPlumeDiffuseRate = 0.20
+	decayPlumeDecayRate   = 0.978 // Volatile carrion odor carries farther than plants while keeping crisp, non-saturating gradients
+	decayPlumeDiffuseRate = 0.14
 	earthPlumeDecayRate   = 0.960 // Localized earthy cave/burrow halo (~15u outside rim, strong inside) without flooding open terrain
 	earthPlumeDiffuseRate = 0.18
 	burrowScentDeposit    = 0.055 // Per-tick subterranean earth volatile emission inside burrows

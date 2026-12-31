@@ -94,7 +94,7 @@ const (
 	dietEfficiencyMax        = 0.95
 	bodyBiomassBase          = 140.0 // Structural tissue paid at birth (scales with BodySize^1.30, Armor, JawPower, Insulation)
 	predationKillBiomassFrac = 0.35  // Share of victim structural biomass torn off on a lethal bite by a meat-eater (deducted from dropped carcass)
-	naturalCorpseEnergyFrac  = 0.50  // Share of unspent energy reserve preserved in a dropped carcass
+	naturalCorpseEnergyFrac  = 0.65  // Share of unspent energy reserve preserved in a dropped carcass
 	minReproBiomassMult      = 2.0   // Physical floor: parent must hold >= 2x daughter biomass to divide
 
 	// Locomotion, neural/eye upkeep, and exposed chill stress.
@@ -128,7 +128,7 @@ const (
 	decayToxinCostMax        = 0.045 // Max per-tick toxin energy drain at ChemDecay=1.0 for a non-scavenger
 	decayToxinPainScale      = 0.035 // Mild systemic discomfort inside dense rot plumes (natural niche shield for scavengers)
 	decayToxinResistExponent = 0.45  // Concave carrion resistance so proto-scavengers gain an evolutionary stepping stone
-	decayToxinImmuneEffFrac  = 0.60  // Specialist scavengers (Carrion >= ~0.55) achieve full rot-toxin immunity
+	decayToxinImmuneCarrion  = 0.55  // Specialist scavengers (Carrion >= 0.55) achieve full rot-toxin immunity
 	uniformPainQuadShare     = 0.50  // Share of systemic ambient pain felt by each quadrant (keeps steady-state below saturation)
 	rockImpactPainMax        = 0.40  // Total directional pain registered from ramming a solid rock at full speed
 	rockImpactEnergyMax      = 0.20  // Kinetic bruise energy (scales with v^2 * BodySize)
@@ -378,8 +378,8 @@ func (o *Organism) decayToxinExposure(decayScent float64) float64 {
 	}
 	excess := clamp((decayScent-decayToxinStart)/(1.0-decayToxinStart), 0, 1)
 	immunity := 0.0
-	if corpFrac := clamp(o.CorpseEfficiency()/(dietEfficiencyMax*decayToxinImmuneEffFrac), 0, 1); corpFrac > 0 {
-		immunity = math.Pow(corpFrac, decayToxinResistExponent)
+	if carrFrac := clamp(dietAboveFloor(o.Genome.Carrion)/dietAboveFloor(decayToxinImmuneCarrion), 0, 1); carrFrac > 0 {
+		immunity = math.Pow(carrFrac, decayToxinResistExponent)
 	}
 	return excess * (1.0 - immunity)
 }

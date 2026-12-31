@@ -32,7 +32,8 @@
 }
 
 .run-sort,
-.run-compare-select {
+.run-compare-select,
+.device-select {
   background: var(--surface-alt);
   color: var(--text);
   border: 1px solid var(--border);
@@ -40,6 +41,15 @@
   padding: 0.34rem 0.5rem;
   font-size: 0.78rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.device-select {
+  max-width: 220px;
+}
+
+.device-select.remote {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #7dd3fc;
 }
 
 .run-compare-select {

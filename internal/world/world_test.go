@@ -155,7 +155,7 @@ func TestColdPreservesCarcasses(t *testing.T) {
 		w.Foods = w.Foods[:0]
 		w.AddFood(50, 50, 30, true)
 		ticks := 0
-		for len(w.Foods) > 0 && ticks < 6000 {
+		for len(w.Foods) > 0 && ticks < CorpseDecayTicks+100 {
 			w.CompactAndRegrow(rng, 0.0, true, 1.0, ambientCold, 0.75)
 			ticks++
 		}

@@ -441,7 +441,7 @@
             <span class="mono muted">${escapeHTML(n.environment || "—")}</span>
             <span class="cluster-world-links">
               <a href="${escapeHTML(liveHref)}" target="_blank" rel="noopener">Live ↗</a>
-              <a href="${escapeHTML(reportHref)}" target="_blank" rel="noopener">Report ↗</a>
+              <a href="${escapeHTML(reportHref)}" class="cluster-open-report" data-device-id="${escapeHTML(n.node_id)}" title="Open full Run Report for ${escapeHTML(n.node_id)} in this tab">Report</a>
             </span>
           </div>
         </div>
@@ -1258,6 +1258,20 @@
     if (autoBtn) {
       autoBtn.addEventListener("click", () => {
         setAutoRefresh(!state.autoRefresh);
+      });
+    }
+
+    const worldsTbody = elById("cluster-worlds-tbody");
+    if (worldsTbody) {
+      worldsTbody.addEventListener("click", (evt) => {
+        const link = evt.target.closest(".cluster-open-report");
+        if (!link) return;
+        if (evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.button !== 0) return;
+        const devID = link.dataset.deviceId;
+        if (devID && window.PrimordialReport && window.PrimordialReport.selectDevice) {
+          evt.preventDefault();
+          window.PrimordialReport.selectDevice(devID);
+        }
       });
     }
 
