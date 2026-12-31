@@ -53,6 +53,7 @@ type observerState struct {
 	nodeName         string
 	cfg              experiment.Config
 	runsDir          string
+	maxRuns          int
 	engine           *simulation.Engine
 	recorder         *persistence.Recorder
 	cluster          *cluster.Node
@@ -63,6 +64,8 @@ type observerState struct {
 	cpuPct           float64
 	cpuTempC         float64
 	hasCPUTemp       bool
+	clusterTPSCap    int
+	clusterTPSPeer   string
 	targetTPS        int
 	actualTPS        float64
 }
@@ -76,6 +79,7 @@ func (s *observerState) startRecorderLocked(tweak *persistence.AutoTweakInfo) {
 		return
 	}
 	rec, err := persistence.NewRecorder(s.runsDir, s.cfg, persistence.RecorderOptions{
+		MaxRuns:   s.maxRuns,
 		AutoTweak: tweak,
 	})
 	if err != nil {
@@ -177,6 +181,8 @@ type snapshotResponse struct {
 	AutoTPS          bool    `json:"auto_tps"`
 	CPUPct           float64 `json:"cpu_pct"`
 	CPUTempC         float64 `json:"cpu_temp_c,omitempty"`
+	ClusterTPSCap    int     `json:"cluster_tps_cap,omitempty"`
+	ClusterTPSPeer   string  `json:"cluster_tps_peer,omitempty"`
 	TargetTPS        int     `json:"target_tps"`
 	ActualTPS        float64 `json:"actual_tps"`
 }
@@ -214,9 +220,11 @@ func main() {
 	addr := flag.String("addr", defaultListenAddr, "HTTP listen address")
 	webDir := flag.String("web", defaultWebDir, "Directory containing static web UI files")
 	runsDir := flag.String("runs-dir", defaultRunsDir, "Directory for automatic run telemetry & checkpoints (empty to disable)")
+	maxRuns := flag.Int("max-runs", persistence.DefaultMaxRuns, "Maximum number of recorded runs to keep on disk (oldest pruned on each new run; <0 disables pruning)")
 	autoRestart := flag.Bool("auto-restart", defaultAutoRestart, "Automatically diagnose, tweak parameters, and restart on extinction or 3-year single-niche stagnation")
 	tps := flag.Int("tps", defaultTargetTPS, "Initial target simulation ticks per second")
 	autoTPS := flag.Bool("auto-tps", defaultAutoTPS, "Automatically scale target TPS based on CPU load and temperature")
+	autoTPSSync := flag.Bool("auto-tps-sync", defaultAutoTPSSync, "Soft-cap Auto-TPS near the slowest live unpaused peer so all worlds evolve at a balanced pace")
 	autoTPSInterval := flag.Duration("auto-tps-interval", defaultAutoTPSInterval, "How often Auto-TPS adjusts target TPS")
 	targetCPU := flag.Float64("target-cpu", defaultTargetCPUPct, "Target CPU utilization percentage for Auto-TPS (±10% deadband)")
 	maxTemp := flag.Float64("max-temp", defaultMaxTempC, "CPU thermal ceiling in °C for Auto-TPS")
@@ -251,6 +259,7 @@ func main() {
 		nodeName:    cleanNode,
 		cfg:         cfg,
 		runsDir:     *runsDir,
+		maxRuns:     *maxRuns,
 		engine:      engine,
 		paused:      *paused,
 		autoRestart: *autoRestart,
@@ -277,6 +286,11 @@ func main() {
 		defer state.mu.Unlock()
 		return state.cfg.ExperimentID, state.engine.Hardship()
 	})
+	state.cluster.SetPaceProvider(func() (int, float64, bool) {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		return state.targetTPS, state.actualTPS, state.paused
+	})
 	if *clusterPort > 0 || len(seedPeers) > 0 {
 		go state.cluster.Run(ctx)
 	}
@@ -291,7 +305,7 @@ func main() {
 	}()
 
 	go runLoop(ctx, state)
-	go runAutoTPSLoop(ctx, state, *autoTPSInterval, *targetCPU, *maxTemp)
+	go runAutoTPSLoop(ctx, state, *autoTPSInterval, *targetCPU, *maxTemp, *autoTPSSync)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -407,6 +421,8 @@ func (s *observerState) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		AutoTPS:          s.autoTPS,
 		CPUPct:           s.cpuPct,
 		CPUTempC:         tempC,
+		ClusterTPSCap:    s.clusterTPSCap,
+		ClusterTPSPeer:   s.clusterTPSPeer,
 		TargetTPS:        s.targetTPS,
 		ActualTPS:        s.actualTPS,
 	}

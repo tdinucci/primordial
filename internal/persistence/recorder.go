@@ -19,6 +19,7 @@ const (
 	DefaultTelemetryInterval  = 200  // Sample twice per 400-tick day (exact Noon & Midnight)
 	DefaultCheckpointInterval = 5000 // Save 1 gzipped checkpoint every 5,000 ticks
 	DefaultMaxCheckpoints     = 10   // Keep last 10 rolling checkpoints
+	DefaultMaxRuns            = 5    // Keep the 5 most recent recorded runs on disk (prune older runs on new run start)
 	DefaultBottleneckPop      = 30   // Log a bottleneck event below this population
 	DefaultStagnationYears    = 5    // Flag stagnation after 5 consecutive flat single-niche years
 	DefaultMonocultureYears   = 7    // Flag stagnation after 7 consecutive single-niche years with flat diet/armor regardless of neutral drift
@@ -48,10 +49,12 @@ const (
 
 // RecorderOptions configures how often telemetry and checkpoints are written.
 // Zero values fall back to package defaults; set DisableCheckpoints to skip checkpoint files.
+// Set MaxRuns < 0 to disable automatic cleanup of older run directories.
 type RecorderOptions struct {
 	TelemetryInterval  uint64
 	CheckpointInterval uint64
 	MaxCheckpoints     int
+	MaxRuns            int
 	BottleneckPop      int
 	StagnationYears    int
 	DisableCheckpoints bool
@@ -69,6 +72,9 @@ func (o RecorderOptions) withDefaults() RecorderOptions {
 		if o.MaxCheckpoints <= 0 {
 			o.MaxCheckpoints = DefaultMaxCheckpoints
 		}
+	}
+	if o.MaxRuns == 0 {
+		o.MaxRuns = DefaultMaxRuns
 	}
 	if o.BottleneckPop <= 0 {
 		o.BottleneckPop = DefaultBottleneckPop
@@ -284,6 +290,10 @@ func NewRecorder(baseDir string, cfg experiment.Config, opts RecorderOptions) (*
 	sampleOffset := uint64(0)
 	if opts.TelemetryInterval*2 == dayCycle {
 		sampleOffset = opts.TelemetryInterval / 2
+	}
+
+	if opts.MaxRuns > 0 {
+		_, _ = PruneOldRuns(baseDir, opts.MaxRuns, runDir)
 	}
 
 	return &Recorder{
@@ -724,4 +734,109 @@ func subSat(cur, prev uint64) uint64 {
 func roundFloat(v float64, decimals int) float64 {
 	p := math.Pow10(decimals)
 	return math.Round(v*p) / p
+}
+
+// PruneOldRuns deletes the oldest recorded run directories under baseDir so at most maxRuns
+// remain on disk. Only directories containing meta.json or telemetry.jsonl are considered,
+// and keepDir (typically the newly started active run) is never deleted.
+func PruneOldRuns(baseDir string, maxRuns int, keepDir string) (int, error) {
+	if maxRuns <= 0 || baseDir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
+	absKeep := ""
+	if keepDir != "" {
+		absKeep, _ = filepath.Abs(keepDir)
+	}
+
+	type runCandidate struct {
+		path    string
+		name    string
+		started time.Time
+		isKeep  bool
+	}
+
+	var candidates []runCandidate
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		full := filepath.Join(baseDir, entry.Name())
+		metaPath := filepath.Join(full, metaFileName)
+		telPath := filepath.Join(full, telemetryFileName)
+		hasMeta := fileExists(metaPath)
+		hasTel := fileExists(telPath)
+		if !hasMeta && !hasTel {
+			continue
+		}
+
+		absFull, _ := filepath.Abs(full)
+		isKeep := absKeep != "" && absFull == absKeep
+
+		var started time.Time
+		if hasMeta {
+			if raw, err := os.ReadFile(metaPath); err == nil {
+				var m RunMeta
+				if json.Unmarshal(raw, &m) == nil && m.StartedAt != "" {
+					if t, err := time.Parse(time.RFC3339, m.StartedAt); err == nil {
+						started = t
+					}
+				}
+			}
+		}
+		if started.IsZero() {
+			if info, err := entry.Info(); err == nil {
+				started = info.ModTime()
+			}
+		}
+		candidates = append(candidates, runCandidate{
+			path:    full,
+			name:    entry.Name(),
+			started: started,
+			isKeep:  isKeep,
+		})
+	}
+
+	if len(candidates) <= maxRuns {
+		return 0, nil
+	}
+
+	// Keep the active run first, then newest runs by StartedAt (falling back to name).
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].isKeep != candidates[j].isKeep {
+			return candidates[i].isKeep
+		}
+		if !candidates[i].started.Equal(candidates[j].started) {
+			return candidates[i].started.After(candidates[j].started)
+		}
+		return candidates[i].name > candidates[j].name
+	})
+
+	removed := 0
+	var firstErr error
+	for _, c := range candidates[maxRuns:] {
+		if c.isKeep {
+			continue
+		}
+		if err := os.RemoveAll(c.path); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		removed++
+	}
+	return removed, firstErr
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }

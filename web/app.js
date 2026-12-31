@@ -632,9 +632,12 @@
       const autoOn = Boolean(snap.auto_tps);
       const cpuStr = typeof snap.cpu_pct === "number" ? `${Math.round(snap.cpu_pct)}%` : "—";
       const tempStr = snap.cpu_temp_c > 0 ? ` · ${snap.cpu_temp_c.toFixed(0)}°C` : "";
+      const syncStr = snap.cluster_tps_cap > 0
+        ? ` · cluster sync ≤ ${snap.cluster_tps_cap} tps (${snap.cluster_tps_peer || "peer"})`
+        : "";
       el.btnAutoTPS.classList.toggle("active", autoOn);
       el.btnAutoTPS.textContent = autoOn ? `Auto ${cpuStr}` : "Auto";
-      el.btnAutoTPS.title = `Auto-TPS: ${autoOn ? "On" : "Off"} · CPU ${cpuStr}${tempStr} (target 55–75%, max 68°C). Click to toggle; dragging the slider switches to manual.`;
+      el.btnAutoTPS.title = `Auto-TPS: ${autoOn ? "On" : "Off"} · CPU ${cpuStr}${tempStr}${syncStr} (target 55–75%, max 68°C). Click to toggle; dragging the slider switches to manual.`;
     }
 
     if (document.activeElement !== el.tpsSlider && document.activeElement !== el.tpsInput) {

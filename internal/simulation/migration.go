@@ -68,7 +68,7 @@ type MigrationImportResult struct {
 	ReceiverTick   uint64   `json:"receiver_tick"`
 }
 
-// SetNodeName sets the human-readable device identity (e.g. "pi0", "tony-hp") used to tag
+// SetNodeName sets the human-readable device identity (e.g. "node-a", "node-b") used to tag
 // native lineage origins and cross-device migration hops.
 func (e *Engine) SetNodeName(name string) {
 	e.nodeName = strings.TrimSpace(name)

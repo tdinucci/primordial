@@ -13,6 +13,7 @@ import (
 
 const (
 	defaultAutoTPS          = true
+	defaultAutoTPSSync      = true
 	defaultAutoTPSInterval  = 60 * time.Second
 	defaultTargetCPUPct     = 65.0
 	defaultMaxTempC         = 68.0
@@ -21,6 +22,7 @@ const (
 	autoTPSStepUpFrac       = 0.20
 	autoTPSStepDownFrac     = 0.15
 	autoTPSThermalDownFrac  = 0.18
+	autoTPSClusterSlack     = 1.15 // Allow up to +15% above slowest unpaused peer so synced nodes can ramp together
 	autoTPSDisplayPollEvery = 5 * time.Second
 )
 
@@ -90,7 +92,7 @@ func cpuUsagePercent(prev, cur cpuTimes) (float64, bool) {
 }
 
 func readCPUTempC() (float64, bool) {
-	// Prefer explicit CPU thermal zones, falling back to thermal_zone0 (standard on Raspberry Pi).
+	// Prefer explicit CPU thermal zones, falling back to thermal_zone0 (standard on Linux thermal sysfs).
 	zones, _ := filepath.Glob("/sys/class/thermal/thermal_zone*")
 	var fallbackTemp float64
 	hasFallback := false
@@ -188,7 +190,22 @@ func computeNextTPS(
 	return curTarget, "in_band"
 }
 
-func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duration, targetCPU, maxTempC float64) {
+// applyClusterTPSCap applies a peer-to-peer soft ceiling derived from the slowest live unpaused peer.
+// Using +15% slack (and at least +1 TPS) avoids ratchet-down feedback loops while keeping all
+// nodes evolving at a balanced pace regardless of hardware differences.
+func applyClusterTPSCap(localNext int, localReason string, slowestPeerPace float64, hasPeer bool) (next int, capTPS int, reason string) {
+	localNext = clampTPS(localNext)
+	if !hasPeer || slowestPeerPace <= 0 {
+		return localNext, 0, localReason
+	}
+	capTPS = clampTPS(max(int(math.Round(slowestPeerPace*autoTPSClusterSlack)), int(math.Floor(slowestPeerPace))+1))
+	if localNext > capTPS {
+		return capTPS, capTPS, "cluster_sync"
+	}
+	return localNext, capTPS, localReason
+}
+
+func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duration, targetCPU, maxTempC float64, syncCluster bool) {
 	if interval < 5*time.Second {
 		interval = 5 * time.Second
 	}
@@ -222,6 +239,17 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 			prevDisp = cur
 			tempC, hasTemp := readCPUTempC()
 
+			var slowestPace float64
+			var slowestPeer string
+			var hasSlowest bool
+			if syncCluster && s.cluster != nil {
+				slowestPace, slowestPeer, hasSlowest = s.cluster.SlowestPeerPace()
+			}
+			var liveCap int
+			if hasSlowest {
+				_, liveCap, _ = applyClusterTPSCap(maxTargetTPS, "", slowestPace, true)
+			}
+
 			s.mu.Lock()
 			if hasDispCPU {
 				s.cpuPct = dispCPU
@@ -229,6 +257,12 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 			if hasTemp {
 				s.cpuTempC = tempC
 				s.hasCPUTemp = true
+			}
+			s.clusterTPSCap = liveCap
+			if hasSlowest {
+				s.clusterTPSPeer = slowestPeer
+			} else {
+				s.clusterTPSPeer = ""
 			}
 			paused := s.paused
 			enabled := s.autoTPS
@@ -243,18 +277,30 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 			prevAdj = cur
 			lastAdjust = now
 
-			if !enabled || paused || !hasWindowCPU {
+			if !enabled || paused {
 				continue
 			}
 
-			nextTarget, reason := computeNextTPS(curTarget, actual, windowCPU, tempC, hasTemp, targetCPU, maxTempC)
+			nextTarget := curTarget
+			reason := "in_band"
+			if hasWindowCPU {
+				nextTarget, reason = computeNextTPS(curTarget, actual, windowCPU, tempC, hasTemp, targetCPU, maxTempC)
+			}
+			if syncCluster && hasSlowest {
+				nextTarget, _, reason = applyClusterTPSCap(nextTarget, reason, slowestPace, true)
+			}
 			if nextTarget != curTarget {
 				s.mu.Lock()
 				// Re-check autoTPS and targetTPS in case the user manually adjusted mid-tick.
 				if s.autoTPS && !s.paused && s.targetTPS == curTarget {
 					s.targetTPS = nextTarget
-					log.Printf("Auto-TPS: %d -> %d (%s | cpu=%.1f%% temp=%.1fC actual=%.1f)",
-						curTarget, nextTarget, reason, windowCPU, tempC, actual)
+					if reason == "cluster_sync" {
+						log.Printf("Auto-TPS: %d -> %d (cluster_sync peer=%s@%.1f | cpu=%.1f%% temp=%.1fC actual=%.1f)",
+							curTarget, nextTarget, slowestPeer, slowestPace, windowCPU, tempC, actual)
+					} else {
+						log.Printf("Auto-TPS: %d -> %d (%s | cpu=%.1f%% temp=%.1fC actual=%.1f)",
+							curTarget, nextTarget, reason, windowCPU, tempC, actual)
+					}
 				}
 				s.mu.Unlock()
 			}

@@ -113,3 +113,37 @@ func TestHardshipIncreasesMigrationRate(t *testing.T) {
 		t.Fatalf("expected harsh conditions to emigrate significantly more organisms: harsh=%d calm=%d", harshCount, calmCount)
 	}
 }
+
+func TestSlowestPeerPaceIgnoresPausedAndExpired(t *testing.T) {
+	node := NewNode(Config{
+		NodeName:    "node-a",
+		Environment: "exp-a",
+		HTTPPort:    8080,
+	}, nil)
+	now := time.Now()
+	node.mu.Lock()
+	// Paused peer at 0 TPS must be ignored.
+	node.peers["paused"] = &PeerInfo{NodeID: "node-paused", Addr: "10.0.0.1:8080", TargetTPS: 30, ActualTPS: 0, Paused: true, lastSeen: now}
+	// Keeping-up peer (actual >= 85% target): uses TargetTPS (60), preventing jitter ratchet-down.
+	node.peers["steady"] = &PeerInfo{NodeID: "node-steady", Addr: "10.0.0.2:8080", TargetTPS: 60, ActualTPS: 58.2, lastSeen: now}
+	// Lagging peer (actual < 85% target): uses ActualTPS (12.4).
+	node.peers["lagging"] = &PeerInfo{NodeID: "node-lag", Addr: "10.0.0.3:8080", TargetTPS: 30, ActualTPS: 12.4, lastSeen: now}
+	// Expired slow peer must be pruned.
+	node.peers["expired"] = &PeerInfo{NodeID: "node-old", Addr: "10.0.0.4:8080", TargetTPS: 5, ActualTPS: 5.0, lastSeen: now.Add(-defaultPeerTTL - 5*time.Second)}
+	node.mu.Unlock()
+
+	pace, peerID, ok := node.SlowestPeerPace()
+	if !ok || peerID != "node-lag" || pace != 12.4 {
+		t.Fatalf("expected lagging peer node-lag@12.4, got ok=%v peer=%q pace=%.2f", ok, peerID, pace)
+	}
+
+	// Once the slow peer disconnects (expires), slowest pace automatically lifts to node-steady (target 60).
+	node.mu.Lock()
+	delete(node.peers, "lagging")
+	node.mu.Unlock()
+
+	pace, peerID, ok = node.SlowestPeerPace()
+	if !ok || peerID != "node-steady" || pace != 60.0 {
+		t.Fatalf("expected steady peer node-steady@60.0 after slow peer leaves, got ok=%v peer=%q pace=%.2f", ok, peerID, pace)
+	}
+}

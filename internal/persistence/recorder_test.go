@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tdinucci/primordial/internal/experiment"
 	"github.com/tdinucci/primordial/internal/simulation"
@@ -494,5 +495,65 @@ func TestEraSummariesPerNicheInsightsAndListRunsCache(t *testing.T) {
 	list3, err := ListRuns(tmp, rec.Dir())
 	if err != nil || len(list3) != 1 || list3[0].Ticks <= list1[0].Ticks {
 		t.Fatalf("ListRuns #3 did not invalidate cache after new telemetry: before=%d after=%+v", list1[0].Ticks, list3)
+	}
+}
+
+func TestPruneOldRunsKeepsLatestFiveAndIgnoresNonRunDirs(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := experiment.DefaultConfig()
+	cfg.ExperimentID = "prune-test"
+
+	// Create an unrelated subdirectory that must never be deleted.
+	unrelated := filepath.Join(tmp, "notes-keep-me")
+	if err := os.MkdirAll(unrelated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create 7 synthetic older runs with distinct RFC3339 timestamps.
+	baseTime := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 7; i++ {
+		dir := filepath.Join(tmp, "prune-test-old-"+string(rune('a'+i)))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		meta := RunMeta{
+			StartedAt: baseTime.Add(time.Duration(i) * time.Hour).Format(time.RFC3339),
+			RunDir:    dir,
+			Config:    cfg,
+		}
+		raw, _ := json.Marshal(meta)
+		if err := os.WriteFile(filepath.Join(dir, metaFileName), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Starting a new run with default MaxRuns (5) should prune the oldest 3 runs,
+	// leaving the 4 newest prior runs + the newly created active run = 5 runs total.
+	rec, err := NewRecorder(tmp, cfg, RecorderOptions{DisableCheckpoints: true})
+	if err != nil {
+		t.Fatalf("NewRecorder failed: %v", err)
+	}
+	defer rec.Close()
+
+	// Unrelated folder must remain untouched.
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatalf("expected unrelated dir to remain untouched: %v", err)
+	}
+	// Active run must remain.
+	if _, err := os.Stat(rec.Dir()); err != nil {
+		t.Fatalf("expected active run dir to exist: %v", err)
+	}
+	// Oldest 3 (a, b, c) must be gone; newest 4 (d, e, f, g) must remain.
+	for i := 0; i < 3; i++ {
+		dir := filepath.Join(tmp, "prune-test-old-"+string(rune('a'+i)))
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("expected old run %s to be pruned", dir)
+		}
+	}
+	for i := 3; i < 7; i++ {
+		dir := filepath.Join(tmp, "prune-test-old-"+string(rune('a'+i)))
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatalf("expected recent run %s to be kept: %v", dir, err)
+		}
 	}
 }

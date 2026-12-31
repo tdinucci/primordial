@@ -54,6 +54,9 @@ type PeerInfo struct {
 	Pop         int     `json:"pop"`
 	Tick        uint64  `json:"tick"`
 	Hardship    float64 `json:"hardship"`
+	TargetTPS   int     `json:"target_tps,omitempty"`
+	ActualTPS   float64 `json:"actual_tps,omitempty"`
+	Paused      bool    `json:"paused,omitempty"`
 	SeenSecAgo  int     `json:"seen_sec_ago"`
 	lastSeen    time.Time
 }
@@ -94,6 +97,9 @@ type beaconPacket struct {
 	Pop         int        `json:"pop"`
 	Tick        uint64     `json:"tick"`
 	Hardship    float64    `json:"hardship"`
+	TargetTPS   int        `json:"target_tps,omitempty"`
+	ActualTPS   float64    `json:"actual_tps,omitempty"`
+	Paused      bool       `json:"paused,omitempty"`
 	Peers       []PeerInfo `json:"peers,omitempty"`
 }
 
@@ -102,12 +108,16 @@ const beaconMagic = "primordial-v1"
 // StateProvider supplies live local world metrics for outgoing gossip beacons.
 type StateProvider func() (env string, hardship simulation.HardshipMetrics)
 
+// PaceProvider supplies live local TPS and pause state for peer-to-peer cluster TPS sync.
+type PaceProvider func() (targetTPS int, actualTPS float64, paused bool)
+
 // Node manages LAN peer discovery/gossip and hardship-driven migration scheduling.
 type Node struct {
-	cfg        Config
-	instanceID string
-	provider   StateProvider
-	httpClient *http.Client
+	cfg          Config
+	instanceID   string
+	provider     StateProvider
+	paceProvider PaceProvider
+	httpClient   *http.Client
 
 	mu            sync.Mutex
 	peers         map[string]*PeerInfo // keyed by InstanceID (or Addr for static seeds)
@@ -357,6 +367,16 @@ func (n *Node) buildBeaconBytes() ([]byte, error) {
 		env, h = n.provider()
 	}
 
+	var targetTPS int
+	var actualTPS float64
+	var paused bool
+	n.mu.Lock()
+	paceFn := n.paceProvider
+	n.mu.Unlock()
+	if paceFn != nil {
+		targetTPS, actualTPS, paused = paceFn()
+	}
+
 	n.mu.Lock()
 	now := time.Now()
 	n.pruneLocked(now)
@@ -380,6 +400,9 @@ func (n *Node) buildBeaconBytes() ([]byte, error) {
 		Pop:         h.Pop,
 		Tick:        h.Tick,
 		Hardship:    h.Hardship,
+		TargetTPS:   targetTPS,
+		ActualTPS:   actualTPS,
+		Paused:      paused,
 		Peers:       peers,
 	}
 	return json.Marshal(pkt)
@@ -461,6 +484,9 @@ func (n *Node) handleBeacon(data []byte, srcIP net.IP) {
 		Pop:         pkt.Pop,
 		Tick:        pkt.Tick,
 		Hardship:    pkt.Hardship,
+		TargetTPS:   pkt.TargetTPS,
+		ActualTPS:   pkt.ActualTPS,
+		Paused:      pkt.Paused,
 	}, now)
 
 	// Merge gossiped peers from the beacon.
@@ -513,6 +539,46 @@ func (n *Node) pruneLocked(now time.Time) {
 			delete(n.peers, k)
 		}
 	}
+}
+
+// SetPaceProvider registers a callback supplying local target/actual TPS and pause state for beacons.
+func (n *Node) SetPaceProvider(fn PaceProvider) {
+	n.mu.Lock()
+	n.paceProvider = fn
+	n.mu.Unlock()
+}
+
+// SlowestPeerPace returns the minimum sustainable TPS across all live, unpaused remote peers
+// that are reporting TPS. When a peer keeps up (>=85% of target), its target TPS is used so
+// synchronized peers do not ratchet downward due to minor tick-rate jitter; when lagging, its
+// actual achieved TPS is used.
+func (n *Node) SlowestPeerPace() (pace float64, nodeID string, ok bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := time.Now()
+	n.pruneLocked(now)
+	for _, p := range n.peers {
+		if p.Paused {
+			continue
+		}
+		var peerPace float64
+		switch {
+		case p.TargetTPS > 0 && p.ActualTPS >= float64(p.TargetTPS)*0.85:
+			peerPace = float64(p.TargetTPS)
+		case p.ActualTPS > 0:
+			peerPace = p.ActualTPS
+		case p.TargetTPS > 0:
+			peerPace = float64(p.TargetTPS)
+		default:
+			continue
+		}
+		if !ok || peerPace < pace {
+			pace = peerPace
+			nodeID = p.NodeID
+			ok = true
+		}
+	}
+	return pace, nodeID, ok
 }
 
 // LivePeers returns a sorted snapshot of currently active remote peers.

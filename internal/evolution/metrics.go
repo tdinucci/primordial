@@ -78,7 +78,7 @@ type LineageOrigin struct {
 	Trigger         string         `json:"trigger,omitempty"`           // "diet", "traits", or "migration"
 	DietDistance    float64        `json:"diet_distance,omitempty"`     // L1 diet distance vs parent founder at fork
 	GenomeDistance  float64        `json:"genome_distance,omitempty"`   // Combined genome distance vs parent founder at fork
-	Reason          string         `json:"reason,omitempty"`            // Compact cause tag, e.g. "Diet +P" or "From pi0 (twilight)"
+	Reason          string         `json:"reason,omitempty"`            // Compact cause tag, e.g. "Diet +P" or "From node-a (twilight)"
 	Detail          string         `json:"detail,omitempty"`            // Human-readable founder diff or migration trail
 	MigrationPath   []MigrationHop `json:"migration_path,omitempty"`    // Ordered list of devices/environments this lineage evolved through
 }

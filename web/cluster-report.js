@@ -96,7 +96,7 @@
     const proxyURL = `/api/cluster/proxy?addr=${encodeURIComponent(node.addr)}&path=${encodeURIComponent(apiPath)}`;
     const directURL = `${node.baseURL}${apiPath}`;
 
-    // Prefer same-origin proxy first (zero CORS console noise against pre-CORS Pis),
+    // Prefer same-origin proxy first (zero CORS console noise against remote peers),
     // automatically falling back to direct fetch if proxy endpoint isn't present.
     if (state.proxyMode !== "direct") {
       try {
@@ -304,7 +304,7 @@
     banner.innerHTML = `
       <strong>Partial peer access:</strong> Discovered ${names} via LAN gossip, but could not fetch their detailed APIs
       (<code>${escapeHTML(blockedPeers[0].error)}</code>). Gossip metrics (pop, tick, hardship) and direct links are still shown below.
-      Restart this observer with the updated binary (enabling <code>/api/cluster/proxy</code> and CORS) to pull full peer details without restarting the Pis.
+      Update this observer to enable <code>/api/cluster/proxy</code> and CORS so it can pull full peer details without restarting remote peers.
     `;
   }
 
