@@ -45,7 +45,7 @@ type Brain struct {
 
 	numInputs  int
 	numOutputs int
-	inOffsets  []int // CSR offsets into inConns (len = len(Biases)+1)
+	inOffsets  []int // Compressed Sparse Row (CSR) offsets into inConns (len = len(Biases)+1)
 	inConns    []int // Indices into Connections grouped by target neuron
 }
 
@@ -84,7 +84,10 @@ func NewFromGenome(g genetics.Genome, numInputs, numOutputs int) *Brain {
 	}
 }
 
-// buildIncomingCSR indexes Connections by target neuron into contiguous CSR slices.
+// buildIncomingCSR indexes Connections by target neuron using a Compressed Sparse Row (CSR)
+// layout: all incoming connection indices are packed into one flat slice (`indices`), and
+// `offsets` gives each neuron's slice bounds (`indices[offsets[n]:offsets[n+1]]`) to keep
+// per-tick brain evaluation cache-friendly and allocation-free.
 func buildIncomingCSR(conns []Connection, neuronCount, numInputs int) (offsets, indices []int) {
 	offsets = make([]int, neuronCount+1)
 	for _, c := range conns {

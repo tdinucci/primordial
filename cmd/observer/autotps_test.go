@@ -38,6 +38,16 @@ func TestComputeNextTPS(t *testing.T) {
 	if next >= 20 || reason != "thermal_high" {
 		t.Fatalf("expected thermal throttle above maxTempC, got next=%d reason=%q", next, reason)
 	}
+
+	// 7. Low TPS (target=3, actual=2.95 or slight jitter 2.5): never gets trapped in a 2<->3 quantization loop.
+	next, reason = computeNextTPS(3, 2.95, 5.0, 28.0, true, 65.0, 68.0)
+	if next <= 3 || reason != "cpu_headroom" {
+		t.Fatalf("expected low-TPS node with ample headroom to ramp 3->4, got next=%d reason=%q", next, reason)
+	}
+	next, reason = computeNextTPS(3, 2.5, 5.0, 28.0, true, 65.0, 68.0)
+	if next < 3 {
+		t.Fatalf("expected minor 0.5 TPS jitter at target=3 not to trigger tps_saturated, got next=%d reason=%q", next, reason)
+	}
 }
 
 func TestApplyClusterTPSCap(t *testing.T) {

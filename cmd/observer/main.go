@@ -41,7 +41,7 @@ const (
 	schedulerFrameInterval = 20 * time.Millisecond // 50 Hz scheduler wakeups
 	maxFrameDeltaSec       = 0.25
 	maxStepsPerFrame       = 12
-	tpsSampleWindowSec     = 0.5
+	tpsSampleWindowSec     = 1.0
 	maxManualSteps         = 500
 	defaultReportMaxPoints = 1600
 	maxReportMaxPoints     = 5000
@@ -68,6 +68,7 @@ type observerState struct {
 	clusterTPSPeer   string
 	targetTPS        int
 	actualTPS        float64
+	smoothedTPS      float64
 }
 
 func (s *observerState) startRecorderLocked(tweak *persistence.AutoTweakInfo) {
@@ -289,7 +290,11 @@ func main() {
 	state.cluster.SetPaceProvider(func() (int, float64, bool) {
 		state.mu.Lock()
 		defer state.mu.Unlock()
-		return state.targetTPS, state.actualTPS, state.paused
+		pace := state.smoothedTPS
+		if pace <= 0 {
+			pace = state.actualTPS
+		}
+		return state.targetTPS, pace, state.paused
 	})
 	if *clusterPort > 0 || len(seedPeers) > 0 {
 		go state.cluster.Run(ctx)

@@ -510,10 +510,15 @@
       const avgRec = st.avg_recurrent || 0;
 
       // Hardship + Migration
-      const hardship = (cl && cl.hardship && cl.hardship.hardship) || 0;
+      const hObj = (cl && cl.hardship) || {};
+      const hardship = hObj.hardship || 0;
+      const hunger = hObj.hunger || 0;
+      const scarcity = hObj.scarcity || 0;
+      const chill = hObj.chill || 0;
       const sent = (cl && cl.total_sent) || 0;
       const recv = (cl && cl.total_received) || 0;
       const hColor = hardship >= 0.65 ? "#f87171" : hardship >= 0.4 ? "#f59e0b" : "#34d399";
+      const stressTip = `Hardship ${(hardship * 100).toFixed(0)}% = 45% Hunger (${(hunger * 100).toFixed(0)}%) + 35% Scarcity (${(scarcity * 100).toFixed(0)}%) + 20% Chill (${(chill * 100).toFixed(0)}%)\nHigher stress increases emigration rate (up to 3×).\nMigration flow: ↑${fmtInt(sent)} emigrated / ↓${fmtInt(recv)} immigrated`;
 
       // Hardware / Auto-TPS
       const atps = (snap.actual_tps || 0).toFixed(1);
@@ -545,7 +550,7 @@
           <div><strong>${avgHid.toFixed(1)}h</strong> · ${avgConns.toFixed(0)} syn · <strong>${avgRec.toFixed(1)}↻</strong></div>
           <div class="muted" style="font-size:0.72rem">Gen ${fmtInt(st.max_generation)} · ${st.distinct_lineages || 0} lin (${st.migrant_lineages || 0} mig)</div>
         </td>
-        <td class="mono">
+        <td class="mono" title="${escapeHTML(stressTip)}">
           <div class="cluster-hardship-row">
             <div class="cluster-hardship-bar"><span style="width:${Math.min(100, hardship * 100).toFixed(0)}%;background:${hColor}"></span></div>
             <span>${(hardship * 100).toFixed(0)}%</span>

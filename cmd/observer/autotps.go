@@ -24,6 +24,7 @@ const (
 	autoTPSThermalDownFrac  = 0.18
 	autoTPSClusterSlack     = 1.15 // Allow up to +15% above slowest unpaused peer so synced nodes can ramp together
 	autoTPSDisplayPollEvery = 5 * time.Second
+	autoTPSSmoothAlpha      = 0.40 // EMA blend for 5s tick-rate samples (~12-15s smooth gossip TPS)
 )
 
 type cpuTimes struct {
@@ -153,7 +154,9 @@ func computeNextTPS(
 	// 2. Step down if CPU exceeds upper deadband OR the engine cannot keep up with current target.
 	hiBand := targetCPU + autoTPSDeadbandPct
 	loBand := math.Max(10.0, targetCPU-autoTPSDeadbandPct)
-	saturated := curTarget > minTargetTPS && actualTPS > 0 && actualTPS < float64(curTarget)*0.85
+	saturated := curTarget > minTargetTPS && actualTPS > 0 &&
+		actualTPS < float64(curTarget)*0.85 &&
+		(float64(curTarget)-actualTPS) >= 0.75
 
 	if cpuPct > hiBand || saturated {
 		next := int(math.Floor(float64(curTarget) * (1.0 - autoTPSStepDownFrac)))
@@ -181,7 +184,7 @@ func computeNextTPS(
 	}
 
 	// 4. Ramp up smoothly when CPU has headroom and simulation is cleanly keeping pace.
-	keepingPace := curTarget == minTargetTPS || actualTPS >= float64(curTarget)*0.92
+	keepingPace := curTarget == minTargetTPS || actualTPS >= float64(curTarget)*0.90
 	if cpuPct < loBand && keepingPace {
 		step := max(1, int(math.Round(float64(curTarget)*autoTPSStepUpFrac)))
 		return clampTPS(curTarget + step), "cpu_headroom"
@@ -217,6 +220,14 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 	prevDisp := readCPUTimes()
 	prevAdj := prevDisp
 	lastAdjust := time.Now()
+	lastPollTime := lastAdjust
+
+	s.mu.Lock()
+	prevPollTick := s.engine.Tick()
+	prevAdjTick := prevPollTick
+	s.mu.Unlock()
+	pausedDuringWindow := false
+	pausedPrevPoll := false
 
 	// Seed initial temperature immediately for UI display.
 	if tempC, ok := readCPUTempC(); ok {
@@ -267,15 +278,50 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 			paused := s.paused
 			enabled := s.autoTPS
 			curTarget := s.targetTPS
-			actual := s.actualTPS
+			curTick := s.engine.Tick()
+
+			// Compute smooth 5-second rolling TPS (eliminates 0.5s integer quantization & brief I/O dips).
+			pollDt := now.Sub(lastPollTime).Seconds()
+			if paused || pausedPrevPoll || curTick < prevPollTick || pollDt <= 0 {
+				if paused {
+					s.smoothedTPS = 0
+					pausedDuringWindow = true
+				}
+				if curTick < prevPollTick {
+					// Reset/auto-restart occurred during this window.
+					pausedDuringWindow = true
+				}
+			} else if pollDt >= 1.0 {
+				pollTPS := float64(curTick-prevPollTick) / pollDt
+				if s.smoothedTPS <= 0 {
+					s.smoothedTPS = pollTPS
+				} else {
+					s.smoothedTPS = s.smoothedTPS*(1.0-autoTPSSmoothAlpha) + pollTPS*autoTPSSmoothAlpha
+				}
+			}
+			prevPollTick = curTick
+			lastPollTime = now
+			pausedPrevPoll = paused
+			smoothed := s.smoothedTPS
 			s.mu.Unlock()
 
 			if now.Sub(lastAdjust) < interval {
 				continue
 			}
+			adjDt := now.Sub(lastAdjust).Seconds()
 			windowCPU, hasWindowCPU := cpuUsagePercent(prevAdj, cur)
 			prevAdj = cur
 			lastAdjust = now
+
+			var windowActualTPS float64
+			if !pausedDuringWindow && curTick >= prevAdjTick && adjDt > 0 {
+				windowActualTPS = float64(curTick-prevAdjTick) / adjDt
+			} else {
+				windowActualTPS = smoothed
+			}
+			prevAdjTick = curTick
+			wasPausedOrReset := pausedDuringWindow
+			pausedDuringWindow = false
 
 			if !enabled || paused {
 				continue
@@ -283,8 +329,8 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 
 			nextTarget := curTarget
 			reason := "in_band"
-			if hasWindowCPU {
-				nextTarget, reason = computeNextTPS(curTarget, actual, windowCPU, tempC, hasTemp, targetCPU, maxTempC)
+			if hasWindowCPU && !wasPausedOrReset {
+				nextTarget, reason = computeNextTPS(curTarget, windowActualTPS, windowCPU, tempC, hasTemp, targetCPU, maxTempC)
 			}
 			if syncCluster && hasSlowest {
 				nextTarget, _, reason = applyClusterTPSCap(nextTarget, reason, slowestPace, true)
@@ -296,10 +342,10 @@ func runAutoTPSLoop(ctx context.Context, s *observerState, interval time.Duratio
 					s.targetTPS = nextTarget
 					if reason == "cluster_sync" {
 						log.Printf("Auto-TPS: %d -> %d (cluster_sync peer=%s@%.1f | cpu=%.1f%% temp=%.1fC actual=%.1f)",
-							curTarget, nextTarget, slowestPeer, slowestPace, windowCPU, tempC, actual)
+							curTarget, nextTarget, slowestPeer, slowestPace, windowCPU, tempC, windowActualTPS)
 					} else {
 						log.Printf("Auto-TPS: %d -> %d (%s | cpu=%.1f%% temp=%.1fC actual=%.1f)",
-							curTarget, nextTarget, reason, windowCPU, tempC, actual)
+							curTarget, nextTarget, reason, windowCPU, tempC, windowActualTPS)
 					}
 				}
 				s.mu.Unlock()
